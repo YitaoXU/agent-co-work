@@ -36,7 +36,7 @@ class RuleTests(unittest.TestCase):
                 p.write_text('\n'.join(line for line in p.read_text().splitlines() if not line.startswith('args:')) + '\n')
                 self.assertEqual(test_cw.first_command(self.cw('start', p, '--print').stdout)[-2:], ['--label', 'seat'])
         self.cw('new', 'invalid', '--kind', 'step', '--seat', 'advisor', '--args="bad', code=1)
-        self.assertFalse((self.root / f'cowork/{test_cw.DAY}/invalid.md').exists())
+        self.assertFalse((self.root / f'cowork/projects/_misc/{test_cw.DAY}-invalid.md').exists())
         module = self.module()
         text = module.new_text('quotes', 'step', None, 'advisor')
         text = text.replace('args: -', 'args: --label "# same" # same')
@@ -92,11 +92,11 @@ class RuleTests(unittest.TestCase):
         p = self.record('sender')
         env = {'COWORK_TASK': str(p)}
         self.cw('report', 'first try; evidence', live=True, env=env)
-        self.assertNotIn('REPORT', p.read_text())
+        self.assertIn('REPORT (delivered): first try; evidence', self.module().section(p.read_text(), 'Receipts'))
         payload = 'retry [literal]; evidence [v1]'
         self.configure(fail=['send'])
         self.cw('report', payload, live=True, env=env, code=1)
-        failure = next(l for l in p.read_text().splitlines() if 'REPORT' in l)
+        failure = next(l for l in p.read_text().splitlines() if '(undelivered)' in l)
         self.assertIn('! undelivered report', self.cw('status').stdout)
         self.configure()
         self.cw('report', 'different; evidence', live=True, env=env)
@@ -107,7 +107,7 @@ class RuleTests(unittest.TestCase):
         self.assertNotIn('undelivered report', self.cw('status').stdout)
         self.configure(fail=['send'])
         self.cw('report', payload, live=True, env=env, code=1)
-        self.cw('set', p, 'status=closed')
+        self.cw('set', p, 'status=closed', '--keep-terminal')
         self.assertIn('! undelivered report', self.cw('status').stdout)
 
     def test_direct_report_destinations_and_details_are_isolated(self):
@@ -217,12 +217,11 @@ class RuleTests(unittest.TestCase):
     def test_decisions_cap_counts_nonempty_lines_excludes_archive(self):
         self.install()
         self.cw('project', 'new', 'plan')
-        p = self.root / 'cowork/projects/plan.md'
+        p = self.root / 'cowork/projects/plan/README.md'
         text = p.read_text()
         p.write_text(text + '\n'.join(f'- decision {n}\n' for n in range(20)))
-        archive = p.parent / 'archive'
-        archive.mkdir()
-        (archive / 'plan-history.md').write_text('## Decisions\n' + 'old\n' * 30)
+        archive = p.parent
+        (archive / 'history.md').write_text('## Decisions\n' + 'old\n' * 30)
         self.cw('lint')
         p.write_text(p.read_text() + '- decision 21\n')
         self.assertIn('Decisions has 21 lines (guideline 20)', self.cw('lint').stdout)
@@ -234,9 +233,9 @@ class RuleTests(unittest.TestCase):
         self.record('standalone')
         module = self.module()
         for n in range(65):
-            p = parent.parent / f'step-{n}.md'
+            p = parent.parent / f'{test_cw.DAY}-step-{n}.md'
             p.write_text(module.new_text(f'step-{n}', 'step', 'parent', 'worker-heavy'))
-        old_step = older.parent / 'old-step.md'
+        old_step = older.parent / '20000101-old-step.md'
         old_step.write_text(module.new_text('old-step', 'step', 'parent', 'advisor'))
         self.cw('index')
         text = (self.root / 'cowork/README.md').read_text()
@@ -411,7 +410,7 @@ class RuleTests(unittest.TestCase):
                         self.assertIn('attempt 3/3', error.getvalue())
                     else:
                         self.assertEqual(state.count('(undelivered)'), 1)
-                        self.assertIn('(delivered)', state)
+                        self.assertIn('(delivered)', module.section(sender.read_text(), 'Receipts'))
                         self.assertEqual(module.unresolved_reports(sender.read_text()), set())
                     self.assertIn('waiting for target (draft or busy), attempt 1/3', error.getvalue())
 

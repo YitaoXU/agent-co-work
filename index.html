@@ -208,7 +208,7 @@ footer { font-size: 13px; color: var(--muted); border-top: 1px solid var(--line)
     <tbody>
       <tr><td><code>docs/</code></td><td><span data-l="en">Guides, design, accepted conclusions</span><span data-l="zh">指南、设计、已接受的结论</span></td><td><span data-l="en">tracked</span><span data-l="zh">跟踪</span></td></tr>
       <tr><td><code>docs/plans/</code></td><td><span data-l="en">Project or line-of-work folders, root index and Brief template</span><span data-l="zh">项目或工作线目录、根索引和 Brief 模板</span></td><td><span data-l="en">tracked</span><span data-l="zh">跟踪</span></td></tr>
-      <tr><td><code>cowork/</code></td><td><span data-l="en">Daily task records, projects, seats, locks, lessons</span><span data-l="zh">每日任务记录、项目、角色表、锁、经验</span></td><td><span data-l="en">ignored</span><span data-l="zh">忽略</span></td></tr>
+      <tr><td><code>cowork/</code></td><td><span data-l="en">Project-grouped records, seats, locks, lessons</span><span data-l="zh">按项目分组的记录、角色表、锁、经验</span></td><td><span data-l="en">ignored</span><span data-l="zh">忽略</span></td></tr>
       <tr><td><code>output/&lt;project&gt;/&lt;yyyymmdd&gt;/&lt;task&gt;/</code></td><td><span data-l="en">Results, audit findings, logs</span><span data-l="zh">结果、审计发现、日志</span></td><td><span data-l="en">ignored</span><span data-l="zh">忽略</span></td></tr>
       <tr><td><code>.scratch/ · .tmp/ · .worktrees/</code></td><td><span data-l="en">Host receipts, disposable scratch, isolated checkouts</span><span data-l="zh">本机回执、可丢弃的临时文件、隔离检出</span></td><td><span data-l="en">ignored</span><span data-l="zh">忽略</span></td></tr>
     </tbody>
@@ -221,7 +221,28 @@ footer { font-size: 13px; color: var(--muted); border-top: 1px solid var(--line)
   <h2><span data-l="en">What's new</span><span data-l="zh">最新更新</span></h2>
   <div class="log">
     <div class="rel now">
-      <div class="tag"><span class="sha">2026-11-27</span><span class="what" data-l="en">Latest release</span><span class="what" data-l="zh">最新版本</span></div>
+      <div class="tag"><span class="sha">2026-11-30</span><span class="what" data-l="en">Latest release</span><span class="what" data-l="zh">最新版本</span></div>
+      <ul data-l="en">
+        <li>Records live at <code>cowork/projects/&lt;project&gt;/yyyymmdd-&lt;task&gt;.md</code>; project overview and history are <code>README.md</code> and <code>history.md</code>. Use the task project, then its parent's, else <code>_misc</code>; steps share their parent's folder. Project is fixed at creation, task names are unique per day across folders, and parent lookup prefers the same day then the latest matching name. Locks and report identities remain <code>yyyymmdd/&lt;task&gt;</code>.</li>
+        <li>Records never move after creation except for <code>cw migrate-layout [--apply]</code>: preview every move, then rename without Git, preserving a <code>MOVED.tsv</code> map. Existing destinations, collisions and assigned running/blocked tasks or steps refuse before changes. Only living record/project links, the overview and the marked AGENTS.md block are rewritten; closed contents, lessons, outputs and docs are retained. Legacy layouts require this migration after upgrade; fresh installs already use the new layout.</li>
+        <li>Git lint findings have their own prefix and do not count toward length guidelines; untracked directories count as one item. Upgrade retries a failed pull once and prints exact manual fallback commands if it still fails.</li>
+        <li>A foreign <code>COWORK_ROOT</code> is rejected when invoking another project's CLI; pass <code>--root</code> or unset it. Registered worktrees remain supported.</li>
+        <li>Coordinator handover requires an outgoing session summary (results/evidence, decisions, live terminals, owned uncommitted paths and next steps); longer summaries are cited from a file. The launch prompt is printed and retained verbatim. After acceptance the successor restates that summary to the user, conclusion first, and owns all active/recent seat terminals.</li>
+        <li>Closing a worker record ends its live terminal after checking for working state and pending reports. <code>--keep-terminal</code> keeps it; wrap-up leaves it alone. Coordinator terminals need explicit user consent via <code>--user-approved</code>. Status flags closed records with live terminals; configured lifetimes stay unchanged.</li>
+        <li>Delivered/read receipts move to an on-demand <code>Receipts</code> section outside length counts; failures stay in State, and legacy receipts remain readable. Ack prints acknowledgements or <code>nothing pending</code>. Report retries use stderr and one final stdout line; a coordinator's direct report skips its own copy. BLOCKED requires a leading marker (optional date/time), cleared by UNBLOCKED, or blocked header status. Non-coordinator seats cannot create records.</li>
+      </ul>
+      <ul data-l="zh">
+        <li>记录位于 <code>cowork/projects/&lt;project&gt;/yyyymmdd-&lt;task&gt;.md</code>，项目总览和历史为同目录的 <code>README.md</code>、<code>history.md</code>。项目依次取任务、父任务，否则用 <code>_misc</code>；步骤与父任务同目录。项目在创建时固定，同日任务名跨目录唯一，父任务先查同日、再取最新同名记录。锁和报告标识仍为 <code>yyyymmdd/&lt;task&gt;</code>。</li>
+        <li>记录创建后不移动，唯一例外是 <code>cw migrate-layout [--apply]</code>：先预览，再以文件系统重命名迁移，无需 Git，保留 <code>MOVED.tsv</code> 对照。目标已存在、路径冲突或 running/blocked 的任务与步骤仍有终端时拒绝修改。仅重写活跃记录及项目链接、总览和 AGENTS.md 标记块；关闭记录的内容、lessons、output 和 docs 保留。旧布局升级后需迁移，新安装直接使用新布局。</li>
+        <li>Git lint 提示使用独立前缀，不再计入长度建议数量；未跟踪目录计为一项。升级拉取失败后重试一次，仍失败则打印精确的手动回退命令。</li>
+        <li>调用其他项目的 CLI 时拒绝不匹配的 <code>COWORK_ROOT</code>，需传入 <code>--root</code> 或取消该变量；合法 worktree 仍受支持。</li>
+        <li>协调员交接前必须写本会话摘要，包含成果与证据、决策、活跃终端、未提交路径及所属任务和下一步；长摘要引用文件。启动提示词会打印并原样保存。继任者接管后以结论优先向用户复述该摘要，并接管活跃及近期席位终端。</li>
+        <li>关闭工作席位记录前检查终端是否工作中及报告是否待确认，通过后结束活跃终端；<code>--keep-terminal</code> 保留终端，wrap-up 不触碰终端。协调员终端需用户明确同意并传入 <code>--user-approved</code> 才结束。Status 标记已关闭但终端仍活跃的记录，席位生命周期配置不变。</li>
+        <li>送达／已读回执进入按需创建、不计长度的 <code>Receipts</code>，失败留在 State，兼容旧回执。Ack 打印确认项或 <code>nothing pending</code>；报告重试进度走 stderr，stdout 仅一行最终结果，协调员直发不再抄送自己。BLOCKED 只匹配行首标记（可带日期时间），后续 UNBLOCKED 消除；头部 blocked 同样触发。非协调员席位不能创建记录。</li>
+      </ul>
+    </div>
+    <div class="rel">
+      <div class="tag"><span class="sha">2026-11-27</span><span class="what" data-l="en">Previous release</span><span class="what" data-l="zh">上一版本</span></div>
       <ul data-l="en">
         <li>Questions for you end each message in one bold <b>▶ Decision needed</b> block; accepted tasks with no open decision close automatically</li>
         <li>Read-only Git advisories in <code>cw status</code> and <code>cw lint</code>, with active task exclusions and a warning when closing a task with a remaining worktree or branch</li>

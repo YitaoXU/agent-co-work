@@ -23,17 +23,15 @@ class ProjectDirectoryTests(unittest.TestCase):
     def test_project_parent_and_misc_launch_defaults(self):
         self.install()
         self.cw('project', 'new', 'campaign')
-        parent = self.new('parent')
-        self.cw('set', parent, 'project=campaign')
-        child = self.new('child', size='small')
-        self.cw('set', child, 'parent=parent')
+        parent = self.root / self.cw('new', 'parent', '--seat', 'worker-heavy', '--kind', 'task', '--project', 'campaign').stdout.strip()
+        self.cw('set', parent, 'status=approved', f'approved=user, {test_cw.dt.date.today()}')
+        child = self.root / self.cw('new', 'child', '--seat', 'worker-heavy', '--kind', 'step', '--parent', 'parent').stdout.strip()
         standalone = self.new('standalone', size='small')
         for task, project in ((parent, 'campaign'), (child, 'campaign'), (standalone, '_misc')):
             with self.subTest(task=task.stem):
-                self.assert_output(task, f'output/{project}/{test_cw.DAY}/{task.stem}')
+                self.assert_output(task, f'output/{project}/{test_cw.DAY}/{task.stem[9:]}')
         self.cw('project', 'new', 'second')
-        self.cw('set', child, 'project=second')
-        self.assert_output(child, f'output/second/{test_cw.DAY}/child')
+        self.cw('set', child, 'project=second', code=1)
         self.assertFalse((self.root / 'output').exists())
         self.assertEqual(self.calls(), [])
 
@@ -98,7 +96,7 @@ class ProjectDirectoryTests(unittest.TestCase):
             self.assertEqual(sum(line.startswith('Note:') for line in output.splitlines()), 1)
             after = self.snapshot()
             self.assertEqual(before, {p: v for p, v in after.items() if p in before})
-            self.assertEqual(set(after) - set(before), {f'cowork/projects/{name}.md'})
+            self.assertEqual(set(after) - set(before), {f'cowork/projects/{name}/README.md'})
 
     def test_project_new_missing_case_variant_or_declared_layout_is_noop(self):
         for number, case in enumerate(('missing', 'Docs/plans', 'docs/Plans', 'declared')):
@@ -117,5 +115,5 @@ class ProjectDirectoryTests(unittest.TestCase):
                 after = self.snapshot()
                 self.assertEqual(sum(line.startswith('Note:') for line in output.splitlines()), 1)
                 self.assertEqual(before, {p: v for p, v in after.items() if p in before})
-                self.assertEqual(set(after) - set(before), {'cowork/projects/campaign.md'})
+                self.assertEqual(set(after) - set(before), {'cowork/projects/campaign/README.md'})
                 self.assertFalse((self.root / 'docs/plans/campaign').exists())

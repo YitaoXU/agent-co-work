@@ -52,7 +52,7 @@ class GitChecks(unittest.TestCase):
 
     def record(self, name, status='running', worktree=None):
         self.cw('new', name, '--kind', 'step', '--seat', 'worker-heavy')
-        path = self.root / 'cowork' / cw_module.today() / (name + '.md')
+        path = self.root / 'cowork/projects/_misc' / (cw_module.today() + '-' + name + '.md')
         self.cw('set', path, f'status={status}', f'worktree={worktree or ".worktrees/" + name}')
         return path
 
@@ -66,7 +66,7 @@ class GitChecks(unittest.TestCase):
                 for p in (self.root / '.git').rglob('*') if p.is_file()}
 
     def git_lines(self, output):
-        return [line for line in output.splitlines() if 'git (trunk=' in line]
+        return [line for line in output.splitlines() if line.startswith(('git (trunk=', 'git advisory (trunk='))]
 
     def test_categories_grouping_dirty_counts_and_read_only(self):
         self.repo()
@@ -79,6 +79,9 @@ class GitChecks(unittest.TestCase):
         shutil.rmtree(gone)  # Only disposable fixtures, to create a prunable entry.
         gone.mkdir()  # A leftover directory is not a live checkout; don't inspect its parent repo.
         (outside / 'new file').write_text('changed')
+        (outside / 'cache').mkdir()
+        for name in ('one', 'two'):
+            (outside / 'cache' / name).write_text('untracked')
         self.git('branch', 'merged-unused')
         before = self.snapshot()
         status = self.cw('status')
@@ -94,11 +97,13 @@ class GitChecks(unittest.TestCase):
             line = next(line for line in lines if repr(str(path)) in line)
             self.assertIn('merged worktree', line)
             if path != gone:
-                self.assertIn('uncommitted=' + ('1' if path == outside else '0'), line)
+                self.assertIn('uncommitted=' + ('2' if path == outside else '0'), line)
             else:
                 self.assertNotIn('uncommitted=', line)
-        self.assertIn('Validation OK; 6 over guideline.', lint)
+        self.assertIn('Validation OK; 0 over guideline.', lint)
         self.assertNotIn('Caps OK.', lint)
+        self.assertTrue(all(line.startswith('git advisory (trunk=trunk):') for line in lines))
+        self.assertNotIn('over guideline:', lint)
         self.assertEqual(before, self.snapshot())
 
     def test_active_worktrees_and_reserved_branches_excluded(self):
@@ -122,8 +127,8 @@ class GitChecks(unittest.TestCase):
         self.repo()
         self.worktree(self.root / '.worktrees/reused')
         record = self.record('reused')
-        older = self.root / 'cowork/20000101/reused.md'
-        older.parent.mkdir()
+        older = self.root / 'cowork/projects/_misc/20000101-reused.md'
+        older.parent.mkdir(exist_ok=True)
         older.write_text(cw_module.edit_header(record.read_text(), {'status': 'closed'}, older))
         self.assertEqual(self.git_lines(self.cw('lint')), [])
         self.cw('set', record, 'status=closed')

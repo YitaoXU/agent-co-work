@@ -84,11 +84,11 @@ cowork/cw lint 核对 SHA。使用以下描述准备项目的 Direction 和 Plan
 
 ### 核心概念
 
-- **项目（Project）**：记录在 `cowork/projects/<name>.md` 中的长期工作（`status: active|closed`，包含 `Direction`、`Plan`、`Resources`、`Decisions`），由协调员维护。独立任务可不关联项目。
+- **项目（Project）**：记录在 `cowork/projects/<name>/README.md` 中的长期工作（`status: active|closed`，包含 `Direction`、`Plan`、`Resources`、`Decisions`），由协调员维护。独立任务可不关联项目。
 - **任务（`kind: task`）**：以用户决策收尾的工作单元，运行在 `main` 或 `side` 线上（或 `-`）。每个任务启动前都必须获得用户批准，多个已批准任务可并行推进。
 - **步骤（`kind: step`）**：任务内部的具体工作（评审、实现、审计、修复、检查），可记录在任务的 `State` 中，也可新建带 `parent: <task>` 的独立步骤文件。协调员会话使用 `kind: seat`。
 - **席位（Seats）**：`cowork/seats.tsv` 中定义的命名角色（`coordinator`、`coordinator-alt`、`advisor`、`worker-heavy`、`worker-light`、`auditor`、`discussion`），将各角色映射到受支持的 agent CLI、模型、推理强度（effort）、生命周期（`short` 子终端或 `long` 无父终端），以及可选的带引号额外 CLI `args`。
-- **`cowork/` 文件**：`cowork/cw`（内嵌独立 CLI）、`kit-version`（已安装 kit 的提交和来源）、`seats.tsv`（席位表）、`coordinator.addr`（当前活跃协调员终端 ID）、`README.md`（自动生成的总览）、`projects/<name>.md`、路径永不迁移的每日任务记录 `yyyymmdd/<task>.md`、`locks/<resource>` 与 `lessons/`。
+- **`cowork/` 文件**：`cowork/cw`（内嵌独立 CLI）、`kit-version`（已安装 kit 的提交和来源）、`seats.tsv`（席位表）、`coordinator.addr`（当前活跃协调员终端 ID）、`README.md`（自动生成的总览）、`projects/<name>/README.md`、任务记录 `projects/<project>/yyyymmdd-<task>.md` 及项目 `history.md`、`locks/<resource>` 与 `lessons/`。
 
 ### 运行流程
 
@@ -118,6 +118,8 @@ flowchart TD
 
 ### 默认项目布局
 
+记录位于 `cowork/projects/<project>/yyyymmdd-<task>.md`：目录依次取任务的 project、父任务的 project，否则用 `_misc`（包括席位和独立讨论）。步骤与父任务同目录。`cw new` 拒绝同一天在任意项目目录中已用过的任务名；项目在创建时固定，`cw set project` 会拒绝。父任务跨目录查找：先匹配同日，否则取最新同名记录。锁和报告目标继续使用从文件名解析的 `yyyymmdd/<task>` 标识。记录创建后不再移动，下面的一次性迁移是唯一例外。项目历史存于项目 README 旁的 `history.md`，lessons 和 locks 布局不变。
+
 项目可在 `AGENTS.md` 中声明存放规则。Brief 明确指定的输出路径始终优先。新输出的 `<project>` 依次取任务、父任务的 project，否则为 `_misc`；项目名不含 `_`。可在标记区块外写一行 `cowork-outputs: <template>`，用 `{project}`、`{yyyymmdd}`、`{task}` 覆盖默认布局（例如 `output/{yyyymmdd}/{task}/`）；只有布局没有另行指定无项目任务的目录时才使用 `_misc`。启动提示通过 `COWORK_ROOT` 显示主 checkout 中的默认路径。已有输出和计划从不搬动，旧引用继续有效。忽略的证据留在本地，需要项目自己的备份策略。
 
 | 路径 | 内容 | 首次安装时 Git 跟踪 | 持久证据 |
@@ -125,7 +127,7 @@ flowchart TD
 | `docs/` | 日常指南、设计、已接受结论 | 跟踪 | 是 |
 | `docs/plans/<project>/` | 编号计划、长 Brief；每个项目或工作线目录各有 README 索引 | 跟踪 | 是 |
 | `docs/archive/` | 过时文字稿的带日期汇编 | 跟踪 | 是 |
-| `cowork/` | 每日记录、项目、席位、锁、教训 | 忽略 | 是，本地记录 |
+| `cowork/` | 按项目分组的记录、席位、锁、教训 | 忽略 | 是，本地记录 |
 | `output/<project>/<yyyymmdd>/<task>/` | 结果、审计发现、日志、汇总的 `log.md` | 忽略 | 是，保护引用路径 |
 | `.scratch/` | 主机本地操作回执、调度文件 | 忽略 | 仅操作回执 |
 | `.tmp/` | 可丢弃的克隆、沙箱、探测 | 忽略 | 否，先导出必要证据 |
@@ -173,9 +175,9 @@ cowork/cw lint
 
 **席位**：根据已安装的 CLI 查看[选择席位](#选择席位)与[席位配置](#席位配置)，其中包含单 CLI 示例。首次安装前，可向 `init` 传入 `--seat <seat>=<agent>:<model>:<effort>:<life>`（可重复指定）覆盖默认席位；检查新计划后，在完全相同的命令中追加 `--apply`。使用 `cowork/cw seats` 查看已安装的席位表。
 
-**Kit 版本**：首次安装的计划显示 `kit: to <sha>`，版本有变化的升级显示 `kit: from <old|unknown> to <sha>`。首次安装或升级会写入 `cowork/kit-version`，内容为一行 clone 的完整 HEAD 提交和 origin URL（移除 HTTPS 凭据）。`cowork/cw lint` 会输出已安装版本，供你与计划核对。仅在无告警和错误时输出 `Caps OK.`；长度、重复行或 Git 提示则显示 `Validation OK; <n> over guideline.`。版本未变时不输出版本变更行。普通 `init` 保留旧项目的版本状态，包括缺失的版本文件；使用 `--upgrade` 才会记录安装的发布版本。`init` 对 kit 未提交改动和开发仓库仍仅告警；`upgrade` 则拒绝这些 clone。
+**Kit 版本**：首次安装的计划显示 `kit: to <sha>`，版本有变化的升级显示 `kit: from <old|unknown> to <sha>`。首次安装或升级会写入 `cowork/kit-version`，内容为一行 clone 的完整 HEAD 提交和 origin URL（移除 HTTPS 凭据）。`cowork/cw lint` 会输出已安装版本，供你与计划核对。仅在无告警和错误时输出 `Caps OK.`；长度或重复行提示显示 `Validation OK; <n> over guideline.`；Git 提示单独使用 `git advisory (trunk=...)` 前缀，不计入该数量。版本未变时不输出版本变更行。普通 `init` 保留旧项目的版本状态，包括缺失的版本文件；使用 `--upgrade` 才会记录安装的发布版本。`init` 对 kit 未提交改动和开发仓库仍仅告警；`upgrade` 则拒绝这些 clone。
 
-**`init` 会触及的内容**：创建 `cowork/cw`、`cowork/kit-version`（仅首次安装）、`cowork/seats.tsv`、`cowork/coordinator.addr`、`cowork/<today>/coordinator.md`、`cowork/README.md` 和 `cowork/lessons/README.md`；将五个技能（`cowork`、`cowork-init`、`cowork-seat`、`cowork-consolidate`、`cowork-away`）复制到 `.claude/skills/` 和 `.agents/skills/`；首次安装时向 `.gitignore` 追加缺失的 `/cowork/`、`/output/`、`/.scratch/`、`/.tmp/`、`/.worktrees/`（计划中列出；去除行尾空白后，带或不带根目录锚点的已有行均算存在），向 `AGENTS.md` 追加带标记区块，并向 `CLAUDE.md` 添加 `@AGENTS.md`。已有安装的普通 init 和 `--upgrade` 逐字节保留 `.gitignore`，缺少默认项时提示。在改用锚点默认项之前安装的项目可能写的是不带锚点的 `cowork/`，它也会忽略 `.agents/skills/cowork/` 和 `.claude/skills/cowork/`；如需跟踪已安装的技能，请手动改为 `/cowork/`。普通 init 保留其他已有内容（包括标记指令块以外的已有项目文字），对已更新的安装重复运行会打印 `nothing to do`。执行 `python3 ~/.agent-co-work/bin/cw init --upgrade`（随后 `--upgrade --apply`）仅刷新 `cowork/cw`、`cowork/kit-version`、复制的技能和 `AGENTS.md` 的标记区块。
+**`init` 会触及的内容**：创建 `cowork/cw`、`cowork/kit-version`（仅首次安装）、`cowork/seats.tsv`、`cowork/coordinator.addr`、`cowork/projects/_misc/<today>-coordinator.md`、`cowork/README.md` 和 `cowork/lessons/README.md`；将五个技能（`cowork`、`cowork-init`、`cowork-seat`、`cowork-consolidate`、`cowork-away`）复制到 `.claude/skills/` 和 `.agents/skills/`；首次安装时向 `.gitignore` 追加缺失的 `/cowork/`、`/output/`、`/.scratch/`、`/.tmp/`、`/.worktrees/`（计划中列出；去除行尾空白后，带或不带根目录锚点的已有行均算存在），向 `AGENTS.md` 追加带标记区块，并向 `CLAUDE.md` 添加 `@AGENTS.md`。已有安装的普通 init 和 `--upgrade` 逐字节保留 `.gitignore`，缺少默认项时提示。在改用锚点默认项之前安装的项目可能写的是不带锚点的 `cowork/`，它也会忽略 `.agents/skills/cowork/` 和 `.claude/skills/cowork/`；如需跟踪已安装的技能，请手动改为 `/cowork/`。普通 init 保留其他已有内容（包括标记指令块以外的已有项目文字），对已更新的安装重复运行会打印 `nothing to do`。执行 `python3 ~/.agent-co-work/bin/cw init --upgrade`（随后 `--upgrade --apply`）仅刷新 `cowork/cw`、`cowork/kit-version`、复制的技能和 `AGENTS.md` 的标记区块。
 
 首次安装还会在计划中列出并用随附模板创建项目目录索引 `docs/plans/README.md` 和 `docs/plans/brief-template.md`，前提是不存在 plans 目录（检查不区分大小写，包括 `Docs/plans/`）。已有 plans 目录绝不覆盖或合并。安装后的普通 init 和 `--upgrade` 不创建也不触及这两个文件；缺少 plans 目录时打印一条提示。`cw project new <name>` 仅在实际大小写完全匹配的 `docs/plans/` 已存在、项目子目录不存在、且未声明 `cowork-outputs:` 布局时，从目录模板创建 `docs/plans/<name>/README.md`；否则不改 plans，只打印一条提示。
 
@@ -191,10 +193,18 @@ cowork/cw lint
 
 #### 升级细节
 
-- `cowork/cw upgrade` 检查发布 clone、执行 `--ff-only` 拉取，并展示升级计划与 SHA。
-- 用户确认后，协调员运行 `cowork/cw upgrade --apply`，**不再次拉取**，直接应用当前 clone，然后运行新安装的 lint。审阅至应用期间应保持共享 clone 不变；若其他项目更新了它，先重新审阅计划。
+旧布局中，若 running/blocked 的任务或步骤仍绑定终端，升级计划及应用（包括 `init --upgrade`）会在任何修改前拒绝；先完成或关闭列出的记录。
+
+- `cowork/cw upgrade` 检查发布 clone、执行 `--ff-only` 拉取（失败后重试一次），并展示升级计划与 SHA。
+- 用户确认后，协调员运行 `cowork/cw upgrade --apply`，**不再次拉取**，直接应用当前 clone，然后运行新安装的 lint；旧记录布局则打印迁移下一步。审阅至应用期间应保持共享 clone 不变；若其他项目更新了它，先重新审阅计划。
 - 对照确认的计划核对安装 SHA。升级刷新 CLI、内嵌模板、复制的技能、版本记录和 `AGENTS.md` 标记块。席位、任务记录、协调员地址、`.gitignore` 及标记块以外的项目文字保持原样。
-- kit 文件缺失、kit 不是 Git 仓库根目录、使用开发仓库、有任何未提交或未跟踪文件、项目安装不完整或拉取失败，都会停止升级。若旧 CLI 不支持 `upgrade`，协调员先执行上方旧版命令一次，此后使用短命令。
+- kit 文件缺失、kit 不是 Git 仓库根目录、使用开发仓库、有任何未提交或未跟踪文件、项目安装不完整或两次拉取失败，都会停止升级。两次拉取失败后，CLI 打印基于现有 clone 的精确 `init --upgrade` 计划与应用命令；使用回退前先检查 clone。若旧 CLI 不支持 `upgrade`，协调员先执行上方旧版命令一次，此后使用短命令。
+
+#### 一次性记录迁移
+
+存在旧 `cowork/yyyymmdd/` 目录或 `cowork/projects/<name>.md` 时，除迁移、升级（包括 `init --upgrade`）和帮助之外的命令都会停止，并用一行提示运行 `cowork/cw migrate-layout`。首次安装直接使用新布局。
+
+协调员先运行 `cowork/cw migrate-layout`，展示每个旧 → 新路径及项目来源（header、parent 或 `_misc`）。确认后运行 `cowork/cw migrate-layout --apply`，仅使用文件系统重命名，无需 Git。目标已存在、标识冲突，或 running/blocked 的任务或步骤仍有终端时，在任何修改前拒绝。项目记录变为 `<name>/README.md`，历史变为 `<name>/history.md`。迁移修复项目 README 和未关闭记录中的链接，重新生成 `cowork/README.md`，仅在 `AGENTS.md` 标记区块内重写旧引用。已关闭记录的内容、lessons、output 和 docs 保持不变。`cowork/projects/MOVED.tsv` 列出所有移动；再次运行显示 `nothing to do`。旧日期目录中的 `.DS_Store` 可保留至迁移，并仅随清空的目录一起删除；其他未知条目仍会拒绝。运行中的席位在继承的 `COWORK_TASK` 指向已搬走文件时，通过 `MOVED.tsv` 继续工作；迁移会打印每个运行席位的新路径。Plan 21 仅在所有迁移前启动的席位完成交接后移除此回退。
 
 #### 使用 Herdr 应用
 
@@ -234,21 +244,24 @@ Claude 的 effort 为 `low`、`medium`、`high`、`xhigh`、`max`；agy 列出�
 
 短 Brief 留在任务记录中。超过约 20 行、跨多个任务或需要作为项目文档保留的 Brief 放在 `docs/plans/<project>/`（无项目时为 `_misc`），任务记录引用它；根 README 索引这些目录，Brief 模板保留在根目录。计划使用 `NNN-<slug>.md`，Brief 使用 `NNN-<slug>-brief.md`，三位编号永不复用。每个项目或工作线目录各有 README，也可设下级子目录；编号按目录独立，除非父 README 声明共用编号。协调员在命名阶段转换和 Wrap-up/结项时更新计划 README 的 State 单元格，每格只写一句简短状态；执行细节保留在任务 State 和 `output/<project>/<yyyymmdd>/<task>/log.md`。
 
-- `cw report "<conclusion>; <path>"` 向协调员发送带任务前缀的消息。`--to <task>` 优先解析发送方同日记录，否则使用最新同名记录，发送给活跃目标并抄送协调员；目标缺失则只通知协调员。每个直接收件方都有送达回执。
-- 报告发送最多尝试三次，每次约 180 秒，整条命令共用 10 分钟预算（含 `--to` 的两个收件方）。每次重试前读取目标屏幕；正文已显示则视为送达，不再重发。进度写入 stderr，仅最终结果产生回执。任务投递、按键、启动及其他通知保持原有行为。
-- 协调员报告失败时追加 `REPORT (undelivered):`；随后相同正文和目的地送达时追加 `REPORT (delivered):`，保留失败记录。协调员从 State 读完报告后运行 `cw ack <taskfile>`，为每个未解决的正文/目的地追加 `REPORT (read):` 并保留历史；命令打印确认项，无待确认项时不输出。普通首次成功不新增 State 行。`cw status` 标记未解决回执，包括已关闭或未分配终端的任务；不同正文/目的地互不消除，再次失败会重新标记。
-- `cw index` 生成以 60 行为建议长度的概览：按项目/线路分组的活跃 task/seat，以及近 7 天关闭的记录。step 汇总为父任务行上的计数（同日父任务优先，否则最新）；无父任务的 step 留在每日记录中。超出时仍写入概览并告警；应进行整理。
+- `cw report "<conclusion>; <path>"` 向协调员发送带任务前缀的消息。`--to <task>` 优先解析发送方同日记录，否则使用最新同名记录，发送给活跃目标并抄送协调员；发送者就是当前协调员时跳过自己的抄送。目标缺失则只通知协调员，无收件方时退出码为 1。每个直接收件方都有送达回执。
+- 报告发送最多尝试三次，每次约 180 秒，整条命令共用 10 分钟预算（含 `--to` 的两个收件方）。每次重试前读取目标屏幕；正文已显示则视为送达，不再重发。进度写入 stderr，stdout 只输出一行最终送达结果（送达退出 0，失败退出 1），仅最终结果产生回执。任务投递、按键、启动及其他通知保持原有行为。
+- 未送达报告留在 `State`；送达、已读及已送达的交接确认写入 State 后按需创建的 `Receipts`，不计入长度。`cw status` 和 `cw ack` 读取两节，兼容旧 State 回执。协调员读完证据后运行 `cw ack <taskfile>`，确认未送达或送达但未读的报告；命令打印确认项，无待确认项时输出 `nothing pending`。仅追加的序号保留跨节顺序，再次失败会重新标记。已关闭记录只显示终端仍活跃或报告未送达的标记，status 不提示未读报告及已移除终端错误；未读仍阻止关闭。BLOCKED 只由头部 `blocked`，或去掉 `- ` 与可选日期时间前缀后以 `BLOCKED:` 开头的 State 行触发；后续 `UNBLOCKED:` 消除标记，引用他人的 BLOCKED 不触发。
+- `cw index` 生成以 60 行为建议长度的概览：按项目/线路分组的活跃 task/seat，以及近 7 天关闭的记录。step 汇总为父任务行上的计数（同日父任务优先，否则最新）；无父任务的 step 留在所属项目目录中。超出时仍写入概览并告警；应进行整理。
 - `cw lessons [yyyymmdd]` 从 Wrap-up/旧 Debrief 刷新每日 From tasks，保留 Takeaways。
 - `cw lint` 打印安装版本、校验头部和项目状态，并检查非空节行数：Goal <=3、State <=10、Handover <=20、项目 Decisions <=20。文件建议长度为教训 README <=40、概览 <=60；项目历史归档不受 Decisions 检查。长度超出与超过 40 字符的完全重复行输出 `over guideline: ...; consider cowork-consolidate`，退出码为 0。已关闭的任务记录不参与长度和重复行建议检查。保持简洁，超出时整理。项目/任务头部、名称、席位格式与路径/符号链接越界仍以退出码 1 失败。
 
-`cw status` 和 `cw lint` 只读检查本地 Git worktree 与分支：可清理的注册项、根目录外或 `.worktrees/` 外的 worktree、已合并仍保留的 worktree、任务已关闭或缺失的 worktree、无 worktree 的已合并分支，以及最后提交超过七天的未合并分支。活跃任务的 worktree 和登记分支不计入已合并遗留项。提示会注明作为主干的根目录当前分支，同一项合并列出全部标签，退出码为 0；过期未合并分支绝不标为可删除。Status 仅在有发现时输出摘要；lint 为仍存在的 worktree 补充未提交数量，并按每项一次计入建议总数。缺少 Git 或非 Git 根目录时静默跳过。这些检查不授权删除，仍须检查忽略文件、运行进程和证据引用。`cw set ... status=closed` 在登记的 worktree 或分支仍存在时提醒，关闭操作照常生效。每周归纳时会与你讨论 Git 提示。
+`cw status` 和 `cw lint` 只读检查本地 Git worktree 与分支：可清理的注册项、根目录外或 `.worktrees/` 外的 worktree、已合并仍保留的 worktree、任务已关闭或缺失的 worktree、无 worktree 的已合并分支，以及最后提交超过七天的未合并分支。活跃任务的 worktree 和登记分支不计入已合并遗留项。提示会注明作为主干的根目录当前分支，同一项合并列出全部标签，退出码为 0；过期未合并分支绝不标为可删除。Status 仅在有发现时输出摘要；lint 使用 `--untracked-files=normal` 为仍存在的 worktree 补充 `uncommitted=` 数量（未跟踪目录计为一项），以独立的 `git advisory (trunk=...)` 前缀输出。缺少 Git 或非 Git 根目录时静默跳过。这些检查不授权删除，仍须检查忽略文件、运行进程和证据引用。`cw set ... status=closed` 在登记的 worktree 或分支仍存在时提醒，关闭操作照常生效。每周归纳时会与你讨论 Git 提示。
 
-任务模板包含 `args: -`，旧 `size:` 和 `debrief` / `## Debrief` 仍可读取。用 `cw set` 修改头部。
+`cw new` 拒绝非协调员的 `COWORK_SEAT`，未设置时允许。任务模板包含 `args: -`，旧 `size:` 和 `debrief` / `## Debrief` 仍可读取。用 `cw set` 修改头部。
+
+执行 `cw set <taskfile> status=closed` 会以 `hc kill`、`hc rm` 结束活跃工作席位终端，并在 State 记录时间和结果。终端已被移除（`not_found`）时无需操作或新增回执，记录照常关闭。终端工作中或存在未送达／未读报告时，拒绝且不修改头部；应先阅读并 ack。`--keep-terminal` 跳过终端处理，`wrap-up` 不触碰终端。协调员终端默认保留并提示需用户同意；传入 `--user-approved` 才结束并记录授权。`cw status` 标记 `! closed, live terminal`，席位生命周期仍沿用配置。
 
 ### 协调员交接
 
+- 先在离任记录的 `Handover` 写本会话摘要：完成工作（任务 -> 结果和证据）、结论与决策、待用户决定事项、活跃席位终端、未提交路径及所属任务、下一步。建议不超过 20 行；完整长文放在 `output/_misc/<yyyymmdd>/<task>/handover.md` 并引用。摘要为空或只有自动生成行时拒绝交接且不修改文件；启动前打印完整提示词，并原样记录在继任者 Handover。
 - 运行 `cowork/cw handover context` 启动全新的 `coordinator`，`cowork/cw handover tokens` 切换到 `coordinator-alt`（或切回），或 `cowork/cw handover --accept` 接管；详见 [交接规则](skills/cowork/SKILL.md#size-limits-consolidation-and-handover)。
-- `--accept` 会将继任者的终端 ID 写入 `cowork/coordinator.addr`、向前任协调员发送接管确认并在自己的 `State` 中记录送达情况；离任方的 `cw handover` 会轮询 `coordinator.addr` 以确认交接完成。
+- `--accept` 会将继任者的终端 ID 写入 `cowork/coordinator.addr`、向前任协调员发送接管确认并在自己的记录中保存送达情况；离任方的 `cw handover` 会轮询 `coordinator.addr` 以确认交接完成。接管后，继任者根据离任 Handover 和引用文件，以聊天语言、结论优先向用户复述摘要，不从已关闭记录重新推导。继任者接管活跃或近期记录中的所有席位终端，无论谁启动，并继续协调。
 
 ### 无 Herdr 模式
 
@@ -258,6 +271,8 @@ Claude 的 effort 为 `low`、`medium`、`high`、`xhigh`、`max`；agy 列出�
 - `cowork/cw report` 会向 `State` 追加 `REPORT (undelivered): ...`、打印供人工转发的 `Relay to coordinator:` 行并以退出码 1 退出；`cowork/cw handover` 必须依赖 `HC_TERMINAL_ID`。
 
 ### 故障排查
+
+- **跨项目 `COWORK_ROOT`**：变量指向其他项目时，执行本项目的 `cowork/cw` 会拒绝继续。显式传入 `--root` 或取消该变量；指向同一项目的合法 worktree 不受影响。
 
 - **恢复 Claude Code 后终端身份错误**：恢复的会话可能使用另一个会话的 `HC_TERMINAL_ID` 运行工具。用 `echo $HC_TERMINAL_ID` 与 `cowork/coordinator.addr` 核对；若你确实是记录中的协调员，请固定正确值，例如 `HC_TERMINAL_ID=t22 cowork/cw start <taskfile>`。未设置 `COWORK_TASK` 的调用方会在 `start`、`lock next`、协调员的 `lock take` / `release --force`、`handover context|tokens` 和 `seat set` 前接受身份检查。席位调用方、`handover --accept`、`report` 及无 Herdr 的操作不受影响。
 - **信任与权限提示**：`cw start` 和 `cw handover` 仅在以下两种情况调用 `cw approve`：(a) 路径与项目根目录精确匹配的文件夹信任提示（`cw start` 中也可为任务指定的 worktree）；(b) `agy` 对普通 `cowork/cw ...` 命令的权限提示（选择 "always allow in this conversation"）。独立 `cw approve` 仍只接受根目录，同级目录不获准。其他任何提示或重复出现的不匹配提示都会输出屏幕末尾内容并以退出码 2 中止，不会按键；可用 `hc read <t> --lines 0` 查看并手动处理，或对可识别提示运行 `cowork/cw approve <t>`。
@@ -273,21 +288,22 @@ Claude 的 effort 为 `low`、`medium`、`high`、`xhigh`、`max`；agy 列出�
 |---|---|
 | `python3 ~/.agent-co-work/bin/cw init [--seat seat=agent:model:effort:life] [--upgrade] [--apply]` | 从固定 GitHub 发布 clone 安装或升级；规划版本，并在首次安装或升级时写入 `cowork/kit-version` |
 | `cw upgrade [--kit <dir>] [--apply]` | 拉取并显示发布计划/SHA；应用时不拉取，随后运行新 lint |
+| `cw migrate-layout [--apply]` | 预览或执行一次性旧记录迁移 |
 | `cw seats` | 打印 `cowork/seats.tsv` |
 | `cw seat set [--args='...'] <seat> <agent> <model> <effort> [life]` | 更新单个席位配置（省略 `--args` 保留原值，`--args=-` 清空）并追加一行 `State` |
-| `cw project new <name>` | 创建 `cowork/projects/<name>.md` |
-| `cw new <task> --seat <seat> (--kind task\|step \| --size large\|small) [--project <name>] [--line main\|side\|-] [--parent <task>] [--agent agent:model:effort[:life]] [--args='...'] [--worktree]` | 创建 `cowork/<today>/<task>.md`（及可选的 `.worktrees/<task>`） |
-| `cw set <taskfile> key=value ...` | 编辑经校验的任务 frontmatter 字段 |
+| `cw project new <name>` | 创建 `cowork/projects/<name>/README.md` |
+| `cw new <task> --seat <seat> (--kind task\|step \| --size large\|small) [--project <name>] [--line main\|side\|-] [--parent <task>] [--agent agent:model:effort[:life]] [--args='...'] [--worktree]` | 创建 `cowork/projects/<project>/<today>-<task>.md`（及可选的 `.worktrees/<task>`） |
+| `cw set <taskfile> key=value ... [--keep-terminal] [--user-approved]` | 编辑经校验的任务字段并执行上述终端关闭策略 |
 | `cw start <taskfile> [--print]` | 在 Herdr 中启动经关卡检查的任务/步骤，或仅打印启动命令 |
 | `cw check <taskfile>` | 显示终端 `hc get` 状态及最后 3 条 `State` 行 |
 | `cw approve <terminal>` | 自动响应可识别的根目录信任或 `agy` 的 `cowork/cw` 提示（否则退出码 2） |
-| `cw status` | 列出活跃已分配终端和未解决报告（`blocked`、`error`、`exited`、`BLOCKED:`、`undelivered report`）及锁状态（`! stale holder`） |
+| `cw status` | 列出终端、未送达／未读报告和锁；标记已关闭但仍活跃的终端及过期锁持有者 |
 | `cw lock next <resource> <task\|->` | 协调员设置或清空唯一队首 |
 | `cw lock take <resource>` | 为调用方任务获取空闲或排队就绪的锁 |
 | `cw lock expect <resource> <time>` | 向后继任务与协调员发送参考释放时间 |
 | `cw lock release <resource> [--evidence <path>] [--note <text>] [--force --holder <yyyymmdd/task>]` | 释放锁、通知后继任务与协调员并写入一条 `State` 行（`--force --holder` 仅限协调员；变更后失败返回 3） |
 | `cw report [--to <task>] "<conclusion>; <path>"` | 向协调员汇报（可选同时发给活跃任务终端） |
-| `cw ack <taskfile>` | 协调员确认已从 State 读过的未解决报告，保留回执历史 |
+| `cw ack <taskfile>` | 协调员确认从 State 和 Receipts 读过的待确认报告，保留回执历史 |
 | `cw handover [context\|tokens \| --accept]` | 启动继任协调员或接管 `coordinator.addr` |
 | `cw index` | 重新生成 `cowork/README.md` |
 | `cw lessons [yyyymmdd]` | 将 Wrap-up/Debrief 中的 `- lesson:` 汇总到 `cowork/lessons/<date>.md` |

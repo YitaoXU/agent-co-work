@@ -1,6 +1,6 @@
 # Plan NNN: <title>, brief
 
-Role: `<seat>`. Task file: `cowork/<yyyymmdd>/<task>.md`.
+Role: `<seat>`. Task file: `cowork/projects/<project>/<yyyymmdd>-<task>.md`.
 
 ## Goal
 
@@ -27,7 +27,7 @@ List exact paths of all files this task writes, including records and durable ev
 
 ## Completion summary
 
-Fill `## Wrap-up` in the task record, whose path never moves, then run `cowork/cw report "<conclusion>; <evidence path>"`:
+Fill `## Wrap-up` in the task record, whose path follows the core skill's migration exception, then run `cowork/cw report "<conclusion>; <evidence path>"`:
 
 - Result: what was carried out and verified.
 - Where: output paths, evidence, and commits.

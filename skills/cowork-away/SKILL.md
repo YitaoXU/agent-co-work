@@ -8,7 +8,7 @@ description: Prepare and run a user-approved task queue while the user is away, 
 Use when the user says they will be away. Read [cowork](../cowork/SKILL.md) for records, approval commands, audits, scheduled checks, and handover; the coordinator owns this procedure.
 
 1. **Window first.** Ask roughly how long the user will be away, their expected return, and what ends the window. Estimate each task's duration, reserve about 20% buffer, and order the queue to leave the most finished work. Include optional extra tasks for an early finish. At the expected return time, finish the current step, start nothing new, and keep checks running.
-2. **Before.** Ask all questions now. Create `cowork/<date>/away.md` (`kind: task`, `seat: coordinator`, project as fits); its Brief is the away plan, with these sections:
+2. **Before.** Ask all questions now. Create `cowork/projects/<project>/<date>-away.md` (`kind: task`, `seat: coordinator`, project as fits); its Brief is the away plan, with these sections:
 
 ```markdown
 Window: <rough duration; expected return; what ends the window>
