@@ -1333,21 +1333,26 @@ def init(root, args):
     source = read(Path(__file__))
     source = re.sub(r'^EMBEDDED = .*  # bundled assets$', lambda _: 'EMBEDDED = ' + repr(assets) + '  # bundled assets', source, count=1, flags=re.M)
     addr_path = inside(root, 'cowork/coordinator.addr')
-    address = read(addr_path).strip() if addr_path.exists() else '* - -'
-    caller = os.environ.get('HC_TERMINAL_ID')
-    if not addr_path.exists() and caller and args.apply:
-        info = terminal(hc('get', caller, '--json'))
-        address = f'* {caller} {info.get("name") or info.get("title") or "-"}'
-    initial = new_text('coordinator', 'seat', '-', 'coordinator')
-    initial = edit_header(initial, {'status': 'running', 'terminal': f'{address.split(maxsplit=2)[2]} ({caller})' if caller and args.apply else '-'})
-    initial = state_append(initial, f'collaboration started {dt.date.today()}; seats: ' + ', '.join(seat_rows(table)))
+    address, initial = None, None
+    if not addr_path.exists():
+        address, initial_terminal = '* - -', '-'
+        caller = os.environ.get('HC_TERMINAL_ID')
+        if caller and args.apply:
+            info = terminal(hc('get', caller, '--json'))
+            name = info.get('name') or info.get('title') or '-'
+            address = f'* {caller} {name}'
+            initial_terminal = f'{name} ({caller})'
+        initial = new_text('coordinator', 'seat', '-', 'coordinator')
+        initial = edit_header(initial, {'status': 'running', 'terminal': initial_terminal})
+        initial = state_append(initial, f'collaboration started {dt.date.today()}; seats: ' + ', '.join(seat_rows(table)))
     coordinator = inside(root, f'cowork/projects/_misc/{today()}-coordinator.md')
-    contents = {
-        'cowork/seats.tsv': table,
-        'cowork/coordinator.addr': address + '\n',
+    contents = {'cowork/seats.tsv': table}
+    if address is not None:
+        contents['cowork/coordinator.addr'] = address + '\n'
+    contents.update({
         'cowork/cw': source,
         'cowork/lessons/README.md': asset('templates/lessons-readme.md'),
-    }
+    })
     fresh = not inside(root, 'cowork/cw').exists()
     plans_exist = any(path.name.casefold() == 'plans'
                       for docs in root.glob('*') if docs.name.casefold() == 'docs' and docs.is_dir()
@@ -1364,11 +1369,11 @@ def init(root, args):
         contents[KIT_VERSION] = version + '\n'
     # On later dates, rerunning init must not create another coordinator record.
     existing_seat = legacy_layout(root) or any(header(read(p), p)[0].get('kind') == 'seat' for p in task_paths(root))
-    if not existing_seat:
+    if initial is not None and not existing_seat:
         contents[str(coordinator.relative_to(root))] = initial
     overview_path = inside(root, 'cowork/README.md')
     if not overview_path.exists():
-        contents['cowork/README.md'] = overview(root, address, (coordinator, initial) if not existing_seat else None)
+        contents['cowork/README.md'] = overview(root, address, (coordinator, initial) if initial is not None and not existing_seat else None)
     else:
         contents['cowork/README.md'] = read(overview_path)
     for base in ('.claude/skills', '.agents/skills'):

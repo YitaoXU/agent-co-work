@@ -56,7 +56,7 @@ cowork/cw lint
 旧布局中，若 running/blocked 的任务或步骤仍绑定终端，升级计划及应用（包括 `init --upgrade`）会在任何修改前拒绝；先完成或关闭列出的记录。
 
 - `cowork/cw upgrade` 检查发布 clone、执行 `--ff-only` 拉取（失败后重试一次），并展示升级计划与 SHA。
-- 用户确认后，协调员运行 `cowork/cw upgrade --apply`，**不再次拉取**，直接应用当前 clone，然后运行新安装的 lint；旧记录布局则打印迁移下一步。审阅至应用期间应保持共享 clone 不变；若其他项目更新了它，先重新审阅计划。
+- 用户确认后，协调员运行 `cowork/cw upgrade --apply`，**不再次拉取**，直接应用当前 clone，然后运行新安装的 lint；旧记录布局则打印迁移下一步。从 kit 72d1fd4 升级时，旧程序最后的 lint 会以退出码 1 结束，并提示 `Legacy record layout; run cowork/cw migrate-layout`。此时安装其实已经成功，接着执行迁移即可。审阅至应用期间应保持共享 clone 不变；若其他项目更新了它，先重新审阅计划。
 - 对照确认的计划核对安装 SHA。升级刷新 CLI、内嵌模板、复制的技能、版本记录和 `AGENTS.md` 标记块。席位、任务记录、协调员地址、`.gitignore` 及标记块以外的项目文字保持原样。
 - kit 文件缺失、kit 不是 Git 仓库根目录、使用开发仓库、有任何未提交或未跟踪文件、项目安装不完整或两次拉取失败，都会停止升级。两次拉取失败后，CLI 打印基于现有 clone 的精确 `init --upgrade` 计划与应用命令；使用回退前先检查 clone。若旧 CLI 不支持 `upgrade`，协调员先执行上方旧版命令一次，此后使用短命令。
 
