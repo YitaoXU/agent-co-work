@@ -72,16 +72,6 @@ What to do first:
 - **Approve Briefs and decisions:** Give the coordinator your project description, discuss Direction and Plan, approve each task's Brief before launch, decide hard questions when escalated, and review the coordinator's short conclusion-first Wrap-up summaries to agree on next steps. Anything you must decide is collected at the end of a message under a bold **▶ Decision needed** block; finished tasks with nothing left for you close automatically and are reported as closed.
 - **Work while you are away:** Approve a queued plan once and review a structured summary on return—see [Away mode](#away-mode).
 
-## Away mode
-
-Run an approved task queue while you are away—see [skill cowork-away](skills/cowork-away/SKILL.md) for the full procedure.
-
-- **Before:** Give a rough time window and answer every question up front. The coordinator prepares the queue with full Briefs, pre-answers, actions authorized by name, and limits; your single **go** approves the plan and every Brief in it.
-- **During:** No questions to you. Pre-answers are applied and logged; an unforeseen hard question or unauthorized risky action parks only that task while independent tasks continue. Audits and scheduled checks run unchanged, and at the expected return time the current step finishes with nothing new started.
-- **Return:** Receive one structured summary—**Done**, **Decided for you**, **Current phase**, and **Still pending**—plus any remaining decisions.
-
-<p align="center"><img src="guide/away.en.svg" alt="Away mode workflow diagram: Before, During, and Return split into You and Agents halves, with a bottom band noting that unforeseen hard questions or unauthorized risky actions park only that task while others continue" width="100%"></p>
-
 ## Seats
 
 Any seat can run any supported CLI (`claude`, `codex`, or `agy`); single-CLI setups work with Claude, Codex, or agy, and the coordinator proposes a table using only what you have installed. Each cell lists `agent model effort life`.
@@ -99,6 +89,16 @@ Any seat can run any supported CLI (`claude`, `codex`, or `agy`); single-CLI set
 <p align="center"><img src="guide/seats.en.svg" alt="Detailed seat diagram of agent-co-work: You, Coordinator (with coordinator-alt handover), Advisor, Workers, Auditor, and the on-demand discussion side seat" width="100%"></p>
 
 > **Note:** A `codex` or `agy` coordinator runs `hc` and `git` outside its sandbox, so approve those prompts when it asks.
+
+## Away mode
+
+Run an approved task queue while you are away—see [skill cowork-away](skills/cowork-away/SKILL.md) for the full procedure.
+
+- **Before:** Give a rough time window and answer every question up front. The coordinator prepares the queue with full Briefs, pre-answers, actions authorized by name, and limits; your single **go** approves the plan and every Brief in it.
+- **During:** The same task loop as normal mode runs, with dispatch, review, audits and Wrap-ups, except that your approvals come from the plan you approved, not from live prompts. No questions to you. Pre-answers are applied and logged; an unforeseen hard question or unauthorized risky action parks only that task while independent tasks continue. Scheduled checks keep running, and at the expected return time the current step finishes with nothing new started.
+- **Return:** Receive one structured summary—**Done**, **Decided for you**, **Current phase**, and **Still pending**—plus any remaining decisions.
+
+<p align="center"><img src="guide/away.en.svg" alt="Away mode workflow diagram: Before, During, and Return split into You and Agents halves, with a bottom band noting that unforeseen hard questions or unauthorized risky actions park only that task while others continue" width="100%"></p>
 
 ## Folder layout
 
