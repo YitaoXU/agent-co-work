@@ -2,11 +2,22 @@ English | [中文](README.zh.md) | [Overview page](https://yitaoxu.github.io/age
 
 # agent-co-work
 
-A portable kit that makes human-in-the-loop multi-agent work easier—you stay in the loop at every decision while several agent CLIs (`claude`, `codex`, `agy`) handle the rest on one project, on macOS or Linux with [Herdr](https://herdr.dev/download/) (`hc`), Python 3.9+, and `git`.
+## Contents
+
+- [Before you start](#before-you-start)
+- [Start your first coordinator](#start-your-first-coordinator)
+- [What you do afterwards](#what-you-do-afterwards)
+- [Seats](#seats)
+- [Away mode](#away-mode)
+- [Folder layout](#folder-layout)
+- [How it works](#how-it-works)
+- [Reference for agents](#reference-for-agents)
+
+A portable kit that makes human-in-the-loop multi-agent work easier - you stay in the loop at every decision while several agent CLIs (`claude`, `codex`, `agy`) handle the rest on one project, on macOS or Linux with [Herdr](https://herdr.dev/download/) (`hc`), Python 3.9+, and `git`.
 
 Agents run as named seats in persistent Herdr tabs, store state in plain files (`cowork/` records, `output/` evidence), and follow [skill cowork](skills/cowork/SKILL.md#task-loop), enforced by one standard-library Python CLI (`cowork/cw`). Any seat can run any supported CLI, including single-CLI setups.
 
-**Your role:** set Direction, approve the Plan and every Brief, decide hard questions and Wrap-ups, and consent to risky actions (deletions, data moves, destructive Git, unauthorized publishing, or closing a coordinator terminal). Agents draft, dispatch, execute, review, record, and hand over—workers and auditors never stage or commit.
+**Your role:** set Direction, approve the Plan and every Brief, decide hard questions and Wrap-ups, and consent to risky actions (deletions, data moves, destructive Git, unauthorized publishing, or closing a coordinator terminal). Agents draft, dispatch, execute, review, record, and hand over - workers and auditors never stage or commit.
 
 **What you get:**
 - **Approval & risk gates:** `cw start` refuses unapproved Briefs; review scales from coordinator checks and worker tests to fresh-session auditors and GPU early gates.
@@ -70,7 +81,7 @@ What to do first:
 - **Upgrade an existing project:** Tell the project's coordinator to **upgrade**, review the upgrade plan and kit SHA it shows, confirm before it applies, and check that the installed SHA matches the confirmed plan.
 - **Ask for a discussion seat:** Ask the coordinator to open a discussion (name an agent if you prefer), switch to the Herdr tab it gives you, and discuss directly there. Ask explicitly if you want it to edit project files, and let it know when you end the discussion so it reports conclusions and open questions back to the coordinator.
 - **Approve Briefs and decisions:** Give the coordinator your project description, discuss Direction and Plan, approve each task's Brief before launch, decide hard questions when escalated, and review the coordinator's short conclusion-first Wrap-up summaries to agree on next steps. Anything you must decide is collected at the end of a message under a bold **▶ Decision needed** block; finished tasks with nothing left for you close automatically and are reported as closed.
-- **Work while you are away:** Approve a queued plan once and review a structured summary on return—see [Away mode](#away-mode).
+- **Work while you are away:** Approve a queued plan once and review a structured summary on return - see [Away mode](#away-mode).
 
 ## Seats
 
@@ -92,11 +103,11 @@ Any seat can run any supported CLI (`claude`, `codex`, or `agy`); single-CLI set
 
 ## Away mode
 
-Run an approved task queue while you are away—see [skill cowork-away](skills/cowork-away/SKILL.md) for the full procedure.
+Run an approved task queue while you are away - see [skill cowork-away](skills/cowork-away/SKILL.md) for the full procedure.
 
 - **Before:** Give a rough time window and answer every question up front. The coordinator prepares the queue with full Briefs, pre-answers, actions authorized by name, and limits; your single **go** approves the plan and every Brief in it.
 - **During:** The same task loop as normal mode runs, with dispatch, review, audits and Wrap-ups, except that your approvals come from the plan you approved, not from live prompts. No questions to you. Pre-answers are applied and logged; an unforeseen hard question or unauthorized risky action parks only that task while independent tasks continue. Scheduled checks keep running, and at the expected return time the current step finishes with nothing new started.
-- **Return:** Receive one structured summary—**Done**, **Decided for you**, **Current phase**, and **Still pending**—plus any remaining decisions.
+- **Return:** Receive one structured summary - **Done**, **Decided for you**, **Current phase**, and **Still pending** - plus any remaining decisions.
 
 <p align="center"><img src="guide/away.en.svg" alt="Away mode workflow diagram: Before, During, and Return split into You and Agents halves, with a bottom band noting that unforeseen hard questions or unauthorized risky actions park only that task while others continue" width="100%"></p>
 

@@ -271,7 +271,7 @@
   <!-- Full-width Consent Band under the 5 You cards ("any time") -->
   <rect x="164" y="216" width="652" height="30" rx="7" class="band"/>
   <polygon points="212,227 216,231 212,235 208,231" class="dec-mark"/>
-  <text x="496" y="235" class="band-txt">Any time — consent: deletions, data moves, destructive Git, unauthorized publish, close coordinator</text>
+  <text x="496" y="235" class="band-txt">Any time - consent: deletions, data moves, destructive Git, unauthorized publish, close coordinator</text>
 
   <!-- Discussion seat dashed side box at right end of You lane -->
   <rect x="830" y="133" width="112" height="113" rx="8" class="side-box"/>
