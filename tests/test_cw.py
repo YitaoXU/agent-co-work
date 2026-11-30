@@ -34,7 +34,15 @@ def accept_handover():
         calls = [json.loads(line) for line in log.read_text().splitlines()]
         launch = [call for call in calls if call[0] == 'run'][-1]
         name = launch[launch.index('--name') + 1]
-        (root / 'cowork/coordinator.addr').write_text('t42 ' + name + '\n')
+        path = root / 'cowork/coordinator.addr'
+        rows = [line.split(maxsplit=2) for line in path.read_text().splitlines()]
+        successor = next((root / 'cowork/projects').glob('*/' + name + '.md'))
+        text = successor.read_text()
+        reason = next((line[10:] for line in text.splitlines() if line.startswith('- Reason: ')), '')
+        scope = reason.split()[1] if reason.startswith('project ') else None
+        caller = os.environ.get('HC_TERMINAL_ID', 't1')
+        path.write_text(''.join(' '.join((key, 't42', name) if tid == caller and (scope is None or key == scope)
+                                       else (key, tid, title)) + '\n' for key, tid, title in rows))
 # hc 0.1.22 Terminal/RunResult and WaitResult from `hc schema`, plus the
 # compact ls shape observed with `hc ls --json`. Configs override these defaults.
 def record(address, **changes):
@@ -289,7 +297,7 @@ class CWTests(unittest.TestCase):
         self.assertTrue((self.root / 'AGENTS.md').read_text().startswith('Existing project rules without newline\n'))
         self.assertTrue((self.root / 'CLAUDE.md').read_text().startswith('Existing Claude rules\n'))
         self.assertIn('advisor\tclaude\ttest\thigh\tshort', self.cw('seats').stdout)
-        self.assertEqual((self.root / 'cowork/coordinator.addr').read_text(), '- -\n')
+        self.assertEqual((self.root / 'cowork/coordinator.addr').read_text(), '* - -\n')
         skills = {'cowork', 'cowork-init', 'cowork-seat', 'cowork-consolidate', 'cowork-away'}
         for base in ('.agents/skills', '.claude/skills'):
             self.assertEqual({p.parent.name for p in (self.root / base).glob('*/SKILL.md')}, skills)
@@ -534,7 +542,7 @@ class CWTests(unittest.TestCase):
 
     def test_init_herdr_address(self):
         self.install(live=True)
-        self.assertEqual((self.root / 'cowork/coordinator.addr').read_text(), 't1 caller\n')
+        self.assertEqual((self.root / 'cowork/coordinator.addr').read_text(), '* t1 caller\n')
         before = self.snapshot()
         self.cw('init', '--apply', live=True)
         self.assertEqual(before, self.snapshot())
@@ -544,13 +552,16 @@ class CWTests(unittest.TestCase):
         self.configure(get={'t1': {'name': None, 'title': 'User opened terminal'}})
         self.install(live=True)
         address = self.root / 'cowork/coordinator.addr'
-        self.assertEqual(address.read_text(), 't1 User opened terminal\n')
+        self.assertEqual(address.read_text(), '* t1 User opened terminal\n')
         record = self.root / f'cowork/projects/_misc/{DAY}-coordinator.md'
         self.assertIn('terminal: User opened terminal (t1)', record.read_text())
+        successor = self.new('successor', seat='coordinator', size='small')
+        self.cw('set', successor, 'kind=seat', 'parent=coordinator')
         for title in ('Another title', None):
+            address.write_text('* t1 User opened terminal\n')
             self.configure(get={'t2': {'name': None, 'title': title}})
-            self.cw('handover', '--accept', live=True, env={'HC_TERMINAL_ID': 't2', 'COWORK_TASK': str(record)})
-            self.assertEqual(address.read_text(), f't2 {title or "-"}\n')
+            self.cw('handover', '--accept', live=True, env={'HC_TERMINAL_ID': 't2', 'COWORK_TASK': str(successor)})
+            self.assertEqual(address.read_text(), f'* t2 {title or "-"}\n')
 
     def test_seat_changes_only_one_line_and_own_state(self):
         self.install()
@@ -842,17 +853,19 @@ class CWTests(unittest.TestCase):
         coord_env = {'HC_TERMINAL_ID': 't99', 'COWORK_TASK': str(coordinator)}
         self.cw('lock', 'next', 'gpu', '-', env=coord_env)
         self.cw('lock', 'take', 'gpu', env=coord_env)
-        self.cw('lock', 'release', 'gpu', '--force', '--holder', f'{DAY}/coordinator', env=coord_env)
-        self.cw('seat', 'set', 'advisor', 'codex', 'model', 'high', env=coord_env)
+        self.cw('lock', 'release', 'gpu', '--force', '--holder', f'{DAY}/coordinator', env=coord_env, code=1)
+        self.cw('seat', 'set', 'advisor', 'codex', 'model', 'high', env=coord_env, code=1)
         self.cw('start', p, '--print')
         self.cw('seat', 'set', 'advisor', 'codex', 'model', 'high')
         self.cw('lock', 'next', 'gpu', '-')
         self.cw('lock', 'take', 'gpu')
         self.cw('lock', 'release', 'gpu', '--force', '--holder', f'{DAY}/coordinator', code=3)  # release succeeds; report is offline
-        self.cw('report', 'identity exemption; result.md', env={'HC_TERMINAL_ID': 't99'})
+        self.cw('report', 'identity exemption; result.md', env=coord_env)
         self.assertTrue(any(c[:2] == ['send', 't1'] for c in self.calls()))
-        self.cw('handover', '--accept', env={'HC_TERMINAL_ID': 't99'})
-        self.assertTrue((self.root / 'cowork/coordinator.addr').read_text().startswith('t99 '))
+        successor = self.new('successor', seat='coordinator', size='small')
+        self.cw('set', successor, 'kind=seat', 'parent=coordinator')
+        self.cw('handover', '--accept', env={'HC_TERMINAL_ID': 't99', 'COWORK_TASK': str(successor)})
+        self.assertTrue((self.root / 'cowork/coordinator.addr').read_text().startswith('* t99 '))
 
     def test_all_adapters_short_and_long(self):
         self.install()
@@ -1671,7 +1684,7 @@ sys.exit(namespace['main']())
                 module.handover(self.root, args)
         self.assertEqual(elapsed[0], 120)
         self.assertEqual([c for c in calls if c[0] == 'wait'], [])
-        self.assertEqual((self.root / 'cowork/coordinator.addr').read_text(), 't1 caller\n')
+        self.assertEqual((self.root / 'cowork/coordinator.addr').read_text(), '* t1 caller\n')
 
     def test_send_retry_respects_remaining_launch_deadline(self):
         module = self.module()
@@ -1770,7 +1783,7 @@ sys.exit(namespace['main']())
         values = self.module().header(successor.read_text())[0]
         self.assertEqual(values['terminal'], f'{DAY}-coordinator-2 (t42)')
         self.assertEqual(values['status'], 'blocked')
-        self.assertEqual((self.root / 'cowork/coordinator.addr').read_text(), 't1 caller\n')
+        self.assertEqual((self.root / 'cowork/coordinator.addr').read_text(), '* t1 caller\n')
 
     def test_fast_claude_undelivered_task_waits_before_recovery_send(self):
         module = self.module()
@@ -2013,7 +2026,7 @@ sys.exit(namespace['main']())
         result = self.cw('report', 'send failed; docs/result.md', live=True, env=environ, code=1)
         self.assertIn('Relay to coordinator:', result.stdout)
         self.cw('report', 'offline; docs/result.md', env=environ, code=1)
-        (self.root / 'cowork/coordinator.addr').write_text('- -\n')
+        (self.root / 'cowork/coordinator.addr').write_text('* - -\n')
         self.clear_calls()
         self.cw('report', 'no address; docs/result.md', live=True, env=environ, code=1)
         self.assertEqual(self.calls(), [])
@@ -2187,7 +2200,7 @@ sys.exit(namespace['main']())
         self.assertIn('REPORT to peer (skipped)', result.stdout)
         self.assertIn('REPORT to coordinator (t1) (undelivered)', result.stdout)
         self.configure()
-        (self.root / 'cowork/coordinator.addr').write_text('- -\n')
+        (self.root / 'cowork/coordinator.addr').write_text('* - -\n')
         result = self.cw('report', '--to', 'peer', 'no address; result.md', live=True,
                          env={'COWORK_TASK': str(sender)}, code=1)
         self.assertEqual([c[1] for c in self.calls() if c[0] == 'send'], ['t7'])
@@ -2213,7 +2226,7 @@ sys.exit(namespace['main']())
             with self.subTest(reason=reason, seat=seat):
                 p = self.root / f'cowork/projects/_misc/{DAY}-coordinator.md'
                 self.cw('set', p, 'seat=' + seat)
-                (self.root / 'cowork/coordinator.addr').write_text('t1 caller\n')
+                (self.root / 'cowork/coordinator.addr').write_text('* t1 caller\n')
                 self.configure(accept=True)
                 self.clear_calls()
                 self.cw('handover', reason, live=True, env={'COWORK_TASK': str(p)})
@@ -2229,7 +2242,7 @@ sys.exit(namespace['main']())
                     self.assertFalse(any(c[0] == 'wait' for c in self.calls()))
                 else:
                     self.assertIn(['wait', 't42', '--timeout', '20', '--json'], self.calls())
-                self.assertTrue((self.root / 'cowork/coordinator.addr').read_text().startswith('t42 ' + DAY + '-coordinator-'))
+                self.assertTrue((self.root / 'cowork/coordinator.addr').read_text().startswith('* t42 ' + DAY + '-coordinator-'))
                 successor = self.root / f'cowork/projects/_misc/{DAY}-{launch[launch.index("--name") + 1][9:]}.md'
                 self.assertIn('(t42)', successor.read_text())
                 self.assertIn('agent: -\n', successor.read_text())
@@ -2238,10 +2251,11 @@ sys.exit(namespace['main']())
 
     def test_handover_accept_and_authority(self):
         self.install(live=True)
-        p = self.root / f'cowork/projects/_misc/{DAY}-coordinator.md'
+        p = self.new('successor', seat='coordinator', size='small')
+        self.cw('set', p, 'kind=seat', 'parent=coordinator')
         self.cw('handover', '--accept', live=True, env={'HC_TERMINAL_ID': 't2', 'COWORK_TASK': str(p)})
-        self.assertEqual((self.root / 'cowork/coordinator.addr').read_text(), 't2 caller\n')
-        self.assertIn(['send', 't1', f'[coordinator] Coordinator handover accepted; {p}', '--json'], self.calls())
+        self.assertEqual((self.root / 'cowork/coordinator.addr').read_text(), '* t2 caller\n')
+        self.assertIn(['send', 't1', f'[successor] Coordinator handover accepted; {p}', '--json'], self.calls())
         self.assertIn('HANDOVER acceptance to t1 (delivered)', p.read_text())
         self.cw('handover', 'context', live=True, env={'COWORK_TASK': str(p)}, code=1)
         worker = self.new()
@@ -2253,7 +2267,7 @@ sys.exit(namespace['main']())
         outgoing = self.root / f'cowork/projects/_misc/{DAY}-coordinator.md'
         previous = outgoing.read_bytes()
         successor = self.new('successor', seat='coordinator-alt', size='small')
-        self.cw('set', successor, 'size=seat')
+        self.cw('set', successor, 'size=seat', 'parent=coordinator')
         env = {'HC_TERMINAL_ID': 't2', 'COWORK_TASK': str(successor)}
         self.cw('handover', '--accept', live=True, env=env)
         self.assertEqual(self.calls(), [['get', 't2', '--json'],
@@ -2263,17 +2277,17 @@ sys.exit(namespace['main']())
         state = successor.read_bytes()
         self.clear_calls()
         self.cw('handover', '--accept', live=True, env=env)
-        self.assertEqual(self.calls(), [['get', 't2', '--json']])
+        self.assertEqual(self.calls(), [])
         self.assertEqual(successor.read_bytes(), state)
 
     def test_handover_accept_failed_notification_is_recorded_without_resend(self):
         self.install(live=True)
         successor = self.new('successor', seat='coordinator', size='small')
-        self.cw('set', successor, 'size=seat')
+        self.cw('set', successor, 'size=seat', 'parent=coordinator')
         self.configure(fail=['send'])
         result = self.cw('handover', '--accept', live=True,
                          env={'HC_TERMINAL_ID': 't2', 'COWORK_TASK': str(successor)}, code=1)
-        self.assertEqual((self.root / 'cowork/coordinator.addr').read_text(), 't2 caller\n')
+        self.assertEqual((self.root / 'cowork/coordinator.addr').read_text(), '* t2 caller\n')
         self.assertIn('HANDOVER acceptance to t1 (undelivered)', successor.read_text())
         self.assertIn('Relay to previous coordinator: [successor]', result.stdout)
         self.assertEqual(len([c for c in self.calls() if c[0] == 'send']), 1)
@@ -2285,7 +2299,7 @@ sys.exit(namespace['main']())
         address = self.root / 'cowork/coordinator.addr'
         def fake_hc(*args, **kwargs):
             if args[0] == 'run':
-                address.write_text('t99 wrong successor\n')
+                address.write_text('* t99 wrong successor\n')
                 return {'address': 't42'}
             if args[0] == 'ls':
                 return []
@@ -2294,7 +2308,7 @@ sys.exit(namespace['main']())
             elapsed[0] += seconds
         args = type('Args', (), {'accept': False, 'reason': 'context'})()
         with mock.patch.dict(os.environ, HC_TERMINAL_ID='t1', COWORK_TASK=f'cowork/projects/_misc/{DAY}-coordinator.md'), mock.patch.object(module, 'hc', side_effect=fake_hc), mock.patch.object(module.time, 'monotonic', side_effect=lambda: elapsed[0]), mock.patch.object(module.time, 'sleep', side_effect=sleep):
-            with self.assertRaisesRegex(module.CWError, "has not accepted; coordinator.addr is still 't99 wrong successor'"):
+            with self.assertRaisesRegex(module.CWError, r"has not accepted; coordinator.addr is still '\* t99 wrong successor'"):
                 module.handover(self.root, args)
         self.assertEqual(elapsed[0], 120)
 
@@ -2305,7 +2319,7 @@ sys.exit(namespace['main']())
         address = self.root / 'cowork/coordinator.addr'
         for reason in ('context', 'tokens'):
             with self.subTest(reason=reason):
-                address.write_text('t1 caller\n')
+                address.write_text('* t1 caller\n')
                 elapsed, calls = [0], []
                 def fake_hc(*args, **kwargs):
                     calls.append(args)
@@ -2318,7 +2332,7 @@ sys.exit(namespace['main']())
                     return {'status': {'state': 'working'}, 'labels': {'herdr.space': 'test'}}
                 def sleep(seconds):
                     elapsed[0] += seconds
-                    address.write_text('t42 successor\n' if elapsed[0] >= 2 else 't99 wrong successor\n')
+                    address.write_text('* t42 successor\n' if elapsed[0] >= 2 else '* t99 wrong successor\n')
                 args = type('Args', (), {'accept': False, 'reason': reason})()
                 with mock.patch.dict(os.environ, HC_TERMINAL_ID='t1', COWORK_TASK=str(p)), mock.patch.object(module, 'hc', side_effect=fake_hc), mock.patch.object(module.time, 'monotonic', side_effect=lambda: elapsed[0]), mock.patch.object(module.time, 'sleep', side_effect=sleep), mock.patch.object(module.sys, 'stdout'):
                     module.handover(self.root, args)
@@ -2342,7 +2356,7 @@ sys.exit(namespace['main']())
         index = (self.root / 'cowork/README.md').read_text()
         self.assertIn(f'[work](projects/_misc/{DAY}-work.md)', index)
         self.assertEqual(index.count(f'projects/_misc/{DAY}-work.md'), 1)
-        self.assertIn('Coordinator: - -', index)
+        self.assertIn('Coordinators:\n- * - -', index)
         self.assertIn('lessons/README.md', index)
         self.assertLessEqual(len(index.splitlines()), 60)
         self.cw('lint')

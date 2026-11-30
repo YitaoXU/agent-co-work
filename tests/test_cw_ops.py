@@ -112,6 +112,7 @@ class OpsTests(unittest.TestCase):
         self.clear_calls()
         self.cw('set', p, 'status=closed', '--keep-terminal')
         self.assertEqual(self.calls(), [])
+        (self.root / 'cowork/coordinator.addr').write_text('* t8 successor\n')
         for seat in ('coordinator', 'coordinator-alt'):
             with self.subTest(seat=seat):
                 coordinator = self.coordinator()

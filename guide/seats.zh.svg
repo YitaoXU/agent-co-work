@@ -1,0 +1,360 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 660" width="960" height="660" role="img" aria-labelledby="title desc">
+  <title id="title">agent-co-work 席位协作与交接</title>
+  <desc id="desc">详细五泳道席位协作图：展示你、协调员、顾问、执行者与审计员在五个阶段（Direction、Plan、Brief、执行与审查、Wrap-up）中的分工，含五张用户决策卡片、你泳道下方随时同意高风险操作横带、右侧按需 discussion 讨论席、协调员标签区内的 coordinator-alt 交接标记，以及底部轻量单行风险审查与每项目一位协调员示意。</desc>
+  <style>
+    :root {
+      --bg: #f6f7f9;
+      --surface: #ffffff;
+      --fg: #18202c;
+      --muted: #5a6474;
+      --line: #dde2ea;
+      --line-strong: #c4cdd9;
+      --accent: #0e6e66;
+      --accent-soft: #e2f1ef;
+      --code-bg: #eef1f5;
+      --lane-alt: #f0f3f7;
+      --user-lane: #fcf7ef;
+      --dec-bg: #fef3e2;
+      --dec-border: #b45309;
+      --dec-fg: #7c2d12;
+      --dec-sub: #853a16;
+      --sans: "PingFang SC", "Noto Sans SC", "Hiragino Sans GB", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+      --mono: ui-monospace, "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #12161d;
+        --surface: #1a2029;
+        --fg: #e4e8ee;
+        --muted: #9aa4b3;
+        --line: #2c3440;
+        --line-strong: #3e4858;
+        --accent: #4fc2b6;
+        --accent-soft: #17312f;
+        --code-bg: #222a35;
+        --lane-alt: #161c24;
+        --user-lane: #1d1914;
+        --dec-bg: #2d1f11;
+        --dec-border: #f59e0b;
+        --dec-fg: #fde68a;
+        --dec-sub: #f6cf78;
+      }
+    }
+    text { font-family: var(--sans); fill: var(--fg); }
+    .panel { fill: var(--bg); stroke: var(--line); stroke-width: 1.5; }
+    .title { font-size: 16.5px; font-weight: 600; }
+    .subtitle { font-size: 12px; fill: var(--muted); }
+    .legend { font-size: 11.5px; fill: var(--muted); }
+
+    .phase-bg { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1; }
+    .phase-txt { font-size: 11.5px; font-weight: 600; fill: var(--accent); text-anchor: middle; }
+    .side-pill { fill: var(--code-bg); stroke: var(--line-strong); stroke-width: 1; }
+    .side-pill-txt { font-size: 11px; font-weight: 600; fill: var(--muted); text-anchor: middle; }
+
+    .lane-user { fill: var(--user-lane); stroke: var(--line); stroke-width: 1; }
+    .lane-even { fill: var(--surface); stroke: var(--line); stroke-width: 1; }
+    .lane-odd { fill: var(--lane-alt); stroke: var(--line); stroke-width: 1; }
+    .lane-bar-user { fill: var(--dec-border); }
+    .lane-bar-coord { fill: var(--accent); }
+    .lane-bar-muted { fill: var(--line-strong); }
+    .lane-name { font-size: 13px; font-weight: 600; fill: var(--fg); }
+    .lane-name-user { font-size: 13px; font-weight: 700; fill: var(--dec-fg); }
+    .lane-sub { font-size: 11px; fill: var(--muted); }
+    .lane-sub-user { font-size: 11px; fill: var(--dec-sub); }
+    .ho-pill { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1; stroke-dasharray: 3 2; }
+    .ho-title { font-size: 10.5px; font-weight: 700; fill: var(--accent); }
+    .ho-sub { font-size: 10px; fill: var(--fg); }
+
+    .dec-box { fill: var(--dec-bg); stroke: var(--dec-border); stroke-width: 1.5; }
+    .dec-title { font-size: 12px; font-weight: 700; fill: var(--dec-fg); text-anchor: middle; }
+    .dec-sub { font-size: 10.8px; fill: var(--dec-sub); text-anchor: middle; }
+    .dec-mono { font-family: var(--mono); font-size: 10.2px; font-weight: 600; fill: var(--dec-fg); text-anchor: middle; }
+    .dec-mark { fill: var(--dec-border); }
+    .band { fill: var(--dec-bg); stroke: var(--dec-border); stroke-width: 1.3; }
+    .band-txt { font-size: 11.5px; font-weight: 600; fill: var(--dec-fg); text-anchor: middle; }
+
+    .side-box { fill: var(--surface); stroke: var(--accent); stroke-width: 1.3; stroke-dasharray: 4 3; }
+    .step-box { fill: var(--surface); stroke: var(--line-strong); stroke-width: 1.25; }
+    .step-opt { fill: var(--surface); stroke: var(--muted); stroke-width: 1.15; stroke-dasharray: 4 3; }
+    .step-title { font-size: 12px; font-weight: 600; fill: var(--fg); text-anchor: middle; }
+    .step-title-acc { font-size: 12px; font-weight: 700; fill: var(--accent); text-anchor: middle; }
+    .step-sub { font-size: 10.6px; fill: var(--muted); text-anchor: middle; }
+    .edge-txt { font-size: 10.5px; fill: var(--accent); text-anchor: middle; }
+
+    .flow { fill: none; stroke: var(--accent); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+    .gate-flow { fill: none; stroke: var(--dec-border); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+    .opt-flow { fill: none; stroke: var(--muted); stroke-width: 1.3; stroke-dasharray: 4 3; stroke-linecap: round; stroke-linejoin: round; }
+    .loop-pill { fill: var(--bg); stroke: var(--accent); stroke-width: 1; }
+    .loop-txt { font-size: 11px; font-weight: 600; fill: var(--accent); text-anchor: middle; }
+
+    .foot-card { fill: var(--surface); stroke: var(--line); stroke-width: 1; }
+    .foot-hd { font-size: 11.5px; font-weight: 600; fill: var(--muted); }
+    .foot-note { font-size: 10.5px; fill: var(--muted); text-anchor: end; }
+    .mini-box { fill: var(--code-bg); stroke: var(--line); stroke-width: 0.9; }
+    .mini-title { font-size: 11px; font-weight: 600; fill: var(--fg); }
+    .mini-sub { font-size: 10.2px; fill: var(--muted); }
+    .mini-dot { fill: var(--accent); }
+    .mini-you { fill: var(--dec-bg); stroke: var(--dec-border); stroke-width: 1.2; }
+    .mini-you-txt { font-size: 11px; font-weight: 700; fill: var(--dec-fg); text-anchor: middle; }
+    .mini-chip-txt { font-size: 10.5px; font-weight: 600; fill: var(--fg); text-anchor: middle; }
+    .inset-line { fill: none; stroke: var(--line-strong); stroke-width: 1.2; }
+  </style>
+
+  <defs>
+    <marker id="arr-accent" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M1,1.5 L8.5,5 L1,8.5 z" fill="var(--accent)"/>
+    </marker>
+    <marker id="arr-dec" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M1,1.5 L8.5,5 L1,8.5 z" fill="var(--dec-border)"/>
+    </marker>
+    <marker id="arr-muted" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse">
+      <path d="M1,1.5 L8.5,5 L1,8.5 z" fill="var(--muted)"/>
+    </marker>
+  </defs>
+
+  <rect x="1" y="1" width="958" height="658" rx="14" class="panel"/>
+
+  <!-- Header & Legend -->
+  <text x="18" y="33" class="title">席位协作与交接</text>
+  <text x="18" y="50" class="subtitle">各席位如何在你与协调员下分工配合</text>
+
+  <rect x="664" y="19" width="14" height="14" rx="3.5" class="dec-box"/>
+  <polygon points="671,22.5 674.5,26 671,29.5 667.5,26" class="dec-mark"/>
+  <text x="685" y="30" class="legend">你的决定</text>
+
+  <rect x="802" y="19" width="14" height="14" rx="3.5" class="step-box"/>
+  <text x="823" y="30" class="legend">席位步骤</text>
+
+  <line x1="664" y1="47" x2="680" y2="47" class="flow" marker-end="url(#arr-accent)"/>
+  <text x="688" y="51" class="legend">主流程</text>
+
+  <line x1="802" y1="47" x2="818" y2="47" class="opt-flow" marker-end="url(#arr-muted)"/>
+  <text x="826" y="51" class="legend">按需 / 上报</text>
+
+  <!-- Return loop: Wrap-up -> Brief or Plan -->
+  <path d="M 762,92 L 762,72 Q 762,66 756,66 L 326,66 Q 320,66 320,72 L 320,89" class="flow" marker-end="url(#arr-accent)"/>
+  <path d="M 438,66 L 438,89" class="flow" marker-end="url(#arr-accent)"/>
+  <rect x="506" y="56" width="190" height="20" rx="10" class="loop-pill"/>
+  <text x="601" y="70" class="loop-txt">下一任务（Brief）或调整 Plan</text>
+
+  <!-- Phase Header Strip -->
+  <rect x="164" y="92" width="96" height="26" rx="6" class="phase-bg"/>
+  <text x="212" y="109" class="phase-txt">1. Direction</text>
+
+  <rect x="270" y="92" width="100" height="26" rx="6" class="phase-bg"/>
+  <text x="320" y="109" class="phase-txt">2. Plan</text>
+
+  <rect x="380" y="92" width="116" height="26" rx="6" class="phase-bg"/>
+  <text x="438" y="109" class="phase-txt">3. Brief</text>
+
+  <rect x="506" y="92" width="196" height="26" rx="6" class="phase-bg"/>
+  <text x="604" y="109" class="phase-txt">4. 执行与审查</text>
+
+  <rect x="712" y="92" width="104" height="26" rx="6" class="phase-bg"/>
+  <text x="764" y="109" class="phase-txt">5. Wrap-up</text>
+
+  <rect x="830" y="92" width="114" height="26" rx="6" class="side-pill"/>
+  <text x="887" y="109" class="side-pill-txt">独立讨论席</text>
+
+  <line x1="261" y1="105" x2="268" y2="105" class="flow" marker-end="url(#arr-accent)"/>
+  <line x1="371" y1="105" x2="378" y2="105" class="flow" marker-end="url(#arr-accent)"/>
+  <line x1="497" y1="105" x2="504" y2="105" class="flow" marker-end="url(#arr-accent)"/>
+  <line x1="703" y1="105" x2="710" y2="105" class="flow" marker-end="url(#arr-accent)"/>
+
+  <!-- === SWIMLANE BACKGROUNDS === -->
+  <rect x="12" y="126" width="936" height="128" rx="8" class="lane-user"/>
+  <rect x="12" y="126" width="4" height="128" rx="2" class="lane-bar-user"/>
+  <text x="24" y="185" class="lane-name-user">你</text>
+  <text x="24" y="201" class="lane-sub-user">用户</text>
+
+  <rect x="12" y="266" width="936" height="100" rx="8" class="lane-even"/>
+  <rect x="12" y="266" width="4" height="100" rx="2" class="lane-bar-coord"/>
+  <text x="24" y="286" class="lane-name">协调员</text>
+  <text x="24" y="301" class="lane-sub">每项目一位</text>
+  <rect x="20" y="309" width="131" height="49" rx="6" class="ho-pill"/>
+  <text x="27" y="323" class="ho-title">→ coordinator-alt</text>
+  <text x="27" y="337" class="ho-sub">约 60% 上下文交接</text>
+  <text x="27" y="350" class="ho-sub">继任者复述摘要</text>
+
+  <rect x="12" y="372" width="936" height="56" rx="8" class="lane-odd"/>
+  <rect x="12" y="372" width="4" height="56" rx="2" class="lane-bar-muted"/>
+  <text x="24" y="397" class="lane-name">顾问</text>
+  <text x="24" y="413" class="lane-sub">审阅并引证</text>
+
+  <rect x="12" y="434" width="936" height="62" rx="8" class="lane-even"/>
+  <rect x="12" y="434" width="4" height="62" rx="2" class="lane-bar-muted"/>
+  <text x="24" y="462" class="lane-name">执行者</text>
+  <text x="24" y="478" class="lane-sub">重型 / 轻量</text>
+
+  <rect x="12" y="502" width="936" height="56" rx="8" class="lane-odd"/>
+  <rect x="12" y="502" width="4" height="56" rx="2" class="lane-bar-muted"/>
+  <text x="24" y="527" class="lane-name">审计员</text>
+  <text x="24" y="543" class="lane-sub">全新会话</text>
+
+  <line x1="156" y1="126" x2="156" y2="558" stroke="var(--line)" stroke-width="1"/>
+
+  <!-- === CONNECTORS === -->
+  <line x1="261" y1="316" x2="268" y2="316" class="flow" marker-end="url(#arr-accent)"/>
+  <line x1="371" y1="316" x2="378" y2="316" class="flow" marker-end="url(#arr-accent)"/>
+  <line x1="497" y1="316" x2="504" y2="316" class="flow" marker-end="url(#arr-accent)"/>
+  <line x1="703" y1="316" x2="710" y2="316" class="flow" marker-end="url(#arr-accent)"/>
+
+  <!-- You lane <-> Coordinator -->
+  <line x1="212" y1="256" x2="212" y2="281" class="gate-flow" marker-start="url(#arr-dec)" marker-end="url(#arr-dec)"/>
+  <line x1="320" y1="256" x2="320" y2="281" class="gate-flow" marker-start="url(#arr-dec)" marker-end="url(#arr-dec)"/>
+  <line x1="438" y1="256" x2="438" y2="281" class="gate-flow" marker-start="url(#arr-dec)" marker-end="url(#arr-dec)"/>
+  <line x1="604" y1="256" x2="604" y2="281" class="opt-flow" marker-start="url(#arr-muted)" marker-end="url(#arr-muted)"/>
+  <line x1="764" y1="256" x2="764" y2="281" class="gate-flow" marker-start="url(#arr-dec)" marker-end="url(#arr-dec)"/>
+
+  <!-- Discussion side box <-> You and -> Coordinator -->
+  <line x1="818" y1="171" x2="828" y2="171" class="gate-flow" marker-start="url(#arr-dec)" marker-end="url(#arr-dec)"/>
+  <path d="M 887,246 L 887,310 Q 887,316 881,316 L 819,316" class="flow" marker-end="url(#arr-accent)"/>
+  <text x="854" y="332" class="edge-txt">交回结论</text>
+
+  <!-- Coordinator <-> Advisor -->
+  <line x1="320" y1="351" x2="320" y2="376" class="opt-flow" marker-start="url(#arr-muted)" marker-end="url(#arr-muted)"/>
+  <line x1="438" y1="351" x2="438" y2="376" class="opt-flow" marker-start="url(#arr-muted)" marker-end="url(#arr-muted)"/>
+  <line x1="764" y1="351" x2="764" y2="376" class="opt-flow" marker-start="url(#arr-muted)" marker-end="url(#arr-muted)"/>
+
+  <!-- Col 4 vertical flows -->
+  <line x1="538" y1="348" x2="538" y2="439" class="flow" marker-end="url(#arr-accent)"/>
+  <line x1="564" y1="442" x2="564" y2="351" class="opt-flow" marker-end="url(#arr-muted)"/>
+  <line x1="595" y1="465" x2="603" y2="465" class="flow" marker-end="url(#arr-accent)"/>
+  <line x1="644" y1="442" x2="644" y2="351" class="flow" marker-end="url(#arr-accent)"/>
+  <line x1="644" y1="488" x2="644" y2="506" class="flow" marker-end="url(#arr-accent)"/>
+  <line x1="693" y1="509" x2="693" y2="351" class="flow" marker-end="url(#arr-accent)"/>
+
+  <!-- === LANE 1: YOU === -->
+  <rect x="164" y="133" width="96" height="76" rx="8" class="dec-box"/>
+  <polygon points="174,142 178,146 174,150 170,146" class="dec-mark"/>
+  <text x="212" y="169" class="dec-title">商定 Direction</text>
+  <text x="212" y="191" class="dec-sub">确定项目方向</text>
+
+  <rect x="270" y="133" width="100" height="76" rx="8" class="dec-box"/>
+  <polygon points="280,142 284,146 280,150 276,146" class="dec-mark"/>
+  <text x="320" y="169" class="dec-title">批准 Plan</text>
+  <text x="320" y="191" class="dec-sub">记带日期决策</text>
+
+  <rect x="380" y="133" width="116" height="76" rx="8" class="dec-box"/>
+  <polygon points="390,142 394,146 390,150 386,146" class="dec-mark"/>
+  <text x="438" y="166" class="dec-title">批准每个 Brief</text>
+  <text x="438" y="185" class="dec-mono">cw start 拦截</text>
+  <text x="438" y="200" class="dec-sub">未批准拒绝启动</text>
+
+  <rect x="506" y="133" width="196" height="76" rx="8" class="dec-box"/>
+  <polygon points="516,142 520,146 516,150 512,146" class="dec-mark"/>
+  <text x="604" y="164" class="dec-title">裁决重大问题</text>
+  <text x="604" y="184" class="dec-sub">科学 · 范围 · 预算</text>
+  <text x="604" y="199" class="dec-sub">风险 · 关卡失败</text>
+
+  <rect x="712" y="133" width="104" height="76" rx="8" class="dec-box"/>
+  <polygon points="722,142 726,146 722,150 718,146" class="dec-mark"/>
+  <text x="764" y="166" class="dec-title">Wrap-up 后决策</text>
+  <text x="764" y="185" class="dec-sub">审阅摘要定下一步</text>
+  <text x="764" y="200" class="dec-sub">确认 Takeaways</text>
+
+  <!-- Full-width Consent Band under the 5 You cards -->
+  <rect x="164" y="216" width="652" height="30" rx="7" class="band"/>
+  <polygon points="292,227 296,231 292,235 288,231" class="dec-mark"/>
+  <text x="498" y="235" class="band-txt">随时需你同意：删除、移动数据、破坏性 Git、未授权发布、关闭协调员终端</text>
+
+  <!-- Discussion dashed side box at right end of You lane -->
+  <rect x="830" y="133" width="112" height="113" rx="8" class="side-box"/>
+  <text x="886" y="156" class="step-title-acc">discussion</text>
+  <text x="886" y="178" class="step-sub">独立标签页</text>
+  <text x="886" y="194" class="step-sub">直接与你讨论</text>
+  <text x="886" y="214" class="step-sub">结束时将结论</text>
+  <text x="886" y="229" class="step-sub">交回协调员</text>
+
+  <!-- === LANE 2: COORDINATOR === -->
+  <rect x="164" y="284" width="96" height="64" rx="8" class="step-box"/>
+  <text x="212" y="311" class="step-title">起草 Direction</text>
+  <text x="212" y="328" class="step-sub">与你商定范围</text>
+
+  <rect x="270" y="284" width="100" height="64" rx="8" class="step-box"/>
+  <text x="320" y="311" class="step-title">起草 Plan</text>
+  <text x="320" y="328" class="step-sub">列出编号任务</text>
+
+  <rect x="380" y="284" width="116" height="64" rx="8" class="step-box"/>
+  <text x="438" y="311" class="step-title">起草 Brief</text>
+  <text x="438" y="328" class="step-sub">步骤 · 完成 · 停止</text>
+
+  <rect x="506" y="284" width="196" height="64" rx="8" class="step-box"/>
+  <text x="604" y="311" class="step-title">派工、按档审查并验收</text>
+  <text x="604" y="328" class="step-sub">检查 Git · 答常规 · 按明确路径提交</text>
+
+  <rect x="712" y="284" width="104" height="64" rx="8" class="step-box"/>
+  <text x="764" y="311" class="step-title">起草 Wrap-up</text>
+  <text x="764" y="328" class="step-sub">摘要 · 关闭或待决</text>
+
+  <!-- === LANE 3: ADVISOR === -->
+  <rect x="270" y="379" width="100" height="42" rx="7" class="step-opt"/>
+  <text x="320" y="397" class="step-title">审阅 Plan</text>
+  <text x="320" y="412" class="step-sub">按需参与</text>
+
+  <rect x="380" y="379" width="116" height="42" rx="7" class="step-opt"/>
+  <text x="438" y="397" class="step-title">审阅 Brief</text>
+  <text x="438" y="412" class="step-sub">按需参与</text>
+
+  <rect x="712" y="379" width="104" height="42" rx="7" class="step-opt"/>
+  <text x="764" y="397" class="step-title">Wrap-up 建议</text>
+  <text x="764" y="412" class="step-sub">按需参与</text>
+
+  <!-- === LANE 4: WORKERS === -->
+  <rect x="506" y="442" width="88" height="46" rx="7" class="step-box"/>
+  <text x="550" y="462" class="step-title">执行 Brief</text>
+  <text x="550" y="478" class="step-sub">带证据汇报</text>
+
+  <rect x="606" y="442" width="76" height="46" rx="7" class="step-box"/>
+  <text x="644" y="462" class="step-title">测试 / 关卡</text>
+  <text x="644" y="478" class="step-sub">代码 · GPU</text>
+
+  <!-- === LANE 5: AUDITOR === -->
+  <rect x="506" y="509" width="196" height="42" rx="7" class="step-box"/>
+  <text x="604" y="527" class="step-title">全新会话审计</text>
+  <text x="604" y="542" class="step-sub">关键路径 · 非作者本人</text>
+
+  <!-- === LIGHT BOTTOM STRIP === -->
+  <rect x="12" y="568" width="612" height="78" rx="9" class="foot-card"/>
+  <text x="22" y="586" class="foot-hd">按风险分档审查</text>
+  <text x="614" y="586" class="foot-note">执行者与审计员从不提交</text>
+
+  <rect x="22" y="595" width="143" height="41" rx="6" class="mini-box"/>
+  <circle cx="31" cy="609" r="2.5" class="mini-dot"/>
+  <text x="39" y="613" class="mini-title">记录与文档</text>
+  <text x="31" y="628" class="mini-sub">协调员直接核对</text>
+
+  <rect x="172" y="595" width="143" height="41" rx="6" class="mini-box"/>
+  <circle cx="181" cy="609" r="2.5" class="mini-dot"/>
+  <text x="189" y="613" class="mini-title">普通代码</text>
+  <text x="181" y="628" class="mini-sub">跑测试 + 审 diff</text>
+
+  <rect x="322" y="595" width="143" height="41" rx="6" class="mini-box"/>
+  <circle cx="331" cy="609" r="2.5" class="mini-dot"/>
+  <text x="339" y="613" class="mini-title">关键路径</text>
+  <text x="331" y="628" class="mini-sub">全新会话审计员</text>
+
+  <rect x="472" y="595" width="142" height="41" rx="6" class="mini-box"/>
+  <circle cx="481" cy="609" r="2.5" class="mini-dot"/>
+  <text x="489" y="613" class="mini-title">GPU 实验</text>
+  <text x="481" y="628" class="mini-sub">审配置 + 早期关卡</text>
+
+  <rect x="636" y="568" width="312" height="78" rx="9" class="foot-card"/>
+  <text x="646" y="586" class="foot-hd">每项目一位协调员</text>
+
+  <rect x="646" y="604" width="52" height="28" rx="6" class="mini-you"/>
+  <text x="672" y="622" class="mini-you-txt">你</text>
+
+  <path d="M 698,618 L 707,618 L 707,596 L 901,596 M 750,596 L 750,602 M 824,596 L 824,602 M 901,596 L 901,602" class="inset-line"/>
+  <rect x="716" y="602" width="68" height="34" rx="6" class="mini-box"/>
+  <text x="750" y="617" class="mini-chip-txt">项目 A</text>
+  <text x="750" y="630" class="mini-sub" text-anchor="middle">协调员</text>
+
+  <rect x="790" y="602" width="68" height="34" rx="6" class="mini-box"/>
+  <text x="824" y="617" class="mini-chip-txt">项目 B</text>
+  <text x="824" y="630" class="mini-sub" text-anchor="middle">协调员</text>
+
+  <rect x="864" y="602" width="74" height="34" rx="6" class="mini-box"/>
+  <text x="901" y="617" class="mini-chip-txt">默认 (*)</text>
+  <text x="901" y="630" class="mini-sub" text-anchor="middle">全仓 · _misc</text>
+</svg>

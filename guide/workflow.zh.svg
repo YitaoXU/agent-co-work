@@ -1,0 +1,171 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 326" width="960" height="326" role="img" aria-labelledby="title desc">
+  <title id="title">agent-co-work 运行流程</title>
+  <desc id="desc">紧凑横向流程图：五个阶段卡片横向排列（Direction、Plan、Brief、执行、Wrap-up），每张卡片上半部为你的决策，下半部为 Agent 步骤，顶部回环标示下一任务从 Wrap-up 回到 Brief，底部全宽提示高风险操作随时需你同意。</desc>
+  <style>
+    :root {
+      --bg: #f6f7f9;
+      --surface: #ffffff;
+      --fg: #18202c;
+      --muted: #5a6474;
+      --line: #dde2ea;
+      --line-strong: #c4cdd9;
+      --accent: #0e6e66;
+      --accent-soft: #e2f1ef;
+      --dec-bg: #fef3e2;
+      --dec-border: #b45309;
+      --dec-fg: #7c2d12;
+      --dec-sub: #853a16;
+      --sans: "PingFang SC", "Noto Sans SC", "Hiragino Sans GB", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #12161d;
+        --surface: #1a2029;
+        --fg: #e4e8ee;
+        --muted: #9aa4b3;
+        --line: #2c3440;
+        --line-strong: #3e4858;
+        --accent: #4fc2b6;
+        --accent-soft: #17312f;
+        --dec-bg: #2d1f11;
+        --dec-border: #f59e0b;
+        --dec-fg: #fde68a;
+        --dec-sub: #f6cf78;
+      }
+    }
+    text { font-family: var(--sans); fill: var(--fg); }
+    .panel { fill: var(--bg); stroke: var(--line); stroke-width: 1.5; }
+    .title { font-size: 16px; font-weight: 600; }
+    .legend { font-size: 12px; fill: var(--muted); }
+    .card-frame { fill: none; stroke: var(--line-strong); stroke-width: 1.4; }
+    .top-half { fill: var(--dec-bg); }
+    .bot-half { fill: var(--surface); }
+    .top-bar { fill: var(--dec-border); }
+    .seam { stroke: var(--dec-border); stroke-width: 1.2; }
+    .seam-opt { stroke: var(--muted); stroke-width: 1.2; stroke-dasharray: 4 3; }
+    .stage-tag { font-size: 11px; font-weight: 700; fill: var(--dec-sub); }
+    .role-tag { font-size: 10.5px; font-weight: 600; fill: var(--muted); text-anchor: end; }
+    .role-tag-u { font-size: 10.5px; font-weight: 700; fill: var(--dec-sub); text-anchor: end; }
+    .dec-title { font-size: 13px; font-weight: 700; fill: var(--dec-fg); text-anchor: middle; }
+    .dec-sub { font-size: 11px; fill: var(--dec-sub); text-anchor: middle; }
+    .dec-mark { fill: var(--dec-border); }
+    .ag-title { font-size: 13px; font-weight: 600; fill: var(--fg); text-anchor: middle; }
+    .ag-sub { font-size: 11px; fill: var(--muted); text-anchor: middle; }
+    .flow { fill: none; stroke: var(--accent); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+    .loop-pill { fill: var(--bg); stroke: var(--accent); stroke-width: 1.1; }
+    .loop-txt { font-size: 11.5px; font-weight: 600; fill: var(--accent); text-anchor: middle; }
+    .band { fill: var(--dec-bg); stroke: var(--dec-border); stroke-width: 1.4; }
+    .band-txt { font-size: 13px; font-weight: 600; fill: var(--dec-fg); text-anchor: middle; }
+  </style>
+
+  <defs>
+    <marker id="arr-a" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M1,1.5 L8.5,5 L1,8.5 z" fill="var(--accent)"/>
+    </marker>
+    <clipPath id="c1"><rect x="18" y="84" width="164" height="164" rx="10"/></clipPath>
+    <clipPath id="c2"><rect x="208" y="84" width="164" height="164" rx="10"/></clipPath>
+    <clipPath id="c3"><rect x="398" y="84" width="164" height="164" rx="10"/></clipPath>
+    <clipPath id="c4"><rect x="588" y="84" width="164" height="164" rx="10"/></clipPath>
+    <clipPath id="c5"><rect x="778" y="84" width="164" height="164" rx="10"/></clipPath>
+  </defs>
+
+  <rect x="1" y="1" width="958" height="324" rx="14" class="panel"/>
+
+  <!-- Header & Legend -->
+  <text x="20" y="32" class="title">agent-co-work 运行流程</text>
+  <rect x="656" y="19" width="14" height="14" rx="3.5" fill="var(--dec-bg)" stroke="var(--dec-border)" stroke-width="1.4"/>
+  <polygon points="663,22.5 666.5,26 663,29.5 659.5,26" class="dec-mark"/>
+  <text x="678" y="30" class="legend">上半：你的决定</text>
+  <rect x="794" y="19" width="14" height="14" rx="3.5" fill="var(--surface)" stroke="var(--line-strong)" stroke-width="1.3"/>
+  <text x="816" y="30" class="legend">下半：Agent 步骤</text>
+
+  <!-- Loop arrow: Wrap-up -> Brief -->
+  <path d="M 860,84 L 860,64 Q 860,58 854,58 L 486,58 Q 480,58 480,64 L 480,81" class="flow" marker-end="url(#arr-a)"/>
+  <rect x="630" y="47" width="80" height="22" rx="11" class="loop-pill"/>
+  <text x="670" y="62" class="loop-txt">下一任务</text>
+
+  <!-- Horizontal arrows between 5 split cards -->
+  <line x1="184" y1="166" x2="205" y2="166" class="flow" marker-end="url(#arr-a)"/>
+  <line x1="374" y1="166" x2="395" y2="166" class="flow" marker-end="url(#arr-a)"/>
+  <line x1="564" y1="166" x2="585" y2="166" class="flow" marker-end="url(#arr-a)"/>
+  <line x1="754" y1="166" x2="775" y2="166" class="flow" marker-end="url(#arr-a)"/>
+
+  <!-- Card 1: Direction -->
+  <g clip-path="url(#c1)">
+    <rect x="18" y="84" width="164" height="82" class="top-half"/>
+    <rect x="18" y="84" width="164" height="4" class="top-bar"/>
+    <rect x="18" y="166" width="164" height="82" class="bot-half"/>
+    <line x1="18" y1="166" x2="182" y2="166" class="seam"/>
+  </g>
+  <rect x="18" y="84" width="164" height="164" rx="10" class="card-frame"/>
+  <text x="30" y="104" class="stage-tag">1. Direction</text>
+  <text x="170" y="104" class="role-tag-u">你</text>
+  <text x="100" y="138" class="dec-title">商定 Direction</text>
+  <text x="170" y="182" class="role-tag">Agent</text>
+  <text x="100" y="214" class="ag-title">起草 Direction</text>
+
+  <!-- Card 2: Plan -->
+  <g clip-path="url(#c2)">
+    <rect x="208" y="84" width="164" height="82" class="top-half"/>
+    <rect x="208" y="84" width="164" height="4" class="top-bar"/>
+    <rect x="208" y="166" width="164" height="82" class="bot-half"/>
+    <line x1="208" y1="166" x2="372" y2="166" class="seam"/>
+  </g>
+  <rect x="208" y="84" width="164" height="164" rx="10" class="card-frame"/>
+  <text x="220" y="104" class="stage-tag">2. Plan</text>
+  <text x="360" y="104" class="role-tag-u">你</text>
+  <text x="290" y="138" class="dec-title">批准 Plan</text>
+  <text x="360" y="182" class="role-tag">Agent</text>
+  <text x="290" y="206" class="ag-title">起草 Plan</text>
+  <text x="290" y="226" class="ag-sub">顾问按需审阅</text>
+
+  <!-- Card 3: Brief -->
+  <g clip-path="url(#c3)">
+    <rect x="398" y="84" width="164" height="82" class="top-half"/>
+    <rect x="398" y="84" width="164" height="4" class="top-bar"/>
+    <rect x="398" y="166" width="164" height="82" class="bot-half"/>
+    <line x1="398" y1="166" x2="562" y2="166" class="seam"/>
+  </g>
+  <rect x="398" y="84" width="164" height="164" rx="10" class="card-frame"/>
+  <text x="410" y="104" class="stage-tag">3. Brief</text>
+  <text x="550" y="104" class="role-tag-u">你</text>
+  <text x="480" y="132" class="dec-title">批准每个 Brief</text>
+  <text x="480" y="151" class="dec-sub">未批准拒绝启动</text>
+  <text x="550" y="182" class="role-tag">Agent</text>
+  <text x="480" y="214" class="ag-title">起草 Brief</text>
+
+  <!-- Card 4: Run -->
+  <g clip-path="url(#c4)">
+    <rect x="588" y="84" width="164" height="82" class="top-half"/>
+    <rect x="588" y="84" width="164" height="4" class="top-bar"/>
+    <rect x="588" y="166" width="164" height="82" class="bot-half"/>
+    <line x1="588" y1="166" x2="752" y2="166" class="seam-opt"/>
+  </g>
+  <rect x="588" y="84" width="164" height="164" rx="10" class="card-frame"/>
+  <text x="600" y="104" class="stage-tag">4. 执行</text>
+  <text x="740" y="104" class="role-tag-u">你</text>
+  <text x="670" y="132" class="dec-title">裁决重大问题</text>
+  <text x="670" y="151" class="dec-sub">遇难题先问你</text>
+  <text x="740" y="182" class="role-tag">Agent</text>
+  <text x="670" y="206" class="ag-title">派工并执行</text>
+  <text x="670" y="226" class="ag-sub">关键路径由审计员检查</text>
+
+  <!-- Card 5: Wrap-up -->
+  <g clip-path="url(#c5)">
+    <rect x="778" y="84" width="164" height="82" class="top-half"/>
+    <rect x="778" y="84" width="164" height="4" class="top-bar"/>
+    <rect x="778" y="166" width="164" height="82" class="bot-half"/>
+    <line x1="778" y1="166" x2="942" y2="166" class="seam"/>
+  </g>
+  <rect x="778" y="84" width="164" height="164" rx="10" class="card-frame"/>
+  <text x="790" y="104" class="stage-tag">5. Wrap-up</text>
+  <text x="930" y="104" class="role-tag-u">你</text>
+  <text x="860" y="138" class="dec-title">Wrap-up 后决策</text>
+  <text x="930" y="182" class="role-tag">Agent</text>
+  <text x="860" y="214" class="ag-title">审查并汇总 Wrap-up</text>
+
+  <!-- Full-width Consent Band -->
+  <rect x="18" y="264" width="924" height="44" rx="9" class="band"/>
+  <polygon points="326,282 331,286 326,290 321,286" class="dec-mark"/>
+  <text x="488" y="291" class="band-txt">删除、移动数据、发布、破坏性 Git：随时需你同意</text>
+</svg>

@@ -1,0 +1,376 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 660" width="960" height="660" role="img" aria-labelledby="title desc">
+  <title id="title">agent-co-work seats and handoffs</title>
+  <desc id="desc">Detailed five-lane seat diagram (You, Coordinator, Advisor, Workers, Auditor) across five stages (Direction, Plan, Brief, Run and review, Wrap-up) with five user decision cards, a full-width any-time consent band under the You lane, an on-demand discussion side box linked to You and Coordinator, a coordinator-alt handover marker inside the Coordinator lane label area, a light one-row review-by-risk summary, and a light one-coordinator-per-project inset.</desc>
+  <style>
+    :root {
+      --bg: #f6f7f9;
+      --surface: #ffffff;
+      --fg: #18202c;
+      --muted: #5a6474;
+      --line: #dde2ea;
+      --line-strong: #c4cdd9;
+      --accent: #0e6e66;
+      --accent-soft: #e2f1ef;
+      --code-bg: #eef1f5;
+      --lane-alt: #f0f3f7;
+      --user-lane: #fcf7ef;
+      --dec-bg: #fef3e2;
+      --dec-border: #b45309;
+      --dec-fg: #7c2d12;
+      --dec-sub: #853a16;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "IBM Plex Sans", "Noto Sans SC", "PingFang SC", system-ui, sans-serif;
+      --mono: ui-monospace, "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #12161d;
+        --surface: #1a2029;
+        --fg: #e4e8ee;
+        --muted: #9aa4b3;
+        --line: #2c3440;
+        --line-strong: #3e4858;
+        --accent: #4fc2b6;
+        --accent-soft: #17312f;
+        --code-bg: #222a35;
+        --lane-alt: #161c24;
+        --user-lane: #1d1914;
+        --dec-bg: #2d1f11;
+        --dec-border: #f59e0b;
+        --dec-fg: #fde68a;
+        --dec-sub: #f6cf78;
+      }
+    }
+    text { font-family: var(--sans); fill: var(--fg); }
+    .panel { fill: var(--bg); stroke: var(--line); stroke-width: 1.5; }
+    .title { font-size: 16.5px; font-weight: 600; letter-spacing: -0.01em; }
+    .subtitle { font-size: 12px; fill: var(--muted); }
+    .legend { font-size: 11.5px; fill: var(--muted); }
+
+    .phase-bg { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1; }
+    .phase-txt { font-size: 11.5px; font-weight: 600; fill: var(--accent); text-anchor: middle; }
+    .side-pill { fill: var(--code-bg); stroke: var(--line-strong); stroke-width: 1; }
+    .side-pill-txt { font-size: 11px; font-weight: 600; fill: var(--muted); text-anchor: middle; }
+
+    .lane-user { fill: var(--user-lane); stroke: var(--line); stroke-width: 1; }
+    .lane-even { fill: var(--surface); stroke: var(--line); stroke-width: 1; }
+    .lane-odd { fill: var(--lane-alt); stroke: var(--line); stroke-width: 1; }
+    .lane-bar-user { fill: var(--dec-border); }
+    .lane-bar-coord { fill: var(--accent); }
+    .lane-bar-muted { fill: var(--line-strong); }
+    .lane-name { font-size: 12.5px; font-weight: 600; fill: var(--fg); }
+    .lane-name-user { font-size: 12.5px; font-weight: 700; fill: var(--dec-fg); }
+    .lane-sub { font-size: 11px; fill: var(--muted); }
+    .lane-sub-user { font-size: 11px; fill: var(--dec-sub); }
+    .ho-pill { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1; stroke-dasharray: 3 2; }
+    .ho-title { font-size: 10.5px; font-weight: 700; fill: var(--accent); }
+    .ho-sub { font-size: 10px; fill: var(--fg); }
+
+    .dec-box { fill: var(--dec-bg); stroke: var(--dec-border); stroke-width: 1.5; }
+    .dec-title { font-size: 11.5px; font-weight: 700; fill: var(--dec-fg); text-anchor: middle; }
+    .dec-sub { font-size: 10.8px; fill: var(--dec-sub); text-anchor: middle; }
+    .dec-mono { font-family: var(--mono); font-size: 10.2px; font-weight: 600; fill: var(--dec-fg); text-anchor: middle; }
+    .dec-mark { fill: var(--dec-border); }
+    .band { fill: var(--dec-bg); stroke: var(--dec-border); stroke-width: 1.3; }
+    .band-txt { font-size: 11px; font-weight: 600; fill: var(--dec-fg); text-anchor: middle; }
+
+    .side-box { fill: var(--surface); stroke: var(--accent); stroke-width: 1.3; stroke-dasharray: 4 3; }
+    .step-box { fill: var(--surface); stroke: var(--line-strong); stroke-width: 1.25; }
+    .step-opt { fill: var(--surface); stroke: var(--muted); stroke-width: 1.15; stroke-dasharray: 4 3; }
+    .step-title { font-size: 11.5px; font-weight: 600; fill: var(--fg); text-anchor: middle; }
+    .step-title-acc { font-size: 11.5px; font-weight: 700; fill: var(--accent); text-anchor: middle; }
+    .step-sub { font-size: 10.6px; fill: var(--muted); text-anchor: middle; }
+    .edge-txt { font-size: 10.5px; fill: var(--accent); text-anchor: middle; }
+
+    .flow { fill: none; stroke: var(--accent); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+    .gate-flow { fill: none; stroke: var(--dec-border); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+    .opt-flow { fill: none; stroke: var(--muted); stroke-width: 1.3; stroke-dasharray: 4 3; stroke-linecap: round; stroke-linejoin: round; }
+    .loop-pill { fill: var(--bg); stroke: var(--accent); stroke-width: 1; }
+    .loop-txt { font-size: 11px; font-weight: 600; fill: var(--accent); text-anchor: middle; }
+
+    .foot-card { fill: var(--surface); stroke: var(--line); stroke-width: 1; }
+    .foot-hd { font-size: 11.5px; font-weight: 600; fill: var(--muted); }
+    .foot-note { font-size: 10.5px; fill: var(--muted); text-anchor: end; }
+    .mini-box { fill: var(--code-bg); stroke: var(--line); stroke-width: 0.9; }
+    .mini-title { font-size: 10.8px; font-weight: 600; fill: var(--fg); }
+    .mini-sub { font-size: 10.2px; fill: var(--muted); }
+    .mini-dot { fill: var(--accent); }
+    .mini-you { fill: var(--dec-bg); stroke: var(--dec-border); stroke-width: 1.2; }
+    .mini-you-txt { font-size: 10.8px; font-weight: 700; fill: var(--dec-fg); text-anchor: middle; }
+    .mini-chip-txt { font-size: 10.5px; font-weight: 600; fill: var(--fg); text-anchor: middle; }
+    .inset-line { fill: none; stroke: var(--line-strong); stroke-width: 1.2; }
+  </style>
+
+  <defs>
+    <marker id="arr-accent" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M1,1.5 L8.5,5 L1,8.5 z" fill="var(--accent)"/>
+    </marker>
+    <marker id="arr-dec" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M1,1.5 L8.5,5 L1,8.5 z" fill="var(--dec-border)"/>
+    </marker>
+    <marker id="arr-muted" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse">
+      <path d="M1,1.5 L8.5,5 L1,8.5 z" fill="var(--muted)"/>
+    </marker>
+  </defs>
+
+  <rect x="1" y="1" width="958" height="658" rx="14" class="panel"/>
+
+  <!-- Header & Legend -->
+  <text x="18" y="33" class="title">Seats and handoffs</text>
+  <text x="18" y="50" class="subtitle">How every seat works under you and the coordinator</text>
+
+  <rect x="652" y="19" width="14" height="14" rx="3.5" class="dec-box"/>
+  <polygon points="659,22.5 662.5,26 659,29.5 655.5,26" class="dec-mark"/>
+  <text x="673" y="30" class="legend">Your decision</text>
+
+  <rect x="794" y="19" width="14" height="14" rx="3.5" class="step-box"/>
+  <text x="815" y="30" class="legend">Seat step</text>
+
+  <line x1="652" y1="47" x2="668" y2="47" class="flow" marker-end="url(#arr-accent)"/>
+  <text x="676" y="51" class="legend">Main flow</text>
+
+  <line x1="794" y1="47" x2="810" y2="47" class="opt-flow" marker-end="url(#arr-muted)"/>
+  <text x="818" y="51" class="legend">Optional / escalate</text>
+
+  <!-- Return loop: Wrap-up -> Brief or Plan -->
+  <path d="M 762,92 L 762,72 Q 762,66 756,66 L 326,66 Q 320,66 320,72 L 320,89" class="flow" marker-end="url(#arr-accent)"/>
+  <path d="M 438,66 L 438,89" class="flow" marker-end="url(#arr-accent)"/>
+  <rect x="502" y="56" width="198" height="20" rx="10" class="loop-pill"/>
+  <text x="601" y="70" class="loop-txt">next task (Brief) or adjust Plan</text>
+
+  <!-- Phase Header Strip: 5 stage cols (x=164..816) + side seat (x=830..944) -->
+  <!-- C1: 164..260 (cx 212), C2: 270..370 (cx 320), C3: 380..496 (cx 438), C4: 506..702 (cx 604), C5: 712..816 (cx 764), Side: 830..944 (cx 887) -->
+  <rect x="164" y="92" width="96" height="26" rx="6" class="phase-bg"/>
+  <text x="212" y="109" class="phase-txt">1. Direction</text>
+
+  <rect x="270" y="92" width="100" height="26" rx="6" class="phase-bg"/>
+  <text x="320" y="109" class="phase-txt">2. Plan</text>
+
+  <rect x="380" y="92" width="116" height="26" rx="6" class="phase-bg"/>
+  <text x="438" y="109" class="phase-txt">3. Brief</text>
+
+  <rect x="506" y="92" width="196" height="26" rx="6" class="phase-bg"/>
+  <text x="604" y="109" class="phase-txt">4. Run &amp; review</text>
+
+  <rect x="712" y="92" width="104" height="26" rx="6" class="phase-bg"/>
+  <text x="764" y="109" class="phase-txt">5. Wrap-up</text>
+
+  <rect x="830" y="92" width="114" height="26" rx="6" class="side-pill"/>
+  <text x="887" y="109" class="side-pill-txt">Side seat</text>
+
+  <line x1="261" y1="105" x2="268" y2="105" class="flow" marker-end="url(#arr-accent)"/>
+  <line x1="371" y1="105" x2="378" y2="105" class="flow" marker-end="url(#arr-accent)"/>
+  <line x1="497" y1="105" x2="504" y2="105" class="flow" marker-end="url(#arr-accent)"/>
+  <line x1="703" y1="105" x2="710" y2="105" class="flow" marker-end="url(#arr-accent)"/>
+
+  <!-- === SWIMLANE BACKGROUNDS === -->
+  <!-- Lane 1: You (includes the 5 decision cards + full-width any-time consent band + discussion side box at right end) -->
+  <rect x="12" y="126" width="936" height="128" rx="8" class="lane-user"/>
+  <rect x="12" y="126" width="4" height="128" rx="2" class="lane-bar-user"/>
+  <text x="22" y="185" class="lane-name-user">You</text>
+  <text x="22" y="201" class="lane-sub-user">the user</text>
+
+  <!-- Lane 2: Coordinator (with handover marker inside Coordinator lane label area) -->
+  <rect x="12" y="266" width="936" height="100" rx="8" class="lane-even"/>
+  <rect x="12" y="266" width="4" height="100" rx="2" class="lane-bar-coord"/>
+  <text x="22" y="286" class="lane-name">Coordinator</text>
+  <text x="22" y="301" class="lane-sub">one per project</text>
+  <rect x="20" y="309" width="131" height="49" rx="6" class="ho-pill"/>
+  <text x="27" y="323" class="ho-title">→ coordinator-alt</text>
+  <text x="27" y="337" class="ho-sub">successor at ~60% ctx</text>
+  <text x="27" y="350" class="ho-sub">restates the summary</text>
+
+  <!-- Lane 3: Advisor -->
+  <rect x="12" y="372" width="936" height="56" rx="8" class="lane-odd"/>
+  <rect x="12" y="372" width="4" height="56" rx="2" class="lane-bar-muted"/>
+  <text x="22" y="397" class="lane-name">Advisor</text>
+  <text x="22" y="413" class="lane-sub">cites evidence</text>
+
+  <!-- Lane 4: Workers -->
+  <rect x="12" y="434" width="936" height="62" rx="8" class="lane-even"/>
+  <rect x="12" y="434" width="4" height="62" rx="2" class="lane-bar-muted"/>
+  <text x="22" y="462" class="lane-name">Workers</text>
+  <text x="22" y="478" class="lane-sub">heavy / light</text>
+
+  <!-- Lane 5: Auditor -->
+  <rect x="12" y="502" width="936" height="56" rx="8" class="lane-odd"/>
+  <rect x="12" y="502" width="4" height="56" rx="2" class="lane-bar-muted"/>
+  <text x="22" y="527" class="lane-name">Auditor</text>
+  <text x="22" y="543" class="lane-sub">fresh session</text>
+
+  <!-- Lane-label divider -->
+  <line x1="156" y1="126" x2="156" y2="558" stroke="var(--line)" stroke-width="1"/>
+
+  <!-- === CONNECTORS (zero floating labels in Advisor lane; only 1 concise label on discussion -> Coordinator) === -->
+  <!-- Lane 2 horizontal progression -->
+  <line x1="261" y1="316" x2="268" y2="316" class="flow" marker-end="url(#arr-accent)"/>
+  <line x1="371" y1="316" x2="378" y2="316" class="flow" marker-end="url(#arr-accent)"/>
+  <line x1="497" y1="316" x2="504" y2="316" class="flow" marker-end="url(#arr-accent)"/>
+  <line x1="703" y1="316" x2="710" y2="316" class="flow" marker-end="url(#arr-accent)"/>
+
+  <!-- You lane <-> Coordinator cards (connect cleanly from bottom of You lane, never crossing the consent band) -->
+  <line x1="212" y1="256" x2="212" y2="281" class="gate-flow" marker-start="url(#arr-dec)" marker-end="url(#arr-dec)"/>
+  <line x1="320" y1="256" x2="320" y2="281" class="gate-flow" marker-start="url(#arr-dec)" marker-end="url(#arr-dec)"/>
+  <line x1="438" y1="256" x2="438" y2="281" class="gate-flow" marker-start="url(#arr-dec)" marker-end="url(#arr-dec)"/>
+  <line x1="604" y1="256" x2="604" y2="281" class="opt-flow" marker-start="url(#arr-muted)" marker-end="url(#arr-muted)"/>
+  <line x1="764" y1="256" x2="764" y2="281" class="gate-flow" marker-start="url(#arr-dec)" marker-end="url(#arr-dec)"/>
+
+  <!-- Discussion side box: <-> You (left edge) and -> Coordinator (bottom curving to Coordinator lane) -->
+  <line x1="818" y1="171" x2="828" y2="171" class="gate-flow" marker-start="url(#arr-dec)" marker-end="url(#arr-dec)"/>
+  <path d="M 887,246 L 887,310 Q 887,316 881,316 L 819,316" class="flow" marker-end="url(#arr-accent)"/>
+  <text x="854" y="332" class="edge-txt">conclusions</text>
+
+  <!-- Coordinator <-> Advisor (optional) -->
+  <line x1="320" y1="351" x2="320" y2="376" class="opt-flow" marker-start="url(#arr-muted)" marker-end="url(#arr-muted)"/>
+  <line x1="438" y1="351" x2="438" y2="376" class="opt-flow" marker-start="url(#arr-muted)" marker-end="url(#arr-muted)"/>
+  <line x1="764" y1="351" x2="764" y2="376" class="opt-flow" marker-start="url(#arr-muted)" marker-end="url(#arr-muted)"/>
+
+  <!-- Col 4 vertical flows (cleanly through open Advisor lane, zero floating labels) -->
+  <!-- Dispatch down to Execute Brief -->
+  <line x1="538" y1="348" x2="538" y2="439" class="flow" marker-end="url(#arr-accent)"/>
+  <!-- Report up from Execute Brief -->
+  <line x1="564" y1="442" x2="564" y2="351" class="opt-flow" marker-end="url(#arr-muted)"/>
+  <!-- Execute Brief -> Tests & early gate -->
+  <line x1="595" y1="465" x2="603" y2="465" class="flow" marker-end="url(#arr-accent)"/>
+  <!-- Tests -> Coordinator -->
+  <line x1="644" y1="442" x2="644" y2="351" class="flow" marker-end="url(#arr-accent)"/>
+  <!-- Tests -> Auditor -->
+  <line x1="644" y1="488" x2="644" y2="506" class="flow" marker-end="url(#arr-accent)"/>
+  <!-- Auditor findings -> Coordinator (dedicated right channel x=693) -->
+  <line x1="693" y1="509" x2="693" y2="351" class="flow" marker-end="url(#arr-accent)"/>
+
+  <!-- === LANE 1: YOU (5 aligned decision cards + any-time consent band + discussion side box) === -->
+  <rect x="164" y="133" width="96" height="76" rx="8" class="dec-box"/>
+  <polygon points="174,142 178,146 174,150 170,146" class="dec-mark"/>
+  <text x="212" y="167" class="dec-title">Agree</text>
+  <text x="212" y="182" class="dec-title">Direction</text>
+  <text x="212" y="199" class="dec-sub">set goal</text>
+
+  <rect x="270" y="133" width="100" height="76" rx="8" class="dec-box"/>
+  <polygon points="280,142 284,146 280,150 276,146" class="dec-mark"/>
+  <text x="320" y="169" class="dec-title">Approve Plan</text>
+  <text x="320" y="191" class="dec-sub">dated decision</text>
+
+  <rect x="380" y="133" width="116" height="76" rx="8" class="dec-box"/>
+  <polygon points="390,142 394,146 390,150 386,146" class="dec-mark"/>
+  <text x="438" y="162" class="dec-title">Approve</text>
+  <text x="438" y="176" class="dec-title">each Brief</text>
+  <text x="438" y="196" class="dec-mono">cw start gate</text>
+
+  <rect x="506" y="133" width="196" height="76" rx="8" class="dec-box"/>
+  <polygon points="516,142 520,146 516,150 512,146" class="dec-mark"/>
+  <text x="604" y="164" class="dec-title">Decide hard questions</text>
+  <text x="604" y="183" class="dec-sub">science · scope · budget</text>
+  <text x="604" y="198" class="dec-sub">risk · failed gate</text>
+
+  <rect x="712" y="133" width="104" height="76" rx="8" class="dec-box"/>
+  <polygon points="722,142 726,146 722,150 718,146" class="dec-mark"/>
+  <text x="764" y="162" class="dec-title">Decide after</text>
+  <text x="764" y="176" class="dec-title">Wrap-up</text>
+  <text x="764" y="197" class="dec-sub">confirm Takeaways</text>
+
+  <!-- Full-width Consent Band under the 5 You cards ("any time") -->
+  <rect x="164" y="216" width="652" height="30" rx="7" class="band"/>
+  <polygon points="212,227 216,231 212,235 208,231" class="dec-mark"/>
+  <text x="496" y="235" class="band-txt">Any time — consent: deletions, data moves, destructive Git, unauthorized publish, close coordinator</text>
+
+  <!-- Discussion seat dashed side box at right end of You lane -->
+  <rect x="830" y="133" width="112" height="113" rx="8" class="side-box"/>
+  <text x="886" y="154" class="step-title-acc">discussion</text>
+  <text x="886" y="174" class="step-sub">talks with you</text>
+  <text x="886" y="189" class="step-sub">in its own tab;</text>
+  <text x="886" y="209" class="step-sub">hands conclusions</text>
+  <text x="886" y="224" class="step-sub">to coordinator</text>
+
+  <!-- === LANE 2: COORDINATOR === -->
+  <rect x="164" y="284" width="96" height="64" rx="8" class="step-box"/>
+  <text x="212" y="311" class="step-title">Draft Direction</text>
+  <text x="212" y="328" class="step-sub">discuss scope</text>
+
+  <rect x="270" y="284" width="100" height="64" rx="8" class="step-box"/>
+  <text x="320" y="311" class="step-title">Draft Plan</text>
+  <text x="320" y="328" class="step-sub">numbered tasks</text>
+
+  <rect x="380" y="284" width="116" height="64" rx="8" class="step-box"/>
+  <text x="438" y="311" class="step-title">Draft Brief</text>
+  <text x="438" y="328" class="step-sub">steps · done · stops</text>
+
+  <rect x="506" y="284" width="196" height="64" rx="8" class="step-box"/>
+  <text x="604" y="311" class="step-title">Dispatch, review &amp; accept</text>
+  <text x="604" y="328" class="step-sub">git status · check tier · commit paths</text>
+
+  <rect x="712" y="284" width="104" height="64" rx="8" class="step-box"/>
+  <text x="764" y="311" class="step-title">Draft Wrap-up</text>
+  <text x="764" y="328" class="step-sub">summary · close</text>
+
+  <!-- === LANE 3: ADVISOR === -->
+  <rect x="270" y="379" width="100" height="42" rx="7" class="step-opt"/>
+  <text x="320" y="397" class="step-title">Review Plan</text>
+  <text x="320" y="412" class="step-sub">as needed</text>
+
+  <rect x="380" y="379" width="116" height="42" rx="7" class="step-opt"/>
+  <text x="438" y="397" class="step-title">Review Brief</text>
+  <text x="438" y="412" class="step-sub">as needed</text>
+
+  <rect x="712" y="379" width="104" height="42" rx="7" class="step-opt"/>
+  <text x="764" y="397" class="step-title">Wrap-up input</text>
+  <text x="764" y="412" class="step-sub">as needed</text>
+
+  <!-- === LANE 4: WORKERS (two sleek cards inside Col 4, leaving x=693 channel for Auditor) === -->
+  <rect x="506" y="442" width="88" height="46" rx="7" class="step-box"/>
+  <text x="550" y="462" class="step-title">Execute Brief</text>
+  <text x="550" y="478" class="step-sub">cite evidence</text>
+
+  <rect x="606" y="442" width="76" height="46" rx="7" class="step-box"/>
+  <text x="644" y="462" class="step-title">Tests / gate</text>
+  <text x="644" y="478" class="step-sub">code · GPU</text>
+
+  <!-- === LANE 5: AUDITOR === -->
+  <rect x="506" y="509" width="196" height="42" rx="7" class="step-box"/>
+  <text x="604" y="527" class="step-title">Fresh-session audit</text>
+  <text x="604" y="542" class="step-sub">critical paths · never author</text>
+
+  <!-- === LIGHT BOTTOM STRIP (one row each, so the lanes dominate) === -->
+  <rect x="12" y="568" width="612" height="78" rx="9" class="foot-card"/>
+  <text x="22" y="586" class="foot-hd">Review by risk</text>
+  <text x="614" y="586" class="foot-note">workers &amp; auditors never commit</text>
+
+  <rect x="22" y="595" width="143" height="41" rx="6" class="mini-box"/>
+  <circle cx="31" cy="609" r="2.5" class="mini-dot"/>
+  <text x="39" y="613" class="mini-title">Records &amp; docs</text>
+  <text x="31" y="628" class="mini-sub">coordinator checks</text>
+
+  <rect x="172" y="595" width="143" height="41" rx="6" class="mini-box"/>
+  <circle cx="181" cy="609" r="2.5" class="mini-dot"/>
+  <text x="189" y="613" class="mini-title">Ordinary code</text>
+  <text x="181" y="628" class="mini-sub">tests + diff review</text>
+
+  <rect x="322" y="595" width="143" height="41" rx="6" class="mini-box"/>
+  <circle cx="331" cy="609" r="2.5" class="mini-dot"/>
+  <text x="339" y="613" class="mini-title">Critical paths</text>
+  <text x="331" y="628" class="mini-sub">fresh auditor checks</text>
+
+  <rect x="472" y="595" width="142" height="41" rx="6" class="mini-box"/>
+  <circle cx="481" cy="609" r="2.5" class="mini-dot"/>
+  <text x="489" y="613" class="mini-title">GPU arms</text>
+  <text x="481" y="628" class="mini-sub">review + early gate</text>
+
+  <!-- Right light inset: One coordinator per project (one horizontal row) -->
+  <rect x="636" y="568" width="312" height="78" rx="9" class="foot-card"/>
+  <text x="646" y="586" class="foot-hd">One coordinator per project</text>
+
+  <rect x="646" y="604" width="52" height="28" rx="6" class="mini-you"/>
+  <text x="672" y="622" class="mini-you-txt">You</text>
+
+  <path d="M 698,618 L 707,618 L 707,596 L 901,596 M 750,596 L 750,602 M 824,596 L 824,602 M 901,596 L 901,602" class="inset-line"/>
+  <rect x="716" y="602" width="68" height="34" rx="6" class="mini-box"/>
+  <text x="750" y="617" class="mini-chip-txt">Project A</text>
+  <text x="750" y="630" class="mini-sub" text-anchor="middle">coord</text>
+
+  <rect x="790" y="602" width="68" height="34" rx="6" class="mini-box"/>
+  <text x="824" y="617" class="mini-chip-txt">Project B</text>
+  <text x="824" y="630" class="mini-sub" text-anchor="middle">coord</text>
+
+  <rect x="864" y="602" width="74" height="34" rx="6" class="mini-box"/>
+  <text x="901" y="617" class="mini-chip-txt">Default (*)</text>
+  <text x="901" y="630" class="mini-sub" text-anchor="middle">repo · _misc</text>
+</svg>
