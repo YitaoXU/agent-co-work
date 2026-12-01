@@ -87,15 +87,15 @@ What to do first:
 
 Any seat can run any supported CLI (`claude`, `codex`, or `agy`); single-CLI setups work with Claude, Codex, or agy, and the coordinator proposes a table using only what you have installed. Each cell lists `agent model effort life`.
 
-| seat | Role | Codex only | Claude + Codex | Claude + agy + Codex (shipped default) |
+| seat | Role | Codex only | agy + Codex | Claude + agy + Codex (shipped default) |
 |---|---|---|---|---|
-| `coordinator` | Talks with you, plans, dispatches, accepts | `codex gpt-6-astra high long` | `claude claude-opus-5-5 high long` | `claude claude-opus-5-5 high long` |
-| `coordinator-alt` | Takes over when tokens run low | `codex gpt-6-astra high long` | `claude claude-opus-5-5 high long` | `agy gemini-4-carbon-high high long` |
-| `advisor` | Reviews and proposes, citing evidence | `codex gpt-6-astra high short` | `claude claude-opus-5-5 high short` | `agy gemini-4-neon-xhigh xhigh short` |
+| `coordinator` | Talks with you, plans, dispatches, accepts | `codex gpt-6-astra high long` | `agy gemini-4-carbon-high high long` | `claude claude-opus-5-5 high long` |
+| `coordinator-alt` | Takes over when tokens run low | `codex gpt-6-astra high long` | `codex gpt-6-astra high long` | `agy gemini-4-carbon-high high long` |
+| `advisor` | Reviews and proposes, citing evidence | `codex gpt-6-astra high short` | `agy gemini-4-neon-xhigh xhigh short` | `agy gemini-4-neon-xhigh xhigh short` |
 | `worker-heavy` | Cross-module, unclear or critical work | `codex gpt-6-astra high long` | `codex gpt-6-astra high long` | `codex gpt-6-astra high long` |
 | `worker-light` | Specified, mechanical or batch work | `codex gpt-6.1-sol max long` | `codex gpt-6.1-sol max long` | `codex gpt-6.1-sol max long` |
 | `auditor` | Fresh-session checks of risky changes | `codex gpt-6-astra high long` | `codex gpt-6-astra high long` | `codex gpt-6-astra high long` |
-| `discussion` | Talks with you in its own tab | `codex gpt-6-astra high long` | `claude claude-opus-5-5 high long` | `claude claude-opus-5-5 high long` |
+| `discussion` | Talks with you in its own tab | `codex gpt-6-astra high long` | `agy gemini-4-carbon-high high long` | `claude claude-opus-5-5 high long` |
 
 <p align="center"><img src="guide/seats.en.svg" alt="Detailed seat diagram of agent-co-work: You, Coordinator (with coordinator-alt handover), Advisor, Workers, Auditor, and the on-demand discussion side seat" width="100%"></p>
 
