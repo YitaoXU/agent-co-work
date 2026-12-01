@@ -36,7 +36,7 @@ def accept_handover():
         name = launch[launch.index('--name') + 1]
         path = root / 'cowork/coordinator.addr'
         rows = [line.split(maxsplit=2) for line in path.read_text().splitlines()]
-        successor = next((root / 'cowork/projects').glob('*/' + name + '.md'))
+        successor = next((root / 'cowork/projects').glob('*/' + name[:8] + '/' + name[9:] + '.md'))
         text = successor.read_text()
         reason = next((line[10:] for line in text.splitlines() if line.startswith('- Reason: ')), '')
         scope = reason.split()[1] if reason.startswith('project ') else None
@@ -126,6 +126,27 @@ print(json.dumps(result))
 '''
 
 
+FAKE_APP = r'''#!/usr/bin/env python3
+import json, os, pathlib, sys, time
+args = sys.argv[1:]
+log = pathlib.Path(os.environ['FAKE_LOG'])
+with log.open('a') as stream:
+    stream.write(json.dumps(['herdr-app', *args]) + '\n')
+config = json.loads(pathlib.Path(os.environ['FAKE_CONFIG']).read_text()).get('herdr_app', {})
+if config.get('fail'):
+    sys.exit(9)
+if config.get('bad_json'):
+    print('invalid JSON')
+    sys.exit(0)
+if args == ['ls']:
+    n = sum(json.loads(line) == ['herdr-app', 'ls'] for line in log.read_text().splitlines()) - 1
+    sequence = config.get('polls', [{'spaces': []}])
+    print(json.dumps(sequence[min(n, len(sequence) - 1)]))
+else:
+    print('{}')
+'''
+
+
 def first_command(preview):
     """Read one shell command without splitting quoted multiline prompts."""
     lexer = shlex.shlex(preview, posix=True, punctuation_chars='\n')
@@ -153,14 +174,21 @@ class CWTests(unittest.TestCase):
         fake = fake_dir / 'hc'
         fake.write_text(FAKE)
         fake.chmod(0o755)
+        app = fake_dir / 'herdr-app'
+        app.write_text(FAKE_APP)
+        app.chmod(0o755)
         self.log = self.work / 'calls.jsonl'
         self.config = self.work / 'config.json'
         self.config.write_text('{}')
-        self.env = {k: v for k, v in os.environ.items() if not k.startswith(('HC_', 'COWORK_'))}
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith(('HC_', 'COWORK_', 'ANTIGRAVITY_', 'HERDR_APP_'))}
         self.env.update(PATH=str(fake_dir) + os.pathsep + os.environ.get('PATH', ''),
                         FAKE_LOG=str(self.log), FAKE_CONFIG=str(self.config), FAKE_PROJECT=str(self.root),
                         TMPDIR=str(SCRATCH), PYTHONDONTWRITEBYTECODE='1',
                         GIT_CEILING_DIRECTORIES=str(self.work))
+        # In-process module tests need the same isolation as subprocess tests.
+        patch = mock.patch.dict(os.environ, self.env, clear=True)
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def cw(self, *args, code=0, live=False, env=None, script=CW, cwd=None):
         environ = dict(self.env)
@@ -242,21 +270,22 @@ class CWTests(unittest.TestCase):
         return result, error, [list(args[2:-1]) for args in calls if args[0] == 'keys']
 
     def calls(self):
-        return [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
+        return [call for line in self.log.read_text().splitlines()
+                if (call := json.loads(line))[0] != 'herdr-app'] if self.log.exists() else []
 
     def clear_calls(self):
         self.log.write_text('')
 
     def install(self, live=False):
         self.cw('init', '--apply', live=live)
-        coordinator = self.root / f'cowork/projects/_misc/{DAY}-coordinator.md'
+        coordinator = self.root / f'cowork/projects/_misc/{DAY}/coordinator.md'
         coordinator.write_text(coordinator.read_text().replace('## Handover\n',
                                '## Handover\n- Session: fixture prepared; next: test the operation.\n'))
         self.clear_calls()
 
     def new(self, task='work', seat='worker-heavy', size='large', approve=True):
         self.cw('new', task, '--seat', seat, '--size', size)
-        p = self.root / f'cowork/projects/_misc/{DAY}-{task}.md'
+        p = self.root / f'cowork/projects/_misc/{DAY}/{task}.md'
         if approve and size == 'large':
             self.cw('set', p, 'status=approved', f'approved=user, {dt.date.today()}')
         return p
@@ -378,8 +407,10 @@ class CWTests(unittest.TestCase):
 
     def test_init_rerun_on_later_day_creates_no_seat(self):
         self.install()
-        p = self.root / f'cowork/projects/_misc/{DAY}-coordinator.md'
-        p.rename(p.with_name('20000101-coordinator.md'))
+        p = self.root / f'cowork/projects/_misc/{DAY}/coordinator.md'
+        destination = p.parent.parent / '20000101/coordinator.md'
+        destination.parent.mkdir()
+        p.rename(destination)
         before = self.snapshot()
         self.assertIn('nothing to do', self.cw('init', '--apply').stdout)
         self.assertEqual(before, self.snapshot())
@@ -468,7 +499,7 @@ class CWTests(unittest.TestCase):
                 visible = ['.agents/skills/cowork/SKILL.md', '.claude/skills/cowork/SKILL.md']
                 for path in visible:
                     self.assertTrue((root / path).is_file())
-                ignored = [f'cowork/projects/_misc/{DAY}-coordinator.md', 'output/x', '.scratch/x', '.tmp/x', '.worktrees/x']
+                ignored = [f'cowork/projects/_misc/{DAY}/coordinator.md', 'output/x', '.scratch/x', '.tmp/x', '.worktrees/x']
                 for paths, code in ((visible, 1), (ignored, 0)):
                     result = subprocess.run(['git', '-c', f'core.excludesFile={os.devnull}', 'check-ignore',
                                              '--no-index', *paths], cwd=root, env=self.env, text=True, capture_output=True)
@@ -497,7 +528,7 @@ class CWTests(unittest.TestCase):
             self.assertEqual((fresh / base / 'cowork-away/SKILL.md').read_bytes(),
                              (REPO / 'skills/cowork-away/SKILL.md').read_bytes())
         self.cw('new', 'portable', '--seat', 'advisor', '--size', 'small', script=fresh / 'cowork/cw', cwd=fresh)
-        self.cw('start', f'cowork/projects/_misc/{DAY}-portable.md', script=fresh / 'cowork/cw', cwd=fresh)
+        self.cw('start', f'cowork/projects/_misc/{DAY}/portable.md', script=fresh / 'cowork/cw', cwd=fresh)
         self.assertEqual(self.calls(), [])
 
 
@@ -515,10 +546,10 @@ class CWTests(unittest.TestCase):
         self.cw('init', '--upgrade', '--apply')
         self.assertEqual(legacy, table.read_text())
         self.cw('new', 'legacy', '--seat', 'coder-heavy', '--kind', 'step', script=installed)
-        legacy_launch = self.cw('start', f'cowork/projects/_misc/{DAY}-legacy.md', '--print', script=installed).stdout
+        legacy_launch = self.cw('start', f'cowork/projects/_misc/{DAY}/legacy.md', '--print', script=installed).stdout
         self.assertIn('You are seat coder-heavy on task legacy', legacy_launch)
         self.cw('new', 'discussion', '--seat', 'discussion', '--kind', 'step', script=installed)
-        task = self.root / f'cowork/projects/_misc/{DAY}-discussion.md'
+        task = self.root / f'cowork/projects/_misc/{DAY}/discussion.md'
         before = self.snapshot()
         launch = self.cw('start', task, '--print', script=installed).stdout
         for text in ('Greet the user and wait', 'Only when the user ends', 'open questions', str(task)):
@@ -553,7 +584,7 @@ class CWTests(unittest.TestCase):
         self.install(live=True)
         address = self.root / 'cowork/coordinator.addr'
         self.assertEqual(address.read_text(), '* t1 User opened terminal\n')
-        record = self.root / f'cowork/projects/_misc/{DAY}-coordinator.md'
+        record = self.root / f'cowork/projects/_misc/{DAY}/coordinator.md'
         self.assertIn('terminal: User opened terminal (t1)', record.read_text())
         successor = self.new('successor', seat='coordinator', size='small')
         self.cw('set', successor, 'kind=seat', 'parent=coordinator')
@@ -561,7 +592,7 @@ class CWTests(unittest.TestCase):
             address.write_text('* t1 User opened terminal\n')
             self.configure(get={'t2': {'name': None, 'title': title}})
             self.cw('handover', '--accept', live=True, env={'HC_TERMINAL_ID': 't2', 'COWORK_TASK': str(successor)})
-            self.assertEqual(address.read_text(), f'* t2 {title or "-"}\n')
+            self.assertEqual(address.read_text(), f'* t2 {(title or successor.parent.name + "-" + successor.stem)}\n')
 
     def test_seat_changes_only_one_line_and_own_state(self):
         self.install()
@@ -587,7 +618,7 @@ class CWTests(unittest.TestCase):
         table.write_text(original.replace('worker-light\tcodex\tgpt-6.1-sol\tmax\tlong',
                                            'worker-light codex gpt-6.1-sol max long "--tag #literal" # personal comment'))
         before = table.read_text().splitlines()
-        coordinator = self.root / f'cowork/projects/_misc/{DAY}-coordinator.md'
+        coordinator = self.root / f'cowork/projects/_misc/{DAY}/coordinator.md'
         coordinator_before = coordinator.read_bytes()
         extra = '--sandbox workspace-write --tag "#updated" --config "label=two words"'
         own = {'COWORK_TASK': str(task)}
@@ -696,7 +727,7 @@ class CWTests(unittest.TestCase):
         table = (self.root / 'cowork/seats.tsv').read_bytes()
         self.cw('new', 'custom', '--seat', 'worker-heavy', '--size', 'small',
                 '--agent', 'agy:user-model:xhigh:short')
-        p = self.root / f'cowork/projects/_misc/{DAY}-custom.md'
+        p = self.root / f'cowork/projects/_misc/{DAY}/custom.md'
         self.assertIn('agent: agy:user-model:xhigh:short', p.read_text())
         self.cw('start', p, live=True)
         launch = next(c for c in self.calls() if c[0] == 'run')
@@ -849,7 +880,7 @@ class CWTests(unittest.TestCase):
         self.cw('start', p, '--print', env=seat)
         self.cw('lock', 'take', 'gpu', env=seat)
         self.cw('lock', 'release', 'gpu', env=seat)
-        coordinator = self.root / f'cowork/projects/_misc/{DAY}-coordinator.md'
+        coordinator = self.root / f'cowork/projects/_misc/{DAY}/coordinator.md'
         coord_env = {'HC_TERMINAL_ID': 't99', 'COWORK_TASK': str(coordinator)}
         self.cw('lock', 'next', 'gpu', '-', env=coord_env)
         self.cw('lock', 'take', 'gpu', env=coord_env)
@@ -894,10 +925,15 @@ class CWTests(unittest.TestCase):
                         expected = (['codex', '--no-daemon', '-m', 'test-model', '-c', 'model_reasoning_effort=high']
                                     if agent == 'codex' else ['agy', '--model', 'test-model', '--effort', 'high'])
                         self.assertEqual(payload[4:], expected)
-                        self.assertEqual([c[0] for c in calls], ['ls', 'get', 'run', 'wait', 'send', 'wait', 'keys', 'wait', 'send'] if agent == 'agy' else ['ls', 'get', 'run', 'wait', 'keys', 'wait', 'send'])
-                        self.assertEqual(calls[-3], ['keys', 't42', *list('/rename'), 'space', *list(name), 'enter', '--json'])
+                        self.assertEqual([c[0] for c in calls], ['ls', 'get', 'run', 'wait', 'send'] if agent == 'agy' else ['ls', 'get', 'run', 'wait', 'keys', 'wait', 'send'])
+                        if agent == 'codex':
+                            self.assertEqual(calls[-3], ['keys', 't42', *list('/rename'), 'space', *list(name), 'enter', '--json'])
                         preview = self.cw('start', p, '--print').stdout
-                        self.assertIn('hc keys ' + name + ' / r e n a m e space ', preview)
+                        if agent == 'codex':
+                            self.assertIn('hc keys ' + name + ' / r e n a m e space ', preview)
+                        else:
+                            self.assertNotIn('hc keys', preview)
+                            self.assertNotIn('Reply with the single word', preview)
                         self.assertNotIn('hc send ' + name + " '/rename", preview)
                         self.assertIn('Read skill cowork', calls[-1][2])
                     elif agent == 'claude':
@@ -1129,10 +1165,10 @@ class CWTests(unittest.TestCase):
                        screens=['Signing in...', (SCREENS / 'agy-cw-permission.txt').read_text()])
         self.cw('start', p, live=True)
         calls = self.calls()
-        self.assertEqual([c[0] for c in calls], ['ls', 'get', 'run', 'wait', 'read', 'wait', 'read', 'keys', 'wait', 'send', 'wait', 'keys', 'wait', 'send'])
+        self.assertEqual([c[0] for c in calls], ['ls', 'get', 'run', 'wait', 'read', 'wait', 'read', 'keys', 'wait', 'send'])
         keys = [c for c in calls if c[0] == 'keys']
         self.assertEqual(keys[0], ['keys', 't42', 'down', 'enter', '--json'])
-        self.assertEqual(keys[1], ['keys', 't42', *list('/rename'), 'space', *list(f'{DAY}-work'), 'enter', '--json'])
+        self.assertEqual(len(keys), 1)
         self.assertNotIn('/rename', calls[-1][2])
         self.assertIn('status: running', p.read_text())
 
@@ -1657,14 +1693,14 @@ sys.exit(namespace['main']())
 
     def test_handover_final_wait_shares_launch_deadline(self):
         self.install(live=True)
-        p = self.root / f'cowork/projects/_misc/{DAY}-coordinator.md'
+        p = self.root / f'cowork/projects/_misc/{DAY}/coordinator.md'
         module = self.module()
         elapsed, calls = [0], []
         def fake_hc(*args, **kwargs):
             calls.append(args)
             if args[0] == 'get':
                 if args[1] == 't42':
-                    successor = self.root / f'cowork/projects/_misc/{DAY}-coordinator-2.md'
+                    successor = self.root / f'cowork/projects/_misc/{DAY}/coordinator-2.md'
                     values = module.header(successor.read_text())[0]
                     self.assertEqual(values['terminal'], f'{DAY}-coordinator-2 (t42)')
                     self.assertEqual(values['status'], 'running')
@@ -1779,7 +1815,7 @@ sys.exit(namespace['main']())
         self.configure(screen='Unknown permission request',
                        get={'t42': {'status': {'state': 'blocked'}}})
         self.cw('handover', 'context', live=True, code=2)
-        successor = self.root / f'cowork/projects/_misc/{DAY}-coordinator-2.md'
+        successor = self.root / f'cowork/projects/_misc/{DAY}/coordinator-2.md'
         values = self.module().header(successor.read_text())[0]
         self.assertEqual(values['terminal'], f'{DAY}-coordinator-2 (t42)')
         self.assertEqual(values['status'], 'blocked')
@@ -1899,14 +1935,15 @@ sys.exit(namespace['main']())
         self.assertEqual([c[0] for c in self.calls()],
                          ['ls', 'get', 'run', 'read', 'rm', 'run', 'wait', 'keys', 'wait', 'send'])
 
-    def test_agy_opening_turn_does_not_count_as_task_delivery(self):
+    def test_agy_exit_before_task_send_relaunches_once(self):
         self.install()
         p = self.new(seat='advisor', size='small')
-        self.configure(waits=[{'status': 'idle'}, {'reason': 'exit', 'status': None}, {'status': 'idle'}])
+        self.configure(waits=[{'reason': 'exit', 'status': None}, {'status': 'idle'}])
         self.cw('start', p, live=True)
         sends = [c[2] for c in self.calls() if c[0] == 'send']
-        self.assertEqual(sends[:2], ['Reply with the single word: ready.'] * 2)
-        self.assertEqual(len(sends), 3)
+        self.assertEqual(len(sends), 1)
+        self.assertEqual(len([c for c in self.calls() if c[0] == 'run']), 2)
+        self.assertEqual([c for c in self.calls() if c[0] == 'keys'], [])
         self.assertIn('You are seat advisor', sends[-1])
 
     def test_finished_rejection_before_task_send_can_relaunch(self):
@@ -2080,7 +2117,7 @@ sys.exit(namespace['main']())
         self.assertEqual(module.unresolved_reports(sender.read_text()),
                          {('peer', payload), ('coordinator', payload), ('old-peer', 'done; file [v1]')})
         self.clear_calls()
-        coordinator = self.root / f'cowork/projects/_misc/{DAY}-coordinator.md'
+        coordinator = self.root / f'cowork/projects/_misc/{DAY}/coordinator.md'
         result = self.cw('ack', sender, live=True, env={'COWORK_TASK': str(coordinator)})
         self.assertIn(f'REPORT (read): {payload}', result.stdout)
         self.assertIn(f'REPORT to peer (read): {payload} [detail: ""]', result.stdout)
@@ -2096,7 +2133,7 @@ sys.exit(namespace['main']())
     def test_ack_says_nothing_pending_and_is_read_only(self):
         self.install()
         p = self.new(size='small')
-        coordinator = self.root / f'cowork/projects/_misc/{DAY}-coordinator.md'
+        coordinator = self.root / f'cowork/projects/_misc/{DAY}/coordinator.md'
         self.cw('set', coordinator, 'seat=coordinator-alt')
         env = {'COWORK_TASK': str(coordinator)}
         for receipt in ('', '- REPORT (undelivered): done; evidence\n- REPORT (read): done; evidence\n',
@@ -2134,10 +2171,10 @@ sys.exit(namespace['main']())
         peer = self.new('peer', size='small')
         self.cw('set', peer, 'terminal=peer (t7)')
         for day, tid in (('20000101', 't8'), ('29990101', 't9')):
-            older = self.root / f'cowork/projects/_misc/{day}-peer.md'
+            older = self.root / f'cowork/projects/_misc/{day}/peer.md'
             older.parent.mkdir(exist_ok=True)
             older.write_text(peer.read_text().replace('(t7)', f'({tid})'))
-        before = {p: p.read_bytes() for p in self.root.glob('cowork/projects/*/*-peer.md')}
+        before = {p: p.read_bytes() for p in self.root.glob('cowork/projects/*/*/peer.md')}
         env = {'COWORK_TASK': str(sender)}
         self.cw('report', '--to', 'peer', 'ready; result.md', live=True, env=env)
         self.assertEqual(self.calls(), [['get', 't7', '--json'],
@@ -2224,7 +2261,7 @@ sys.exit(namespace['main']())
         self.install(live=True)
         for reason, seat, agent in (('context', 'coordinator', 'claude'), ('tokens', 'coordinator', 'agy'), ('tokens', 'coordinator-alt', 'claude')):
             with self.subTest(reason=reason, seat=seat):
-                p = self.root / f'cowork/projects/_misc/{DAY}-coordinator.md'
+                p = self.root / f'cowork/projects/_misc/{DAY}/coordinator.md'
                 self.cw('set', p, 'seat=' + seat)
                 (self.root / 'cowork/coordinator.addr').write_text('* t1 caller\n')
                 self.configure(accept=True)
@@ -2243,7 +2280,7 @@ sys.exit(namespace['main']())
                 else:
                     self.assertIn(['wait', 't42', '--timeout', '20', '--json'], self.calls())
                 self.assertTrue((self.root / 'cowork/coordinator.addr').read_text().startswith('* t42 ' + DAY + '-coordinator-'))
-                successor = self.root / f'cowork/projects/_misc/{DAY}-{launch[launch.index("--name") + 1][9:]}.md'
+                successor = self.root / f'cowork/projects/_misc/{DAY}/{launch[launch.index("--name") + 1][9:]}.md'
                 self.assertIn('(t42)', successor.read_text())
                 self.assertIn('agent: -\n', successor.read_text())
                 self.assertIn('status: running', successor.read_text())
@@ -2264,7 +2301,7 @@ sys.exit(namespace['main']())
 
     def test_handover_accept_records_delivery_in_own_state_only(self):
         self.install(live=True)
-        outgoing = self.root / f'cowork/projects/_misc/{DAY}-coordinator.md'
+        outgoing = self.root / f'cowork/projects/_misc/{DAY}/coordinator.md'
         previous = outgoing.read_bytes()
         successor = self.new('successor', seat='coordinator-alt', size='small')
         self.cw('set', successor, 'size=seat', 'parent=coordinator')
@@ -2307,15 +2344,17 @@ sys.exit(namespace['main']())
         def sleep(seconds):
             elapsed[0] += seconds
         args = type('Args', (), {'accept': False, 'reason': 'context'})()
-        with mock.patch.dict(os.environ, HC_TERMINAL_ID='t1', COWORK_TASK=f'cowork/projects/_misc/{DAY}-coordinator.md'), mock.patch.object(module, 'hc', side_effect=fake_hc), mock.patch.object(module.time, 'monotonic', side_effect=lambda: elapsed[0]), mock.patch.object(module.time, 'sleep', side_effect=sleep):
+        with mock.patch.dict(os.environ, HC_TERMINAL_ID='t1', COWORK_TASK=f'cowork/projects/_misc/{DAY}/coordinator.md'), mock.patch.object(module, 'hc', side_effect=fake_hc), mock.patch.object(module.time, 'monotonic', side_effect=lambda: elapsed[0]), mock.patch.object(module.time, 'sleep', side_effect=sleep):
             with self.assertRaisesRegex(module.CWError, r"has not accepted; coordinator.addr is still '\* t99 wrong successor'"):
                 module.handover(self.root, args)
         self.assertEqual(elapsed[0], 120)
 
     def test_handover_accepts_address_while_successor_stays_working(self):
         self.install(live=True)
+        self.configure(herdr_app={'polls': [{'spaces': [{'id': 'test', 'tabs': [
+            {'id': 'new-tab', 'name': '2', 'terminals': [{'terminal': 't42'}]}]}]}]})
         module = self.module()
-        p = self.root / f'cowork/projects/_misc/{DAY}-coordinator.md'
+        p = self.root / f'cowork/projects/_misc/{DAY}/coordinator.md'
         address = self.root / 'cowork/coordinator.addr'
         for reason in ('context', 'tokens'):
             with self.subTest(reason=reason):
@@ -2337,7 +2376,7 @@ sys.exit(namespace['main']())
                 with mock.patch.dict(os.environ, HC_TERMINAL_ID='t1', COWORK_TASK=str(p)), mock.patch.object(module, 'hc', side_effect=fake_hc), mock.patch.object(module.time, 'monotonic', side_effect=lambda: elapsed[0]), mock.patch.object(module.time, 'sleep', side_effect=sleep), mock.patch.object(module.sys, 'stdout'):
                     module.handover(self.root, args)
                 self.assertEqual(elapsed[0], 2)
-                self.assertEqual(sum(c[0] == 'wait' for c in calls), 0 if reason == 'context' else 3)
+                self.assertEqual(sum(c[0] == 'wait' for c in calls), 0 if reason == 'context' else 1)
 
     def test_index_lessons_and_takeaways(self):
         self.install()
@@ -2354,8 +2393,8 @@ sys.exit(namespace['main']())
         self.assertNotIn('Verify CLI flags.', lesson.read_text())
         self.cw('index')
         index = (self.root / 'cowork/README.md').read_text()
-        self.assertIn(f'[work](projects/_misc/{DAY}-work.md)', index)
-        self.assertEqual(index.count(f'projects/_misc/{DAY}-work.md'), 1)
+        self.assertIn(f'[work](projects/_misc/{DAY}/work.md)', index)
+        self.assertEqual(index.count(f'projects/_misc/{DAY}/work.md'), 1)
         self.assertIn('Coordinators:\n- * - -', index)
         self.assertIn('lessons/README.md', index)
         self.assertLessEqual(len(index.splitlines()), 60)
@@ -2369,11 +2408,11 @@ sys.exit(namespace['main']())
         self.cw('index')
         text = (self.root / 'cowork/README.md').read_text()
         first, second = text.split('## Other tasks of the last 7 days')
-        self.assertIn(f'projects/_misc/{active.name}', first)
-        self.assertNotIn(f'projects/_misc/{active.name}', second)
-        self.assertNotIn(f'projects/_misc/{closed.name}', first)
-        self.assertIn(f'projects/_misc/{closed.name}', second)
-        self.assertEqual(text.count(f'projects/_misc/{closed.name}'), 1)
+        self.assertIn(f'projects/_misc/{active.parent.name}/{active.name}', first)
+        self.assertNotIn(f'projects/_misc/{active.parent.name}/{active.name}', second)
+        self.assertNotIn(f'projects/_misc/{closed.parent.name}/{closed.name}', first)
+        self.assertIn(f'projects/_misc/{closed.parent.name}/{closed.name}', second)
+        self.assertEqual(text.count(f'projects/_misc/{closed.parent.name}/{closed.name}'), 1)
 
     def test_lint_excludes_frontmatter_and_literal_template_lines(self):
         self.install()
@@ -2416,7 +2455,7 @@ sys.exit(99)
         self.install()
         self.fake_git()
         self.cw('new', 'isolated', '--seat', 'worker-heavy', '--size', 'small', '--worktree')
-        p = self.root / f'cowork/projects/_misc/{DAY}-isolated.md'
+        p = self.root / f'cowork/projects/_misc/{DAY}/isolated.md'
         worktree = self.root / '.worktrees/isolated'
         self.assertIn('worktree: .worktrees/isolated', p.read_text())
         self.assertEqual(self.calls(), [['git', 'rev-parse', '--is-inside-work-tree'], ['git', 'worktree', 'add', '.worktrees/isolated', '-b', 'isolated']])
@@ -2444,13 +2483,14 @@ sys.exit(99)
         self.install()
         p = self.new()
         old_day = (dt.date.today() - dt.timedelta(days=7)).strftime('%Y%m%d')
-        old = p.with_name(old_day + '-old.md')
+        old = p.parent.parent / old_day / 'old.md'
+        old.parent.mkdir(exist_ok=True)
         old.write_text(p.read_text().replace('task: work', 'task: old').replace('status: approved', 'status: closed'))
         self.cw('index')
         overview = self.root / 'cowork/README.md'
         self.assertNotIn('old.md', overview.read_text())
         for n in range(60):
-            (p.parent / f'{DAY}-item-{n}.md').write_text(p.read_text().replace('task: work', f'task: item-{n}'))
+            (p.parent / f'item-{n}.md').write_text(p.read_text().replace('task: work', f'task: item-{n}'))
         before = overview.read_bytes()
         self.assertIn('over guideline:', self.cw('index').stdout)
         self.assertNotEqual(before, overview.read_bytes())
@@ -2532,7 +2572,7 @@ sys.exit(99)
         bad_header = self.new('bad-header')
         self.cw('set', bad_header, 'status=closed')
         bad_header.write_text(bad_header.read_text().replace('task: bad-header', 'task: -'))
-        bad_path = p.with_name(f'{DAY}--path.md')
+        bad_path = p.with_name('-path.md')
         bad_path.write_bytes(p.read_bytes())
         output = self.cw('lint', code=1).stdout
         for path in (bad_header, bad_path):
@@ -2604,8 +2644,8 @@ sys.exit(99)
         outside.write_text('untouched\n')
         self.cw('set', outside, 'status=closed', code=1)
         self.assertEqual(outside.read_text(), 'untouched\n')
-        (self.root / 'cowork/projects/_misc' / (DAY + '-escape.md')).symlink_to(outside)
-        self.cw('set', f'cowork/projects/_misc/{DAY}-escape.md', 'status=closed', code=1)
+        (self.root / 'cowork/projects/_misc' / DAY / 'escape.md').symlink_to(outside)
+        self.cw('set', f'cowork/projects/_misc/{DAY}/escape.md', 'status=closed', code=1)
 
     def test_symlink_init_and_malformed_markers_do_not_mutate(self):
         outside = self.work / 'outside'

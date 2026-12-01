@@ -10,11 +10,13 @@ import os
 from pathlib import Path
 import re
 import shlex
+import shutil
 import stat
 import subprocess
 import sys
 import tempfile
 import time
+import urllib.request
 
 # init embeds repository assets in its vendored copy, keeping that copy standalone.
 EMBEDDED = {}  # bundled assets
@@ -44,6 +46,7 @@ TASK_STATUSES = ('draft', 'approved', 'running', 'blocked', 'wrap-up', 'debrief'
 WAIT_TIMEOUT = 20
 WAIT_GRACE = 1
 STARTUP_TIMEOUT = 120
+_AGY_SELF_SYNCED = False
 
 
 class CWError(Exception):
@@ -328,15 +331,21 @@ def task_reference(value):
 
 def task_identity(root, path):
     p = inside(root, path)
+    message = f'Task record must be cowork/projects/<project>/<yyyymmdd>/<task>.md: {path}'
     try:
         relative = p.relative_to(root / 'cowork/projects')
-    except ValueError as exc:
-        raise CWError(f'Task record must be cowork/projects/<project>/yyyymmdd-<task>.md: {path}') from exc
-    if len(relative.parts) != 2 or p.suffix != '.md' or not re.match(r'^\d{8}-', p.stem):
-        raise CWError(f'Task record must be cowork/projects/<project>/yyyymmdd-<task>.md: {path}')
-    if relative.parts[0] != '_misc':
-        task_name(relative.parts[0])
-    return task_reference(p.stem[:8] + '/' + p.stem[9:])
+        if len(relative.parts) != 3 or p.suffix != '.md':
+            raise ValueError()
+        folder, day, _ = relative.parts
+        if folder != '_misc':
+            task_name(folder)
+        if not re.fullmatch(r'\d{8}', day):
+            raise ValueError()
+        dt.datetime.strptime(day, '%Y%m%d')
+        task_name(p.stem)
+    except (ValueError, CWError) as exc:
+        raise CWError(message) from exc
+    return f'{day}/{p.stem}'
 
 
 def valid_approval(value):
@@ -450,9 +459,9 @@ def resolve_task(root, sender, target, paths=None):
         return p if p in paths else None
     else:
         task_name(target)
-        candidates = sorted((p for p in paths if task_identity(root, p).split('/')[1] == target), key=lambda p: p.name)
+        candidates = sorted((p for p in paths if p.stem == target), key=lambda p: (p.parent.name, p.name))
         day = task_identity(root, sender).split('/')[0]
-        same_day = [p for p in candidates if p.stem[:8] == day]
+        same_day = [p for p in candidates if p.parent.name == day]
         candidates = same_day or candidates[-1:]
     if len(candidates) > 1:
         raise CWError(f'Ambiguous task identity: {target}')
@@ -460,19 +469,19 @@ def resolve_task(root, sender, target, paths=None):
 
 
 def new_task_path(root, name, project='-', parent=None, kind='task'):
-    probe = inside(root, f'cowork/projects/_misc/{today()}-{name}.md')
+    probe = inside(root, f'cowork/projects/_misc/{today()}/{name}.md')
     if resolve_task(root, probe, f'{today()}/{name}'):
         raise CWError(f'Task already exists today: {name}')
     folder = project if project != '-' else '_misc'
     if parent and parent != '-':
         record = resolve_task(root, probe, parent)
         if record:
-            inherited = record.parent.name
+            inherited = record.parent.parent.name
             if kind == 'step' and project != '-' and project != inherited:
                 raise CWError('Step project must match its parent folder.')
             if project == '-' or kind == 'step':
                 folder = inherited
-    return inside(root, f'cowork/projects/{folder}/{today()}-{name}.md')
+    return inside(root, f'cowork/projects/{folder}/{today()}/{name}.md')
 
 
 def approved_task(values):
@@ -519,6 +528,7 @@ def new_project(root, name):
             index = inside(root, folder / 'README.md')
     coordinator_rows(root)  # Validate before creating the project.
     write(root, path, render('project.md', project=name))
+    write(root, path.parent / 'INDEX.md', project_index(root, name, []))
     update_coordinator_rows(root, lambda current: current.setdefault(name, current['*']))
     print(path.relative_to(root))
     if index is not None:
@@ -628,9 +638,16 @@ def load_task(root, path):
 
 
 def task_paths(root):
-    return sorted((p for p in (root / 'cowork/projects').glob('*/*.md')
-                   if p.name not in ('README.md', 'history.md')),
-                  key=lambda p: (p.name, p.parent.name))
+    return sorted((p for p in (root / 'cowork/projects').glob('*/*/*.md')
+                   if re.fullmatch(r'\d{8}', p.parent.name)),
+                  key=lambda p: (p.parent.name, p.name, p.parent.parent.name))
+
+
+# transitional: remove in kit Plan 21
+def flat_task_paths(root):
+    return sorted(p for p in (root / 'cowork/projects').glob('*/*.md')
+                  if p.name not in ('README.md', 'history.md', 'INDEX.md')
+                  and p.parent.name != 'archive')
 
 
 # transitional: remove in kit Plan 21
@@ -647,7 +664,8 @@ def old_coordinator_address(root):
 def legacy_layout(root):
     base = inside(root, 'cowork')
     return (any(p.is_dir() and re.fullmatch(r'\d{8}', p.name) for p in base.glob('*'))
-            or any((base / 'projects').glob('*.md')) or old_coordinator_address(root))
+            or any((base / 'projects').glob('*.md')) or bool(flat_task_paths(root))
+            or old_coordinator_address(root))
 
 
 # transitional: remove in kit Plan 21
@@ -658,7 +676,7 @@ def guard_legacy_upgrade(root):
     old = [p for p in base.glob('????????/*.md') if re.fullmatch(r'\d{8}', p.parent.name)]
     archives = set((base / 'projects/archive').glob('*-history.md'))
     active = []
-    for path in sorted(old + [p for p in task_paths(root) if p not in archives]):
+    for path in sorted(old + flat_task_paths(root) + [p for p in task_paths(root) if p not in archives]):
         values = header(read(inside(root, path)), path)[0]
         if values['kind'] in ('task', 'step') and values['status'] in ('running', 'blocked') and values.get('terminal', '-') != '-':
             active.append(str(path.relative_to(root)))
@@ -779,9 +797,14 @@ def migrate_layout(root, apply=False, keep=()):
     projects = sorted((base / 'projects').glob('*.md'))
     archives = sorted((base / 'projects/archive').glob('*-history.md'))
     old_tasks = sorted(p for day in days for p in day.glob('*.md'))
-    existing = [p for p in task_paths(root) if p not in archives]
-    records = {p: header(read(inside(root, p)), p)[0] for p in old_tasks + existing}
+    flat = flat_task_paths(root)
+    existing = task_paths(root)
+    records = {p: header(read(inside(root, p)), p)[0] for p in old_tasks + flat + existing}
+    for path in flat:
+        if not re.fullmatch(r'\d{8}-.+', path.stem):
+            raise CWError(f'Invalid legacy task record: {path.relative_to(root)}')
     identities = {p: (task_reference(p.parent.name + '/' + p.stem) if p in old_tasks
+                      else task_reference(p.stem[:8] + '/' + p.stem[9:]) if p in flat
                       else task_identity(root, p)) for p in records}
     names = sorted({p.stem for p in projects} | {p.parent.name for p in (base / 'projects').glob('*/README.md')
                                                if p.parent.name != '_misc'})
@@ -800,7 +823,9 @@ def migrate_layout(root, apply=False, keep=()):
         if path in visiting:
             raise CWError(f'Migration parent cycle: {path.relative_to(root)}')
         values = records[path]
-        if values['project'] != '-':
+        if path in flat and not old_address:
+            result = path.parent.name, 'folder'
+        elif values['project'] != '-':
             result = values['project'], 'header'
         else:
             peers = [p for p, identity in identities.items()
@@ -821,14 +846,16 @@ def migrate_layout(root, apply=False, keep=()):
         values = records[path]
         # The old address is the generation marker. Fresh installations keep their initial seat.
         if (old_address and len(names) == 1
-                and (path.parent.name == '_misc' or (path in old_tasks and project == '_misc'))
+                and ((path in old_tasks and project == '_misc')
+                     or (path.parent.name if path in flat else path.parent.parent.name) == '_misc')
                 and values['kind'] == 'seat'
                 and values['seat'] in ('coordinator', 'coordinator-alt')):
             project, source = names[0], 'sole project'
             seat_projects[path] = project
             resolved[path] = (project, source)
-        if path in old_tasks or path in seat_projects:
-            destination = base / 'projects' / project / (identities[path].replace('/', '-') + '.md')
+        if path in old_tasks or path in flat or path in seat_projects:
+            destination = base / 'projects' / project / (identities[path] + '.md')
+            task_identity(root, destination)
             plan.append((path, destination, source))
     for path in projects:
         plan.append((path, project_path(root, path.stem), 'header'))
@@ -923,6 +950,7 @@ def migrate_layout(root, apply=False, keep=()):
                                 lambda m: migration_text(root, m[0], agents, agents, moves), text, flags=re.S)
     projected = [(moved_path(p, moves), updates.get(moved_path(p, moves), read(p))) for p in records]
     updates[overview_path] = overview(root, address=coordinator_text(rows).strip(), entries=projected)
+    updates.update(project_indexes(root, entries=projected, folders=names))
     # Count citing files per output task directory, keeping records individually visible.
     retained = {}
     for directory, folders, files in os.walk(root):
@@ -1046,7 +1074,7 @@ def finish_migration(root, payload, journal, apply):
     journal.unlink()
     print(f'Migrated {len(plan)} files or directories; cowork/projects/MOVED.tsv records every move.')
     for old, new, _ in plan:
-        if new.suffix == '.md' and new.parent.parent == root / 'cowork/projects' and new.name not in ('README.md', 'history.md'):
+        if new.suffix == '.md' and new.parent.parent.parent == root / 'cowork/projects':
             values = header(read(new), new)[0]
             if values['kind'] == 'seat' and values['status'] == 'running':
                 print(f'COWORK_TASK for {values["task"]}: {new}')
@@ -1241,11 +1269,90 @@ def migrated_caller(root, path):
     return mapped
 
 
-def own_task(root):
+def rename_herdr_tab(tid, name, expected_space=None, expected_tab=None):
+    """Synchronize the visible tab, without making naming a launch gate."""
+    if (not os.environ.get('HC_TERMINAL_ID') or not re.fullmatch(r't[a-zA-Z0-9]+', tid or '')
+            or not name or name == '-'):
+        return
+    binary = shutil.which('herdr-app')
+    if not binary:
+        return
+    try:
+        attempts = 3 if expected_space and not expected_tab else 1
+        for attempt in range(attempts):
+            command = [binary, 'ls']
+            trace('herdr-app.call', args=command)
+            result = subprocess.run(command, capture_output=True, text=True, timeout=5)
+            trace('herdr-app.result', returncode=result.returncode)
+            if result.returncode:
+                return
+            for space in json.loads(result.stdout).get('spaces', []):
+                if expected_space and space.get('id') != expected_space:
+                    continue
+                for tab in space.get('tabs', []):
+                    if expected_tab and tab.get('id') != expected_tab:
+                        continue
+                    if not any(item.get('terminal') == tid for item in tab.get('terminals', [])):
+                        continue
+                    if tab.get('name') != name and tab.get('id'):
+                        command = [binary, 'do', 'tab.rename', '--id', tab['id'], '--name', name]
+                        trace('herdr-app.call', args=command)
+                        result = subprocess.run(command, capture_output=True, text=True, timeout=5)
+                        trace('herdr-app.result', returncode=result.returncode)
+                    return
+            if attempt + 1 < attempts:
+                time.sleep(0.1)
+    except (OSError, ValueError, TypeError, AttributeError, subprocess.TimeoutExpired) as exc:
+        trace('herdr-app.error', error_type=type(exc).__name__)
+
+
+class NoConversationRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        # Never forward the CSRF header to a redirect destination.
+        return None
+
+
+def rename_agy_conversation(name):
+    address, token, conversation = (os.environ.get(key) for key in (
+        'ANTIGRAVITY_LS_ADDRESS', 'ANTIGRAVITY_CSRF_TOKEN', 'ANTIGRAVITY_CONVERSATION_ID'))
+    if not all((address, token, conversation, name)) or name == '-':
+        return
+    match = re.fullmatch(r'(localhost|127\.0\.0\.1|::1|\[::1\]):([0-9]{1,5})', address)
+    if not match or not 1 <= int(match[2]) <= 65535:
+        return
+    host = '[::1]' if match[1] == '::1' else match[1]
+    try:
+        request = urllib.request.Request(
+            f'http://{host}:{match[2]}/product.v1.ConversationService/UpdateConversation',
+            data=json.dumps({'conversationId': conversation, 'annotations': {'title': name}}).encode(),
+            headers=dict(zip(('Content-Type', 'Connect-Protocol-Version', 'x-antigravity-csrf-token'),
+                             ('application/json', '1', token))), method='POST')
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoConversationRedirect())
+        with opener.open(request, timeout=2) as response:
+            trace('agy.rename', status=response.status)
+    except (OSError, ValueError) as exc:
+        trace('agy.rename.error', error_type=type(exc).__name__)
+
+
+def caller_is_agy(info):
+    return ((info.get('status') or {}).get('app') == 'antigravity'
+            or Path((info.get('foreground') or {}).get('name') or '').name == 'agy')
+
+
+def own_task(root, sync=True):
+    global _AGY_SELF_SYNCED
     env = os.environ.get('COWORK_TASK')
     if env:
         path = inside(root, env)
-        return path if path.exists() else migrated_caller(root, path)
+        path = path if path.exists() else migrated_caller(root, path)
+        caller = os.environ.get('HC_TERMINAL_ID')
+        if sync and not _AGY_SELF_SYNCED and caller:
+            values = header(read(path), path)[0]
+            if task_terminal(values) == caller:
+                _AGY_SELF_SYNCED = True
+                match = re.fullmatch(r'(.+) \(t[a-zA-Z0-9]+\)', values['terminal'])
+                rename_agy_conversation(match[1] if match else task_identity(root, path).replace('/', '-'))
+        return path
     rows = coordinator_rows(root)
     caller = os.environ.get('HC_TERMINAL_ID') or rows['*'][0]
     if caller != '-' and caller not in {row[0] for row in rows.values()}:
@@ -1266,6 +1373,38 @@ def new_text(task, kind, parent, seat, project='-', line='-'):
     if kind == 'seat':
         text += '\n## Handover\n'
     return text
+
+
+def project_index(root, project, entries):
+    active, days = [], {}
+    for path, text in sorted(entries, key=lambda entry: (entry[0].parent.name, entry[0].name)):
+        if path.parent.parent.name != project:
+            continue
+        task_identity(root, path)
+        values = header(text, path)[0]
+        relative = f'{path.parent.name}/{path.name}'
+        row = (f'- [{values["task"]}]({relative}) | {values["kind"]} | {values["seat"]}'
+               f' | {values["status"]} | {values["terminal"]}')
+        if values['kind'] == 'step':
+            row += f' | parent: {values.get("parent", "-")}'
+        if values['status'] != 'closed':
+            active.append(row)
+        days.setdefault(path.parent.name, []).append(row)
+    navigation = '[Collaboration overview](../../README.md)'
+    if project != '_misc':
+        navigation = '[Project README](README.md) | ' + navigation
+    dated = '\n\n'.join('### ' + day + '\n\n' + '\n'.join(days[day]) for day in sorted(days, reverse=True))
+    return render('project-index.md', project=project, navigation=navigation,
+                  active='\n'.join(active) or '- None.', dates=dated or '- None.')
+
+
+def project_indexes(root, entries=None, folders=()):
+    entries = [(p, read(p)) for p in task_paths(root)] if entries is None else entries
+    base = root / 'cowork/projects'
+    names = set(folders) | {p.parent.name for p in base.glob('*/README.md')}
+    if (base / '_misc').exists() or any(p.parent.parent.name == '_misc' for p, _ in entries):
+        names.add('_misc')
+    return {inside(root, base / name / 'INDEX.md'): project_index(root, name, entries) for name in sorted(names)}
 
 
 def overview(root, address=None, extra=None, entries=None):
@@ -1298,7 +1437,8 @@ def overview(root, address=None, extra=None, entries=None):
     address = '\n'.join('- ' + line for line in address.splitlines())
     active = []
     for (project, line), rows in sorted(groups.items()):
-        label = f'[{project}](projects/{project}/README.md)' if project != '-' else 'Standalone'
+        label = (f'[{project}](projects/{project}/README.md) ([index](projects/{project}/INDEX.md))'
+                 if project != '-' else 'Standalone ([index](projects/_misc/INDEX.md))')
         active.extend([f'### {label} / {line}', *rows])
     result = render('cowork-readme.md', address=address, active='\n'.join(active) or '- None.', recent='\n'.join(recent) or '- None.')
     if len(result.splitlines()) > 60:
@@ -1326,7 +1466,7 @@ def init(root, args):
     if seat_path.exists() and args.seat:
         raise CWError('Seats already exist; use cw seat set to change them.')
     assets = {f'templates/{name}': asset(f'templates/{name}') for name in (
-        'seats.tsv', 'task.md', 'project.md', 'agents-block.md', 'start-prompt.txt', 'discuss-prompt.txt',
+        'seats.tsv', 'task.md', 'project.md', 'project-index.md', 'agents-block.md', 'start-prompt.txt', 'discuss-prompt.txt',
         'handover-prompt.txt', 'lessons-day.md', 'lessons-readme.md', 'cowork-readme.md',
         'plans-index.md', 'plans-readme.md', 'brief-template.md')}
     assets.update({f'skills/{s}/SKILL.md': asset(f'skills/{s}/SKILL.md') for s in SKILLS})
@@ -1339,13 +1479,17 @@ def init(root, args):
         caller = os.environ.get('HC_TERMINAL_ID')
         if caller and args.apply:
             info = terminal(hc('get', caller, '--json'))
-            name = info.get('name') or info.get('title') or '-'
+            name = info.get('name') or info.get('title') or f'{today()}-coordinator'
             address = f'* {caller} {name}'
             initial_terminal = f'{name} ({caller})'
+            labels = info.get('labels') or {}
+            rename_herdr_tab(caller, name, labels.get('herdr.space'), labels.get('herdr.tab'))
+            if caller_is_agy(info):
+                rename_agy_conversation(name)
         initial = new_text('coordinator', 'seat', '-', 'coordinator')
         initial = edit_header(initial, {'status': 'running', 'terminal': initial_terminal})
         initial = state_append(initial, f'collaboration started {dt.date.today()}; seats: ' + ', '.join(seat_rows(table)))
-    coordinator = inside(root, f'cowork/projects/_misc/{today()}-coordinator.md')
+    coordinator = inside(root, f'cowork/projects/_misc/{today()}/coordinator.md')
     contents = {'cowork/seats.tsv': table}
     if address is not None:
         contents['cowork/coordinator.addr'] = address + '\n'
@@ -1371,6 +1515,7 @@ def init(root, args):
     existing_seat = legacy_layout(root) or any(header(read(p), p)[0].get('kind') == 'seat' for p in task_paths(root))
     if initial is not None and not existing_seat:
         contents[str(coordinator.relative_to(root))] = initial
+        contents['cowork/projects/_misc/INDEX.md'] = project_index(root, '_misc', [(coordinator, initial)])
     overview_path = inside(root, 'cowork/README.md')
     if not overview_path.exists():
         contents['cowork/README.md'] = overview(root, address, (coordinator, initial) if initial is not None and not existing_seat else None)
@@ -1500,7 +1645,7 @@ def choose_name(root, task, live, reserve_file=False):
     used = {terminal(t).get('name') for t in live if terminal(t).get('state') != 'finished'}
     for suffix in ('', *(f'-{n}' for n in range(2, 10))):
         name = base + suffix
-        file_taken = reserve_file and any(p.name == f'{today()}-{task}{suffix}.md' for p in task_paths(root))
+        file_taken = reserve_file and any(p.parent.name == today() and p.stem == f'{task}{suffix}' for p in task_paths(root))
         if name not in used and not file_taken:
             return name
     raise CWError(f'All terminal names {base} through {base}-9 are taken.')
@@ -1530,14 +1675,12 @@ def launch_plan(root, path, values, seat, name, prompt, caller_info, handover=Fa
     args += extra_argv(values.get('args', '-'))
     commands = [args]
     if seat['agent'] in ('codex', 'agy'):
-        rename = ['hc', 'keys', name, *['space' if c == ' ' else c for c in f'/rename {name}'], 'enter', '--json']
         wait = ['hc', 'wait', name, '--timeout', str(WAIT_TIMEOUT), '--json']
-        if seat['agent'] == 'agy':
-            # agy renames only an existing conversation ("no active conversation"
-            # otherwise), so open one with a one-word turn first (live, 2026-11-25).
-            commands += [wait, ['hc', 'send', name, 'Reply with the single word: ready.', '--json']]
-        commands += [wait, rename,
-                     ['hc', 'wait', name, '--timeout', str(WAIT_TIMEOUT), '--json'], ['hc', 'send', name, prompt, '--json']]
+        commands.append(wait)
+        if seat['agent'] == 'codex':
+            rename = ['hc', 'keys', name, *['space' if c == ' ' else c for c in f'/rename {name}'], 'enter', '--json']
+            commands += [rename, wait]
+        commands.append(['hc', 'send', name, prompt, '--json'])
     else:
         # Claude takes its task in argv, but still needs a wait so startup
         # trust dialogs use the same approval path as the other adapters.
@@ -1853,7 +1996,7 @@ def execute_launch(commands, root, agent, deadline=None, approved=None, accept_p
                 delivered = True
                 if on_delivered is not None:
                     on_delivered(tid)
-            for index, cmd in enumerate(commands[1:], 1):
+            for cmd in commands[1:]:
                 startup_remaining(tid, deadline)
                 if cmd[1] == 'wait':
                     wait_ready(tid, root, agent, deadline, approved,
@@ -1862,13 +2005,10 @@ def execute_launch(commands, root, agent, deadline=None, approved=None, accept_p
                 elif cmd[1] == 'keys':
                     hc('keys', tid, *cmd[3:], deadline=deadline)
                 else:
-                    # The opening agy turn is not the task; only the final
-                    # send delivers it. Use the returned ID for both sends.
-                    if index == len(commands) - 1:
-                        task_attempted = True
+                    # Use the returned terminal ID for task delivery.
+                    task_attempted = True
                     send_ready(tid, cmd[3], deadline)
-                    if index == len(commands) - 1:
-                        delivered = True
+                    delivered = True
             return tid
         except (TerminalExited, HCError) as exc:
             # A finished rejection before any task send is also a confirmed
@@ -1891,6 +2031,9 @@ def launch_task(commands, root, path, name, agent, deadline, **kwargs):
         nonlocal recorded
         write(root, path, edit_header(read(path), {'terminal': f'{name} ({tid})', 'status': 'running'}, path))
         recorded = tid
+        space = next((arg.split('=', 1)[1] for arg in commands[0]
+                      if arg.startswith('herdr.space=')), None)
+        rename_herdr_tab(tid, name, expected_space=space)
     try:
         tid = execute_launch(commands, root, agent, deadline, on_delivered=record_delivery, **kwargs)
     except Blocked:
@@ -2088,9 +2231,9 @@ def git_hygiene(root, dirty=False):
             values = header(read(inside(root, path)), path)[0]
         except CWError:
             # Existing validation owns malformed records; don't call them missing.
-            tasks[path.stem[9:]] = {}
+            tasks[path.stem] = {}
             continue
-        tasks[path.stem[9:]] = values
+        tasks[path.stem] = values
         worktree = values.get('worktree', '-')
         if values['status'] != 'closed' and worktree != '-':
             assigned = (root / worktree).resolve()
@@ -2229,7 +2372,7 @@ def status(root):
             continue
         stale = False
         if holder != '-':
-            record = resolve_task(root, root / f'cowork/projects/_misc/{today()}-status.md', holder)
+            record = resolve_task(root, root / f'cowork/projects/_misc/{today()}/status.md', holder)
             if record:
                 values = load_task(root, record)[2]
                 stale = values['status'] == 'closed'
@@ -2484,13 +2627,15 @@ def report_to(root, sender, target, text, message, address, recorder=None, deadl
 
 
 def handover(root, args):
+    if getattr(args, 'no_notify', False) and not args.accept:
+        raise CWError('--no-notify requires --accept.')
     if not args.accept:
         guard_coordinator_identity(root)
     deadline, approved = time.monotonic() + STARTUP_TIMEOUT, set()
     caller = os.environ.get('HC_TERMINAL_ID')
     if not caller:
         raise CWError('Handover needs HC_TERMINAL_ID; use the current Herdr coordinator.')
-    p, text, values = load_task(root, own_task(root))
+    p, text, values = load_task(root, own_task(root, sync=False))
     if values.get('seat') not in ('coordinator', 'coordinator-alt') or values.get('kind') != 'seat':
         raise CWError('Only a coordinator seat may hand over or accept.')
     addr_path = inside(root, 'cowork/coordinator.addr')
@@ -2516,7 +2661,7 @@ def handover(root, args):
                 return 0
             raise CWError('Parent no longer holds the requested coordinator rows.')
         info = terminal(hc('get', caller, '--json', deadline=deadline))
-        name = info.get('name') or info.get('title') or '-'
+        name = info.get('name') or info.get('title') or task_identity(root, p).replace('/', '-')
         def transfer(current):
             selected = [key for key, (tid, _) in current.items()
                         if tid == previous and (scope is None or key == scope)]
@@ -2526,9 +2671,18 @@ def handover(root, args):
                 current[key] = (caller, name)
             return selected
         held = update_coordinator_rows(root, transfer)
+        write(root, p, edit_header(read(p), {'terminal': f'{name} ({caller})', 'status': 'running'}, p))
+        labels = info.get('labels') or {}
+        rename_herdr_tab(caller, name, labels.get('herdr.space'), labels.get('herdr.tab'))
+        if caller_is_agy(info):
+            rename_agy_conversation(name)
         print(f'Accepted coordinator rows {", ".join(held)}: {caller} {name}')
         conclusion = f'Coordinator handover accepted; {p}'
         message = f'[{values["task"]}] {conclusion}'
+        if getattr(args, 'no_notify', False):
+            line = f'HANDOVER acceptance to {previous} (skipped): {conclusion} [no-notify]'
+            write(root, p, receipt_append(read(p), line, 'skipped'))
+            return 0
         delivered, detail = send_report(previous, message, deadline=deadline)
         outcome = 'delivered' if delivered else 'undelivered'
         line = f'HANDOVER acceptance to {previous} ({outcome}): {conclusion}'
@@ -2551,7 +2705,8 @@ def handover(root, args):
         held = [project]
     projects = [key for key in held if key != '*']
     destination = projects[0] if len(projects) == 1 else '-'
-    target = 'coordinator-alt' if args.reason == 'tokens' and values['seat'] == 'coordinator' else 'coordinator'
+    target = (('coordinator-alt' if values['seat'] == 'coordinator' else 'coordinator')
+              if args.reason == 'tokens' else values['seat'])
     info = terminal(hc('get', caller, '--json', deadline=deadline))
     live = terminals(hc('ls', '--json', deadline=deadline))
     name = choose_name(root, 'coordinator', live, reserve_file=True)
@@ -2594,7 +2749,7 @@ def lessons(root, day):
             for line in (section(text, 'Wrap-up') + '\n' + section(text, 'Debrief')).splitlines():
                 if line.startswith('- lesson:'):
                     link = p.relative_to(root / 'cowork').as_posix()
-                    entries.append(f'{line} ([{p.stem[9:]}](../{link}))')
+                    entries.append(f'{line} ([{p.stem}](../{link}))')
     p = inside(root, f'cowork/lessons/{day}.md')
     text = read(p) if p.exists() else render('lessons-day.md', date=day)
     updated = replace_section(text, 'From tasks', ('\n'.join(entries) or '- No lessons recorded.') + '\n\n')
@@ -2618,6 +2773,8 @@ def lint(root):
                       for line in asset('templates/' + name).splitlines()}
     for path in sorted((root / 'cowork').rglob('*.md')):
         p = inside(root, path)
+        if p.name == 'INDEX.md' and p.parent.parent == root / 'cowork/projects':
+            continue
         text = read(p)
         rel = p.relative_to(root).as_posix()
         if p.name == 'README.md' and p.parent.parent == root / 'cowork/projects' and p.parent.name != '_misc':
@@ -2740,6 +2897,7 @@ def parser():
     q.add_argument('reason', nargs='?', choices=('context', 'tokens', 'project'))
     q.add_argument('project', nargs='?')
     q.add_argument('--accept', action='store_true')
+    q.add_argument('--no-notify', action='store_true', help='Accept without notifying the previous coordinator')
     command('index', 'Regenerate the task overview')
     q = command('lessons', 'Collect daily Wrap-up/legacy Debrief lessons; preserve Takeaways')
     q.add_argument('date', nargs='?')
@@ -2846,6 +3004,8 @@ def main():
             return handover(root, args)
         elif cmd == 'index':
             write(root, 'cowork/README.md', overview(root))
+            for path, text in project_indexes(root).items():
+                write(root, path, text)
         elif cmd == 'lessons':
             lessons(root, args.date)
         elif cmd == 'lint':

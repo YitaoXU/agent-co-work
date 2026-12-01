@@ -36,7 +36,7 @@ class RuleTests(unittest.TestCase):
                 p.write_text('\n'.join(line for line in p.read_text().splitlines() if not line.startswith('args:')) + '\n')
                 self.assertEqual(test_cw.first_command(self.cw('start', p, '--print').stdout)[-2:], ['--label', 'seat'])
         self.cw('new', 'invalid', '--kind', 'step', '--seat', 'advisor', '--args="bad', code=1)
-        self.assertFalse((self.root / f'cowork/projects/_misc/{test_cw.DAY}-invalid.md').exists())
+        self.assertFalse((self.root / f'cowork/projects/_misc/{test_cw.DAY}/invalid.md').exists())
         module = self.module()
         text = module.new_text('quotes', 'step', None, 'advisor')
         text = text.replace('args: -', 'args: --label "# same" # same')

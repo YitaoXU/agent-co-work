@@ -1,7 +1,7 @@
 # seat           agent   model                 effort  life  [args]
 # Optional args: quote extra CLI arguments, e.g. "--sandbox workspace-write"; - or absent means none.
 coordinator	claude	claude-opus-5-5	high	long
-coordinator-alt	agy	gemini-4-neon-xhigh	xhigh	long
+coordinator-alt	agy	gemini-4-carbon-high	high	long
 advisor	agy	gemini-4-neon-xhigh	xhigh	short
 worker-heavy	codex	gpt-6-astra	high	long
 worker-light	codex	gpt-6.1-sol	max	long

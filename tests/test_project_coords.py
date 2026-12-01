@@ -22,8 +22,8 @@ class ProjectCoordinatorTests(unittest.TestCase):
 
     def record(self, name, project='-', seat='advisor', kind='step', parent='-'):
         module = self.module()
-        path = self.root / f'cowork/projects/{project if project != "-" else "_misc"}/{test_cw.DAY}-{name}.md'
-        path.parent.mkdir(exist_ok=True)
+        path = self.root / f'cowork/projects/{project if project != "-" else "_misc"}/{test_cw.DAY}/{name}.md'
+        path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(module.new_text(name, kind, parent, seat, project))
         return path
 
@@ -35,7 +35,7 @@ class ProjectCoordinatorTests(unittest.TestCase):
         self.cw('seats')
         self.configure(accept=True)
         self.cw('handover', 'context', live=True)
-        successor = self.root / f'cowork/projects/alpha/{test_cw.DAY}-coordinator-2.md'
+        successor = self.root / f'cowork/projects/alpha/{test_cw.DAY}/coordinator-2.md'
         self.assertTrue(successor.is_file())
         self.assertEqual(self.module().header(successor.read_text())[0]['project'], 'alpha')
 
@@ -120,18 +120,18 @@ class ProjectCoordinatorTests(unittest.TestCase):
         self.cw('project', 'new', 'beta')
         self.configure(accept=True)
         self.cw('handover', 'project', 'alpha', live=True)
-        successor = self.root / f'cowork/projects/alpha/{test_cw.DAY}-coordinator-2.md'
+        successor = self.root / f'cowork/projects/alpha/{test_cw.DAY}/coordinator-2.md'
         self.assertIn('- Reason: project alpha', successor.read_text())
         self.assertEqual(self.module().coordinator_rows(self.root)['*'][0], 't1')
         self.assertEqual(self.module().coordinator_rows(self.root)['beta'][0], 't1')
         self.assertEqual(self.module().coordinator_rows(self.root)['alpha'][0], 't42')
         self.address('* t1 caller\nalpha t1 caller\nbeta t1 caller\n')
         self.cw('handover', 'tokens', live=True)
-        self.assertTrue((self.root / f'cowork/projects/_misc/{test_cw.DAY}-coordinator-3.md').is_file())
+        self.assertTrue((self.root / f'cowork/projects/_misc/{test_cw.DAY}/coordinator-3.md').is_file())
 
     def test_close_refuses_held_rows_even_keep_terminal(self):
         self.install(live=True)
-        coordinator = self.root / f'cowork/projects/_misc/{test_cw.DAY}-coordinator.md'
+        coordinator = self.root / f'cowork/projects/_misc/{test_cw.DAY}/coordinator.md'
         self.address('* t1 caller\nalpha t1 caller\n')
         for flags in ((), ('--keep-terminal',), ('--user-approved',)):
             before = self.snapshot()
@@ -239,7 +239,7 @@ class ProjectCoordinatorTests(unittest.TestCase):
         self.assertFalse(output.exists())
         self.assertIn('docs/plans/alpha/007-work.md', task.read_text())
         self.assertIn(f'output/alpha/{test_cw.DAY}/work/result.txt', task.read_text())
-        moved_closed = closed.parent.parent / 'alpha' / closed.name
+        moved_closed = closed.parent.parent.parent / 'alpha' / closed.parent.name / closed.name
         expected = self.module().edit_header(old_closed, {'project': 'alpha'})
         self.assertEqual(moved_closed.read_text(), expected)
         moved_plan = plan.parent / 'alpha' / plan.name
@@ -273,12 +273,16 @@ class ProjectCoordinatorTests(unittest.TestCase):
         for day, project in (('20260102', 'alpha'), ('20260104', 'beta'), ('20260106', 'gamma')):
             self.cw('project', 'new', project)
             record = self.record('work', project)
-            record.rename(record.with_name(day + '-work.md'))
+            destination = record.parent.parent / day / 'work.md'
+            destination.parent.mkdir(exist_ok=True)
+            record.rename(destination)
         parent = self.record('parent', 'alpha')
-        parent.rename(parent.with_name('20260102-parent.md'))
+        parent.rename(parent.parent.parent / '20260102/parent.md')
         for name, inherited in (('child', 'parent'), ('misc', '-')):
             record = self.record(name, parent=inherited)
-            record.rename(record.with_name('20260102-' + name + '.md'))
+            destination = record.parent.parent / '20260102' / (name + '.md')
+            destination.parent.mkdir(exist_ok=True)
+            record.rename(destination)
         expected = {'20260102/work': 'alpha', '20260103/work': 'alpha',
                     '20260104/work': 'beta', '20260105/work': 'beta',
                     '20260103/child': 'alpha', '20260103/misc': '_misc'}
@@ -341,7 +345,7 @@ class ProjectCoordinatorTests(unittest.TestCase):
         self.assertFalse((self.root / 'cowork/projects/MIGRATING.json').exists())
         self.cw('seats')
         self.assertIn('docs/plans/alpha/007-work.md',
-                      (self.root / f'cowork/projects/alpha/{test_cw.DAY}-work.md').read_text())
+                      (self.root / f'cowork/projects/alpha/{test_cw.DAY}/work.md').read_text())
 
     def test_migration_refuses_open_output_and_collision_before_mutation(self):
         task, plan, output, closed = self.migration_fixture()

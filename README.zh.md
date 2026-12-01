@@ -88,7 +88,7 @@ cowork/cw lint 核对 SHA。使用以下描述准备项目的 Direction 和 Plan
 | seat | 职责 | 纯 Codex | Claude + Codex | Claude + agy + Codex（默认配置） |
 |---|---|---|---|---|
 | `coordinator` | 与你沟通、制定计划、派工并验收 | `codex gpt-6-astra high long` | `claude claude-opus-5-5 high long` | `claude claude-opus-5-5 high long` |
-| `coordinator-alt` | 主协调员 token 不足时接手 | `codex gpt-6-astra high long` | `claude claude-opus-5-5 high long` | `agy gemini-4-neon-xhigh xhigh long` |
+| `coordinator-alt` | 主协调员 token 不足时接手 | `codex gpt-6-astra high long` | `claude claude-opus-5-5 high long` | `agy gemini-4-carbon-high high long` |
 | `advisor` | 审阅并提方案，引证事实 | `codex gpt-6-astra high short` | `claude claude-opus-5-5 high short` | `agy gemini-4-neon-xhigh xhigh short` |
 | `worker-heavy` | 跨模块、不明确或关键路径工作 | `codex gpt-6-astra high long` | `codex gpt-6-astra high long` | `codex gpt-6-astra high long` |
 | `worker-light` | 明确的单模块、机械或批量工作 | `codex gpt-6.1-sol max long` | `codex gpt-6.1-sol max long` | `codex gpt-6.1-sol max long` |
@@ -128,7 +128,8 @@ cowork/cw lint 核对 SHA。使用以下描述准备项目的 Direction 和 Plan
 │   ├── projects/<project>/              # 按项目分组（无项目时为 _misc）
 │   │   ├── README.md                    # Direction、Plan、Resources、Decisions
 │   │   ├── history.md                   # 归档的项目历史决策
-│   │   └── yyyymmdd-<task>.md           # 任务与步骤记录
+│   │   ├── INDEX.md                     # 自动生成的活跃与按日期索引
+│   │   └── <yyyymmdd>/<task>.md           # 任务与步骤记录
 │   ├── locks/                           # 串行化的独占资源锁文件
 │   └── lessons/                         # 每日 Wrap-up 经验与提炼总览
 ├── output/<project>/<yyyymmdd>/<task>/  # Git 忽略：结果、审计发现、log.md
@@ -137,7 +138,9 @@ cowork/cw lint 核对 SHA。使用以下描述准备项目的 Direction 和 Plan
 └── .worktrees/                          # Git 忽略：隔离任务检出（合并时移除）
 ```
 
-记录位于 `cowork/projects/<project>/yyyymmdd-<task>.md`：目录依次取任务的 project、父任务的 project，否则用 `_misc`（包括席位和独立讨论）。步骤与父任务同目录。`cw new` 拒绝同一天在任意项目目录中已用过的任务名；项目在创建时固定，`cw set project` 会拒绝。父任务跨目录查找：先匹配同日，否则取最新同名记录。锁和报告目标继续使用从文件名解析的 `yyyymmdd/<task>` 标识。记录创建后不再移动，一次性[迁移](guide/reference.zh.md#一次性记录迁移)是唯一例外。项目历史存于项目 README 旁的 `history.md`，lessons 和 locks 布局不变。
+记录位于 `cowork/projects/<project>/<yyyymmdd>/<task>.md`：目录依次取任务的 project、父任务的 project，否则用 `_misc`（包括席位和独立讨论）。步骤与父任务同目录。`cw new` 拒绝同一天在任意项目目录中已用过的任务名；项目在创建时固定，`cw set project` 会拒绝。父任务跨目录查找：先匹配同日，否则取最新同名记录。锁和报告目标继续使用从日期目录和文件名解析的 `yyyymmdd/<task>` 标识。记录创建后不再移动，一次性[迁移](guide/reference.zh.md#一次性记录迁移)是唯一例外。项目历史存于项目 README 旁的 `history.md`，lessons 和 locks 布局不变。
+
+`cw index` 生成每个项目的 `INDEX.md`：Active 列出未关闭记录，By date 按日期倒序列出所有 task、seat 和 step，并注明步骤的 parent；手写 `README.md` 保持不变。首次初始化及新建项目会创建初始索引。
 
 项目可在 `AGENTS.md` 中声明存放规则。Brief 明确指定的输出路径始终优先。新输出的 `<project>` 依次取任务、父任务的 project，否则为 `_misc`；项目名不含 `_`。可在标记区块外写一行 `cowork-outputs: <template>`，用 `{project}`、`{yyyymmdd}`、`{task}` 覆盖默认布局（例如 `output/{yyyymmdd}/{task}/`）；只有布局没有另行指定无项目任务的目录时才使用 `_misc`。启动提示通过 `COWORK_ROOT` 显示主 checkout 中的默认路径。已有输出和计划只通过过渡性[迁移](guide/reference.zh.md#一次性记录迁移)搬动，其移动映射保留旧引用。忽略的证据留在本地，需要项目自己的备份策略。
 

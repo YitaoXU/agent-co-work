@@ -11,7 +11,7 @@ class OpsTests(unittest.TestCase):
         locals()[name] = getattr(test_cw.CWTests, name)
 
     def coordinator(self):
-        return self.root / f'cowork/projects/_misc/{test_cw.DAY}-coordinator.md'
+        return self.root / f'cowork/projects/_misc/{test_cw.DAY}/coordinator.md'
 
     def test_handover_requires_summary_without_mutating_files(self):
         self.install(live=True)
@@ -40,7 +40,7 @@ class OpsTests(unittest.TestCase):
         self.assertIn('chat language', prompt)
         self.assertIn('without re-deriving', prompt)
         name = launch[launch.index('--name') + 1]
-        successor = self.root / f'cowork/projects/_misc/{name}.md'
+        successor = self.root / f'cowork/projects/_misc/{name[:8]}/{name[9:]}.md'
         self.assertIn('- Launch prompt: ' + prompt + '\n', self.module().section(successor.read_text(), 'Handover'))
 
     def test_close_worker_live_terminal_and_wrap_up(self):

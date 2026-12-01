@@ -23,10 +23,10 @@ class V3Tests(unittest.TestCase):
                        env={'COWORK_TASK': str(task)} if task else None, **kwargs)
 
     def identity(self, task):
-        return task.stem[:8] + '/' + task.stem[9:]
+        return task.parent.name + '/' + task.stem
 
     def copy_to_day(self, task, day):
-        copy = task.with_name(day + task.name[8:])
+        copy = task.parent.parent / day / task.name
         copy.parent.mkdir(exist_ok=True)
         copy.write_bytes(task.read_bytes())
         return copy
@@ -45,7 +45,7 @@ class V3Tests(unittest.TestCase):
         for name in ('../bad', 'x' * 21, 'UPPER'):
             self.cw('project', 'new', name, code=1)
         self.cw('new', 'missing', '--kind', 'task', '--seat', 'advisor', '--project', 'absent', code=1)
-        self.assertFalse((self.root / f'cowork/projects/_misc/{test_cw.DAY}-missing.md').exists())
+        self.assertFalse((self.root / f'cowork/projects/_misc/{test_cw.DAY}/missing.md').exists())
         self.cw('lint')
         p.write_text(p.read_text().replace('status: active', 'status: invalid'))
         self.assertIn('Invalid project status', self.cw('lint', code=1).stdout)
@@ -90,7 +90,7 @@ class V3Tests(unittest.TestCase):
         for status in ('draft', 'wrap-up', 'closed'):
             self.cw('set', parent, f'status={status}')
             self.cw('start', worker, '--print', code=1)
-        older = self.root / 'cowork/projects/_misc/20000101-parent.md'
+        older = self.root / 'cowork/projects/_misc/20000101/parent.md'
         older.parent.mkdir(exist_ok=True)
         older.write_text(parent.read_text().replace('status: closed', 'status: approved'))
         self.cw('start', worker, '--print', code=1)  # same-day closed wins
@@ -151,17 +151,17 @@ class V3Tests(unittest.TestCase):
         self.install()
         source = self.record('valid')
         for name in ('-', '-worker', 'worker-'):
-            legacy = source.with_name(test_cw.DAY + '-' + name + '.md')
+            legacy = source.with_name(name + '.md')
             legacy.write_text(source.read_text().replace('task: valid', 'task: ' + name))
             self.lock('take', task=legacy, code=1)
-        bad_header = source.with_name(test_cw.DAY + '-bad-header.md')
+        bad_header = source.with_name('bad-header.md')
         bad_header.write_text(source.read_text().replace('task: valid', 'task: -'))
-        bad_path = source.with_name(test_cw.DAY + '--path.md')
+        bad_path = source.with_name('-path.md')
         bad_path.write_bytes(source.read_bytes())
         self.lock('take', task=bad_path, code=1)
         output = self.cw('lint', code=1).stdout
         for path in ('-.md', '-worker.md', 'worker-.md', 'bad-header.md', '-path.md'):
-            self.assertIn(f'cowork/projects/_misc/{test_cw.DAY}-{path}', output)
+            self.assertIn(f'cowork/projects/_misc/{test_cw.DAY}/{path}', output)
         self.assertIn('Task names must match', output)
         self.assertFalse((self.root / 'cowork/locks/gpu').exists())
 
@@ -174,10 +174,10 @@ class V3Tests(unittest.TestCase):
         self.cw('index')
         text = (self.root / 'cowork/README.md').read_text()
         for line in ('main', 'side'):
-            self.assertIn('### [campaign](projects/campaign/README.md) / ' + line, text)
-        self.assertIn('### Standalone / -', text)
+            self.assertIn('### [campaign](projects/campaign/README.md) ([index](projects/campaign/INDEX.md)) / ' + line, text)
+        self.assertIn('### Standalone ([index](projects/_misc/INDEX.md)) / -', text)
         for name in ('arm', 'cleanup', 'standalone'):
-            self.assertEqual(text.count(f'{test_cw.DAY}-{name}.md'), 1)
+            self.assertEqual(text.count(f'{test_cw.DAY}/{name}.md'), 1)
         self.assertLessEqual(len(text.splitlines()), 60)
         prompt = (test_cw.REPO / 'templates/handover-prompt.txt').read_text()
         self.assertIn('cowork/projects/', prompt)
@@ -311,7 +311,7 @@ class V3Tests(unittest.TestCase):
         state = module.section(a.read_text(), 'State')
         self.assertEqual(len([line for line in state.splitlines() if line.strip()]), 1)
         self.assertIn('Archive still pending', state)
-        self.assertIn(f'cowork/projects/_misc/{test_cw.DAY}-a.md', state)
+        self.assertIn(f'cowork/projects/_misc/{test_cw.DAY}/a.md', state)
         self.assertIn('undelivered', state)
         self.lock('take', task=b)
 

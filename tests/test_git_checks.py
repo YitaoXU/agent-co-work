@@ -27,7 +27,7 @@ class GitChecks(unittest.TestCase):
         self.root = Path(self.temp.name).resolve() / 'project with spaces'
         self.root.mkdir()
         self.env = {k: v for k, v in os.environ.items()
-                    if not k.startswith(('HC_', 'COWORK_', 'GIT_'))}
+                    if not k.startswith(('HC_', 'COWORK_', 'GIT_', 'ANTIGRAVITY_', 'HERDR_APP_'))}
         self.env.update(GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull,
                         GIT_AUTHOR_NAME='Test', GIT_AUTHOR_EMAIL='fixture@localhost',
                         GIT_COMMITTER_NAME='Test', GIT_COMMITTER_EMAIL='fixture@localhost',
@@ -52,7 +52,7 @@ class GitChecks(unittest.TestCase):
 
     def record(self, name, status='running', worktree=None):
         self.cw('new', name, '--kind', 'step', '--seat', 'worker-heavy')
-        path = self.root / 'cowork/projects/_misc' / (cw_module.today() + '-' + name + '.md')
+        path = self.root / 'cowork/projects/_misc' / cw_module.today() / (name + '.md')
         self.cw('set', path, f'status={status}', f'worktree={worktree or ".worktrees/" + name}')
         return path
 
@@ -127,7 +127,7 @@ class GitChecks(unittest.TestCase):
         self.repo()
         self.worktree(self.root / '.worktrees/reused')
         record = self.record('reused')
-        older = self.root / 'cowork/projects/_misc/20000101-reused.md'
+        older = self.root / 'cowork/projects/_misc/20000101/reused.md'
         older.parent.mkdir(exist_ok=True)
         older.write_text(cw_module.edit_header(record.read_text(), {'status': 'closed'}, older))
         self.assertEqual(self.git_lines(self.cw('lint')), [])

@@ -29,7 +29,7 @@ class ProjectDirectoryTests(unittest.TestCase):
         standalone = self.new('standalone', size='small')
         for task, project in ((parent, 'campaign'), (child, 'campaign'), (standalone, '_misc')):
             with self.subTest(task=task.stem):
-                self.assert_output(task, f'output/{project}/{test_cw.DAY}/{task.stem[9:]}')
+                self.assert_output(task, f'output/{project}/{test_cw.DAY}/{task.stem}')
         self.cw('project', 'new', 'second')
         self.cw('set', child, 'project=second', code=1)
         self.assertFalse((self.root / 'output').exists())
@@ -97,7 +97,7 @@ class ProjectDirectoryTests(unittest.TestCase):
             after = self.snapshot()
             self.assertEqual({p: v for p, v in before.items() if p != 'cowork/coordinator.addr'},
                              {p: v for p, v in after.items() if p in before and p != 'cowork/coordinator.addr'})
-            self.assertEqual(set(after) - set(before) - {'cowork/.coordinator.flock'}, {f'cowork/projects/{name}/README.md'})
+            self.assertEqual(set(after) - set(before) - {'cowork/.coordinator.flock'}, {f'cowork/projects/{name}/README.md', f'cowork/projects/{name}/INDEX.md'})
 
     def test_project_new_missing_case_variant_or_declared_layout_is_noop(self):
         for number, case in enumerate(('missing', 'Docs/plans', 'docs/Plans', 'declared')):
@@ -117,5 +117,5 @@ class ProjectDirectoryTests(unittest.TestCase):
                 self.assertEqual(sum(line.startswith('Note:') for line in output.splitlines()), 1)
                 self.assertEqual({p: v for p, v in before.items() if p != 'cowork/coordinator.addr'},
                              {p: v for p, v in after.items() if p in before and p != 'cowork/coordinator.addr'})
-                self.assertEqual(set(after) - set(before) - {'cowork/.coordinator.flock'}, {'cowork/projects/campaign/README.md'})
+                self.assertEqual(set(after) - set(before) - {'cowork/.coordinator.flock'}, {'cowork/projects/campaign/README.md', 'cowork/projects/campaign/INDEX.md'})
                 self.assertFalse((self.root / 'docs/plans/campaign').exists())

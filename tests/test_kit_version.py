@@ -287,7 +287,7 @@ class KitVersionTests(unittest.TestCase):
 
     def test_upgrade_legacy_layout_prints_next_step_without_moving_records(self):
         self.kit_cw('init', '--apply')
-        current = self.root / f'cowork/projects/_misc/{test_cw.DAY}-coordinator.md'
+        current = self.root / f'cowork/projects/_misc/{test_cw.DAY}/coordinator.md'
         legacy = self.root / f'cowork/{test_cw.DAY}/coordinator.md'
         legacy.parent.mkdir()
         current.rename(legacy)
@@ -301,7 +301,7 @@ class KitVersionTests(unittest.TestCase):
 
     def test_legacy_upgrade_refuses_all_active_assigned_records_without_changes(self):
         self.kit_cw('init', '--apply')
-        current = self.root / f'cowork/projects/_misc/{test_cw.DAY}-coordinator.md'
+        current = self.root / f'cowork/projects/_misc/{test_cw.DAY}/coordinator.md'
         legacy = self.root / f'cowork/{test_cw.DAY}/coordinator.md'
         legacy.parent.mkdir()
         current.rename(legacy)

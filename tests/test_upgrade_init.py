@@ -61,7 +61,7 @@ class UpgradeInitTests(unittest.TestCase):
                          env={'HC_TERMINAL_ID': caller} if caller else None)
         after = self.snapshot()
         self.assertEqual(after['cowork/coordinator.addr'], before['cowork/coordinator.addr'])
-        seat = f'cowork/projects/_misc/{test_cw.DAY}-coordinator.md'
+        seat = f'cowork/projects/_misc/{test_cw.DAY}/coordinator.md'
         self.assertEqual(after[seat], before[seat])
         self.assertEqual((self.root / 'cowork/kit-version').read_text(), self.stamp)
         self.assertIn('cowork/kit-version: replace', result.stdout)
@@ -105,7 +105,7 @@ class UpgradeInitTests(unittest.TestCase):
     def test_fresh_init_records_caller_address_and_seat_terminal(self):
         self.cw('init', '--apply', script=self.script, live=True)
         self.assertEqual((self.root / 'cowork/coordinator.addr').read_bytes(), b'* t1 caller\n')
-        seat = self.root / f'cowork/projects/_misc/{test_cw.DAY}-coordinator.md'
+        seat = self.root / f'cowork/projects/_misc/{test_cw.DAY}/coordinator.md'
         self.assertIn('terminal: caller (t1)', seat.read_text())
         self.assertEqual([call for call in self.calls() if call[0] != 'git'],
                          [['get', 't1', '--json']])

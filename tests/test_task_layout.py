@@ -22,7 +22,7 @@ class TaskLayoutTests(unittest.TestCase):
 
     def legacy(self):
         self.install()
-        seat = self.root / f'cowork/projects/_misc/{test_cw.DAY}-coordinator.md'
+        seat = self.root / f'cowork/projects/_misc/{test_cw.DAY}/coordinator.md'
         old = self.root / f'cowork/{test_cw.DAY}/coordinator.md'
         old.parent.mkdir()
         seat.rename(old)
@@ -30,7 +30,7 @@ class TaskLayoutTests(unittest.TestCase):
 
     def old_record(self, name, day=None, **values):
         path = self.root / f'cowork/{day or test_cw.DAY}/{name}.md'
-        path.parent.mkdir(exist_ok=True)
+        path.parent.mkdir(parents=True, exist_ok=True)
         module = self.module()
         text = module.new_text(name, 'task', '-', 'advisor')
         path.write_text(module.edit_header(text, values))
@@ -62,18 +62,19 @@ class TaskLayoutTests(unittest.TestCase):
         for project in ('alpha', 'beta'):
             self.cw('project', 'new', project)
         parent = self.record('parent', '--project', 'beta')
-        older = self.root / 'cowork/projects/alpha/20000101-parent.md'
+        older = self.root / 'cowork/projects/alpha/20000101/parent.md'
+        older.parent.mkdir(parents=True, exist_ok=True)
         older.write_bytes(parent.read_bytes())
         child = self.record('child', '--parent', 'parent')
         self.assertEqual(child.parent, parent.parent)
         module = self.module()
-        sender = self.root / f'cowork/projects/_misc/{test_cw.DAY}-sender.md'
+        sender = self.root / f'cowork/projects/_misc/{test_cw.DAY}/sender.md'
         self.assertEqual(module.resolve_task(self.root, sender, 'parent'), parent)
         self.cw('new', 'conflict', '--kind', 'step', '--seat', 'advisor', '--parent', 'parent', '--project', 'alpha', code=1)
         parent.unlink()
         self.assertEqual(module.resolve_task(self.root, sender, 'parent'), older)
         next_child = self.record('next-child', '--parent', 'parent')
-        self.assertEqual(next_child.parent, older.parent)
+        self.assertEqual(next_child.parent.parent, older.parent.parent)
 
     def test_legacy_gate_is_one_line_and_help_remains_available(self):
         self.legacy()
@@ -124,12 +125,12 @@ class TaskLayoutTests(unittest.TestCase):
         self.cw('migrate-layout', '--apply', env={'PATH': ''})
         self.assertFalse((self.root / '.git').exists())
         self.assertFalse((self.root / f'cowork/{test_cw.DAY}').exists())
-        destination = self.root / f'cowork/projects/campaign/{test_cw.DAY}-parent.md'
+        destination = self.root / f'cowork/projects/campaign/{test_cw.DAY}/parent.md'
         readme = self.root / 'cowork/projects/campaign/README.md'
         self.assertIn(destination.relative_to(self.root).as_posix(), readme.read_text())
-        self.assertIn(f'[parent]({test_cw.DAY}-parent.md#state)', readme.read_text())
+        self.assertIn(f'[parent]({test_cw.DAY}/parent.md#state)', readme.read_text())
         self.assertIn('[doc](../../../guides/reference.md)', readme.read_text())
-        self.assertIn(f'[child]({test_cw.DAY}-child.md#goal)', destination.read_text())
+        self.assertIn('[child](child.md#goal)', destination.read_text())
         self.assertIn('1 step', (self.root / 'cowork/README.md').read_text())
         manifest = self.root / 'cowork/projects/MOVED.tsv'
         rows = manifest.read_text().splitlines()
@@ -139,7 +140,7 @@ class TaskLayoutTests(unittest.TestCase):
             old, new = row.split('\t')
             self.assertFalse((self.root / old).exists())
             self.assertTrue((self.root / new).is_file())
-        for old, new in ((closed, self.root / f'cowork/projects/_misc/{test_cw.DAY}-closed.md'),
+        for old, new in ((closed, self.root / f'cowork/projects/_misc/{test_cw.DAY}/closed.md'),
                          (archive, self.root / 'cowork/projects/campaign/history.md')):
             self.assertEqual(before[old.relative_to(self.root).as_posix()][0], new.read_bytes())
         for path in ('cowork/lessons/retained.md', 'output/retained.md', 'docs/retained.md'):
@@ -171,7 +172,7 @@ class TaskLayoutTests(unittest.TestCase):
         seat.write_text(self.module().edit_header(seat.read_text(), {'parent': 'successor'}))
         self.cw('migrate-layout', '--apply')
         for name in ('coordinator', 'successor'):
-            self.assertTrue((self.root / f'cowork/projects/_misc/{test_cw.DAY}-{name}.md').is_file())
+            self.assertTrue((self.root / f'cowork/projects/_misc/{test_cw.DAY}/{name}.md').is_file())
 
     def test_migrated_running_seats_keep_stale_caller_environment_working(self):
         old = self.legacy()
@@ -185,10 +186,10 @@ class TaskLayoutTests(unittest.TestCase):
         plan = self.cw('migrate-layout', env=env, script=script)
         self.assertNotIn('COWORK_TASK for ', plan.stdout)
         result = self.cw('migrate-layout', '--apply', env=env, script=script)
-        mapped = self.root / f'cowork/projects/_misc/{test_cw.DAY}-coordinator.md'
+        mapped = self.root / f'cowork/projects/_misc/{test_cw.DAY}/coordinator.md'
         notices = [line for line in result.stdout.splitlines() if line.startswith('COWORK_TASK for ')]
         self.assertEqual(notices, [f'COWORK_TASK for coordinator: {mapped}',
-                                  f'COWORK_TASK for second-seat: {mapped.with_name(test_cw.DAY + "-second-seat.md")}'])
+                                  f'COWORK_TASK for second-seat: {mapped.with_name("second-seat.md")}'])
         self.assertEqual(self.calls(), [])
         manifest = self.root / 'cowork/projects/MOVED.tsv'
         manifest_bytes = manifest.read_bytes()
@@ -222,7 +223,7 @@ class TaskLayoutTests(unittest.TestCase):
         self.assertNotIn('MOVED.tsv', result.stderr)
         self.assertEqual(before, self.snapshot())
         manifest = self.root / 'cowork/projects/MOVED.tsv'
-        mapped = f'cowork/projects/_misc/{test_cw.DAY}-coordinator.md'
+        mapped = f'cowork/projects/_misc/{test_cw.DAY}/coordinator.md'
         old = missing.relative_to(self.root).as_posix()
         cases = (
             ('old\tnew\n', 'No such file or directory'),
@@ -230,7 +231,7 @@ class TaskLayoutTests(unittest.TestCase):
             (f'old\tnew\n{old}\t{mapped}\n{old}\t{mapped}\n', 'Invalid migration mapping'),
             (f'old\tnew\n{old}\t../outside.md\n', 'Path escapes project root'),
             (f'old\tnew\n{old}\tcowork/seats.tsv\n', 'Task record must be'),
-            (f'old\tnew\n{old}\tcowork/projects/_misc/{test_cw.DAY}-absent.md\n', 'No such file or directory'),
+            (f'old\tnew\n{old}\tcowork/projects/_misc/{test_cw.DAY}/absent.md\n', 'No such file or directory'),
         )
         for content, error in cases:
             with self.subTest(content=content):
@@ -246,7 +247,7 @@ class TaskLayoutTests(unittest.TestCase):
 
     def test_existing_caller_does_not_consult_migration_manifest(self):
         self.install()
-        current = self.root / f'cowork/projects/_misc/{test_cw.DAY}-coordinator.md'
+        current = self.root / f'cowork/projects/_misc/{test_cw.DAY}/coordinator.md'
         (self.root / 'cowork/projects/MOVED.tsv').write_text('malformed map\n')
         module = self.module()
         with mock.patch.dict(os.environ, COWORK_TASK=str(current)), mock.patch.object(module, 'read') as read:
@@ -256,7 +257,7 @@ class TaskLayoutTests(unittest.TestCase):
     def test_migration_collision_refuses_without_mutation(self):
         self.legacy()
         old = self.old_record('work')
-        target = self.root / f'cowork/projects/_misc/{test_cw.DAY}-work.md'
+        target = self.root / f'cowork/projects/_misc/{test_cw.DAY}/work.md'
         target.write_bytes(old.read_bytes())
         before = self.snapshot()
         self.assertIn('collision', self.cw('migrate-layout', '--apply', code=1).stderr)
@@ -337,7 +338,7 @@ class TaskLayoutTests(unittest.TestCase):
         result = self.cw('init', '--upgrade', '--apply')
         self.assertTrue(result.stdout.endswith('Next: cowork/cw migrate-layout\n'))
         self.assertEqual(record.read_bytes(), before)
-        self.assertFalse((self.root / f'cowork/projects/_misc/{test_cw.DAY}-coordinator.md').exists())
+        self.assertFalse((self.root / f'cowork/projects/_misc/{test_cw.DAY}/coordinator.md').exists())
         self.assertIn('migrate-layout', self.cw('lint', script=self.root / 'cowork/cw', code=1).stderr)
 
     def test_foreign_cowork_root_guard_explicit_override_and_unset(self):

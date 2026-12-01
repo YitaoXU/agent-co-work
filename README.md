@@ -90,7 +90,7 @@ Any seat can run any supported CLI (`claude`, `codex`, or `agy`); single-CLI set
 | seat | Role | Codex only | Claude + Codex | Claude + agy + Codex (shipped default) |
 |---|---|---|---|---|
 | `coordinator` | Talks with you, plans, dispatches, accepts | `codex gpt-6-astra high long` | `claude claude-opus-5-5 high long` | `claude claude-opus-5-5 high long` |
-| `coordinator-alt` | Takes over when tokens run low | `codex gpt-6-astra high long` | `claude claude-opus-5-5 high long` | `agy gemini-4-neon-xhigh xhigh long` |
+| `coordinator-alt` | Takes over when tokens run low | `codex gpt-6-astra high long` | `claude claude-opus-5-5 high long` | `agy gemini-4-carbon-high high long` |
 | `advisor` | Reviews and proposes, citing evidence | `codex gpt-6-astra high short` | `claude claude-opus-5-5 high short` | `agy gemini-4-neon-xhigh xhigh short` |
 | `worker-heavy` | Cross-module, unclear or critical work | `codex gpt-6-astra high long` | `codex gpt-6-astra high long` | `codex gpt-6-astra high long` |
 | `worker-light` | Specified, mechanical or batch work | `codex gpt-6.1-sol max long` | `codex gpt-6.1-sol max long` | `codex gpt-6.1-sol max long` |
@@ -130,7 +130,8 @@ Installing agent-co-work adds collaboration records, outputs, and optional plan 
 │   ├── projects/<project>/              # per-project folder (_misc when project-less)
 │   │   ├── README.md                    # Direction, Plan, Resources, Decisions
 │   │   ├── history.md                   # archived project Decisions
-│   │   └── yyyymmdd-<task>.md           # task and step records
+│   │   ├── INDEX.md                     # generated active and date index
+│   │   └── <yyyymmdd>/<task>.md           # task and step records
 │   ├── locks/                           # serialized exclusive-resource lock files
 │   └── lessons/                         # daily Wrap-up lessons and distilled README
 ├── output/<project>/<yyyymmdd>/<task>/  # ignored results, audit findings, log.md
@@ -139,7 +140,9 @@ Installing agent-co-work adds collaboration records, outputs, and optional plan 
 └── .worktrees/                          # ignored isolated task checkouts (remove at merge)
 ```
 
-Records live at `cowork/projects/<project>/yyyymmdd-<task>.md`. The folder comes from the task's project, then its parent's, else `_misc` (including seats and standalone discussions). A step shares its parent's folder. `cw new` refuses a name already used that day anywhere in `projects/`; project is fixed at creation and `cw set project` refuses. Parents resolve across all folders: same day first, otherwise the latest matching name. Locks and report targets retain `yyyymmdd/<task>` identities parsed from filenames. Records never move after creation; the one-time [migration](guide/reference.md#one-time-record-migration) is the only exception. Project decisions accumulate in `history.md` beside each project README; lessons and locks keep their existing layout.
+Records live at `cowork/projects/<project>/<yyyymmdd>/<task>.md`. The folder comes from the task's project, then its parent's, else `_misc` (including seats and standalone discussions). A step shares its parent's folder. `cw new` refuses a name already used that day anywhere in `projects/`; project is fixed at creation and `cw set project` refuses. Parents resolve across all folders: same day first, otherwise the latest matching name. Locks and report targets retain `yyyymmdd/<task>` identities parsed from date folders and filenames. Records never move after creation; the one-time [migration](guide/reference.md#one-time-record-migration) is the only exception. Project decisions accumulate in `history.md` beside each project README; lessons and locks keep their existing layout.
+
+`cw index` generates each project's `INDEX.md`: Active lists non-closed records; By date lists every task, seat and step in reverse date order, including step parents. Hand-written `README.md` files are preserved. Fresh init and project creation seed these indexes.
 
 Projects can declare a "where things go" override in `AGENTS.md`. A Brief-named output path always wins. For new outputs, `cw start` resolves `<project>` from the task, then its parent, else `_misc`; project names never contain `_`. One optional line outside the marked block, `cowork-outputs: <template>`, overrides the default using `{project}`, `{yyyymmdd}`, `{task}` (for example `output/{yyyymmdd}/{task}/`); `_misc` applies only where the layout names no folder for project-less work. Launch prompts show this default in the main checkout through `COWORK_ROOT`. Existing outputs and plans move only through the transitional [migration](guide/reference.md#one-time-record-migration); its move map retains old citations. Ignored evidence is local and needs the project's own backup policy.
 
