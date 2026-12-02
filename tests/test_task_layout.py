@@ -177,7 +177,8 @@ class TaskLayoutTests(unittest.TestCase):
     def test_migrated_running_seats_keep_stale_caller_environment_working(self):
         old = self.legacy()
         module = self.module()
-        old.write_text(module.replace_section(module.edit_header(old.read_text(), {'terminal': 'caller (t1)'}), 'Handover', ''))
+        old_text = module.edit_header(old.read_text(), {'terminal': 'caller (t1)'})
+        old.write_text(module.replace_section(module.replace_section(old_text, 'Handover', ''), 'State', ''))
         self.old_record('second-seat', kind='seat', status='running', terminal='second (t8)')
         self.old_record('closed-seat', kind='seat', status='closed', terminal='old (t9)')
         (self.root / 'cowork/coordinator.addr').write_text('t1 caller\n')

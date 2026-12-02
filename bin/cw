@@ -2,8 +2,10 @@
 # cw v0.1.0
 """Portable, standard-library-only collaboration records and Herdr launcher."""
 import argparse
+from contextlib import contextmanager
 import datetime as dt
 import fcntl
+from functools import cache
 import hashlib
 import json
 import os
@@ -529,6 +531,12 @@ def new_project(root, name):
     coordinator_rows(root)  # Validate before creating the project.
     write(root, path, render('project.md', project=name))
     write(root, path.parent / 'INDEX.md', project_index(root, name, []))
+    # Create the linked history without replacing any retained history.
+    try:
+        with (path.parent / 'history.md').open('x', encoding='utf-8') as stream:
+            stream.write(f'# {name} history\n')
+    except FileExistsError:
+        pass
     update_coordinator_rows(root, lambda current: current.setdefault(name, current['*']))
     print(path.relative_to(root))
     if index is not None:
@@ -1200,11 +1208,16 @@ def coordinator_text(rows):
     return ''.join(f'{project} {tid} {name}\n' for project, (tid, name) in rows.items())
 
 
-def update_coordinator_rows(root, change):
-    """Serialize distinct project handovers without dropping another row update."""
+@contextmanager
+def coordinator_table_lock(root):
     with inside(root, 'cowork/.coordinator.flock').open('a') as guard:
         fcntl.flock(guard, fcntl.LOCK_EX)
-        rows = coordinator_rows(root)
+        yield coordinator_rows(root)
+
+
+def update_coordinator_rows(root, change):
+    """Serialize distinct project handovers without dropping another row update."""
+    with coordinator_table_lock(root) as rows:
         result = change(rows)
         write(root, 'cowork/coordinator.addr', coordinator_text(rows))
         return result
@@ -1375,8 +1388,26 @@ def new_text(task, kind, parent, seat, project='-', line='-'):
     return text
 
 
+def index_day_rows(records):
+    children = {v['task']: [] for v, row in records if v['kind'] == 'task'}
+    standalone_steps = []
+    for v, row in records:
+        if v['kind'] == 'step':
+            parent = v.get('parent', '-')
+            if parent in children:
+                children[parent].append('  ' + row)
+            else:
+                standalone_steps.append(row)
+    rows = []
+    for v, row in records:
+        if v['kind'] != 'step':
+            rows.append(row)
+            rows.extend(children.get(v['task'], ()))
+    return rows + standalone_steps
+
+
 def project_index(root, project, entries):
-    active, days = [], {}
+    days = {}
     for path, text in sorted(entries, key=lambda entry: (entry[0].parent.name, entry[0].name)):
         if path.parent.parent.name != project:
             continue
@@ -1387,15 +1418,17 @@ def project_index(root, project, entries):
                f' | {values["status"]} | {values["terminal"]}')
         if values['kind'] == 'step':
             row += f' | parent: {values.get("parent", "-")}'
-        if values['status'] != 'closed':
-            active.append(row)
-        days.setdefault(path.parent.name, []).append(row)
+        days.setdefault(path.parent.name, []).append((values, row))
     navigation = '[Collaboration overview](../../README.md)'
     if project != '_misc':
         navigation = '[Project README](README.md) | ' + navigation
-    dated = '\n\n'.join('### ' + day + '\n\n' + '\n'.join(days[day]) for day in sorted(days, reverse=True))
+    active = []
+    dated = []
+    for day, records in days.items():
+        active.extend(index_day_rows([(v, row) for v, row in records if v['status'] != 'closed']))
+        dated.append('### ' + day + '\n\n' + '\n'.join(index_day_rows(records)))
     return render('project-index.md', project=project, navigation=navigation,
-                  active='\n'.join(active) or '- None.', dates=dated or '- None.')
+                  active='\n'.join(active) or '- None.', dates='\n\n'.join(reversed(dated)) or '- None.')
 
 
 def project_indexes(root, entries=None, folders=()):
@@ -1432,7 +1465,7 @@ def overview(root, address=None, extra=None, entries=None):
             groups.setdefault((v['project'], v['line']), []).append(row)
         day = dt.datetime.strptime(task_identity(root, p).split('/')[0], '%Y%m%d').date()
         if v['status'] == 'closed' and cutoff <= day <= dt.date.today():
-            recent.append(row)
+            recent.append((day, row))
     address = address if address is not None else read(inside(root, 'cowork/coordinator.addr')).strip()
     address = '\n'.join('- ' + line for line in address.splitlines())
     active = []
@@ -1440,7 +1473,12 @@ def overview(root, address=None, extra=None, entries=None):
         label = (f'[{project}](projects/{project}/README.md) ([index](projects/{project}/INDEX.md))'
                  if project != '-' else 'Standalone ([index](projects/_misc/INDEX.md))')
         active.extend([f'### {label} / {line}', *rows])
-    result = render('cowork-readme.md', address=address, active='\n'.join(active) or '- None.', recent='\n'.join(recent) or '- None.')
+    recent.sort(key=lambda entry: entry[0], reverse=True)
+    recent_rows = [row for day, row in recent[:10]]
+    if len(recent) > 10:
+        recent_rows.append(f'- ... {len(recent) - 10} more in the project INDEX pages')
+    result = render('cowork-readme.md', address=address, active='\n'.join(active) or '- None.',
+                    recent='\n'.join(recent_rows) or '- None.')
     if len(result.splitlines()) > 60:
         print('over guideline: cowork/README.md: overview exceeds 60 lines; consider cowork-consolidate')
     return result
@@ -1467,7 +1505,7 @@ def init(root, args):
         raise CWError('Seats already exist; use cw seat set to change them.')
     assets = {f'templates/{name}': asset(f'templates/{name}') for name in (
         'seats.tsv', 'task.md', 'project.md', 'project-index.md', 'agents-block.md', 'start-prompt.txt', 'discuss-prompt.txt',
-        'handover-prompt.txt', 'lessons-day.md', 'lessons-readme.md', 'cowork-readme.md',
+        'handover-prompt.txt', 'adopt-prompt.txt', 'lessons-day.md', 'lessons-readme.md', 'cowork-readme.md',
         'plans-index.md', 'plans-readme.md', 'brief-template.md')}
     assets.update({f'skills/{s}/SKILL.md': asset(f'skills/{s}/SKILL.md') for s in SKILLS})
     source = read(Path(__file__))
@@ -1709,6 +1747,42 @@ def approval_menu(screen, agent):
     return lines, options
 
 
+def codex_update_keys(screen):
+    lines, options = approval_menu(screen, 'codex')
+    if not any(re.match(r'^Update available\b', line) for line in lines):
+        return None
+    # Only the complete known menu is safe to navigate or confirm.
+    if [choice for _, choice in options] != ['Update now', 'Skip', 'Skip until next version']:
+        return None
+    selected = [i for i, (marked, _) in enumerate(options) if marked]
+    if len(selected) != 1:
+        return None
+    offset = 1 - selected[0]
+    return ['down' if offset > 0 else 'up'] * abs(offset) + ['enter']
+
+
+def skip_codex_update(name, screen, approved, deadline):
+    identity = ('codex-update', name)
+    keys = codex_update_keys(screen)
+    if keys is None or identity in approved:
+        return False
+    if keys != ['enter']:
+        hc('keys', name, *keys[:-1], '--json', deadline=deadline)
+        # Never confirm the update if navigation was dropped or the menu
+        # changed. Wait briefly for the exact Skip choice to be selected.
+        for delay in (0, 0.2, 0.2):
+            if delay:
+                time.sleep(min(delay, startup_remaining(name, deadline)))
+            screen = hc('read', name, '--lines', '0', raw=True, deadline=deadline)
+            if codex_update_keys(screen) == ['enter']:
+                break
+        else:
+            block_approval(name, screen, True)
+    approved.add(identity)
+    hc('keys', name, 'enter', '--json', deadline=deadline)
+    return True
+
+
 def approval_keys(root, screen, agent, cwd=None, require_selected=False):
     if agent not in APPROVALS:
         return None
@@ -1903,7 +1977,7 @@ def approve(root, name, agent=None, seen=None, screen=None, required=True, deadl
     return True
 
 
-def wait_ready(name, root, agent, deadline=None, approved=None, accept_path=None, task_delivered=False, allowed_folder=None):
+def wait_ready(name, root, agent, deadline=None, approved=None, accept_path=None, task_delivered=False, allowed_folder=None, on_update_skipped=None):
     deadline = time.monotonic() + STARTUP_TIMEOUT if deadline is None else deadline
     approved = set() if approved is None else approved
     unmatched, repeats = None, 0
@@ -1948,9 +2022,15 @@ def wait_ready(name, root, agent, deadline=None, approved=None, accept_path=None
                 unmatched = screen
             else:
                 unmatched, repeats = None, 0
-            answered = approve(root, name, agent, approved, screen=screen,
-                               required=status == 'blocked' and repeats >= 3, deadline=deadline,
-                               repeats=repeats, allowed_folder=allowed_folder)
+            answered = (agent == 'codex' and not task_delivered and accept_path is None and
+                        skip_codex_update(name, screen, approved, deadline))
+            if answered:
+                if on_update_skipped is not None:
+                    on_update_skipped()
+            else:
+                answered = approve(root, name, agent, approved, screen=screen,
+                                   required=status == 'blocked' and repeats >= 3, deadline=deadline,
+                                   repeats=repeats, allowed_folder=allowed_folder)
             if answered:
                 unmatched, repeats = None, 0
             if accept_path is not None or (status == 'blocked' and not answered):
@@ -1965,7 +2045,7 @@ def wait_ready(name, root, agent, deadline=None, approved=None, accept_path=None
         return data
 
 
-def execute_launch(commands, root, agent, deadline=None, approved=None, accept_path=None, retry_early_exit=False, prompt=None, on_delivered=None, allowed_folder=None):
+def execute_launch(commands, root, agent, deadline=None, approved=None, accept_path=None, retry_early_exit=False, prompt=None, on_delivered=None, allowed_folder=None, on_update_skipped=None):
     deadline = time.monotonic() + STARTUP_TIMEOUT if deadline is None else deadline
     approved = set() if approved is None else approved
     # Only start extends exact-root trust to the exact assigned checkout.
@@ -2001,7 +2081,8 @@ def execute_launch(commands, root, agent, deadline=None, approved=None, accept_p
                 if cmd[1] == 'wait':
                     wait_ready(tid, root, agent, deadline, approved,
                                accept_path=accept_path if agent == 'claude' else None,
-                               task_delivered=delivered, allowed_folder=allowed_folder)
+                               task_delivered=delivered, allowed_folder=allowed_folder,
+                               on_update_skipped=on_update_skipped)
                 elif cmd[1] == 'keys':
                     hc('keys', tid, *cmd[3:], deadline=deadline)
                 else:
@@ -2034,8 +2115,11 @@ def launch_task(commands, root, path, name, agent, deadline, **kwargs):
         space = next((arg.split('=', 1)[1] for arg in commands[0]
                       if arg.startswith('herdr.space=')), None)
         rename_herdr_tab(tid, name, expected_space=space)
+    def record_update_skip():
+        write(root, path, state_append(read(path), 'startup: skipped codex update prompt'))
     try:
-        tid = execute_launch(commands, root, agent, deadline, on_delivered=record_delivery, **kwargs)
+        tid = execute_launch(commands, root, agent, deadline, on_delivered=record_delivery,
+                             on_update_skipped=record_update_skip, **kwargs)
     except Blocked:
         if recorded is not None:
             write(root, path, edit_header(read(path), {'terminal': f'{name} ({recorded})', 'status': 'blocked'}, path))
@@ -2315,55 +2399,102 @@ def warn_closed_worktree(root, values):
               + '; record each retained item and reason in Wrap-up.')
 
 
-def status(root):
+def recent_work_state(text, limit):
+    lines = []
+    for raw in reversed(section(text, 'State').splitlines()):
+        line = raw.strip().removeprefix('- ').strip()
+        if not line or re.search(r'\[receipt: \d+\]', line):
+            continue
+        content = re.sub(r'^(?:(?:\d{4}-\d{2}-\d{2}|\d{8})(?:[ T][0-9:.+Z-]+)?'
+                         r'|\d{1,2}:[0-9:.+Z-]+)(?: UTC)?:?\s+', '', line)
+        if not content.startswith(('REPORT (', 'REPORT to ', 'HANDOVER ', 'LOCK ', 'TERMINAL ')):
+            lines.append(line[:100])
+            if len(lines) == limit:
+                break
+    return list(reversed(lines))
+
+
+def collect_status(root, for_handover=False):
+    needs_user, needs_coordinator, running, details = [], [], [], []
     observed_coordinators = set()
-    for p in task_paths(root):
-        text = read(p)
-        values = header(text, p)[0]
+
+    @cache
+    def observe(tid):
+        try:
+            return terminal(hc('get', tid, '--json')), None
+        except CWError as exc:
+            return {}, exc
+
+    paths = task_paths(root)
+    stale_records = set()
+    for p in paths:
+        _, text, values = load_task(root, p)
         tid = task_terminal(values)
-        closed = values['status'] == 'closed'
+        status = values['status']
+        kind = values['kind']
+        closed = status == 'closed'
         pending = unresolved_reports(text)
         unread = set() if closed else unresolved_reports(text, unread=True) - pending
-        blocked = not closed and (values['status'] == 'blocked' or state_blocked(text))
-        if tid == '-' and not (pending or unread or blocked):
-            continue
+        blocked = not closed and (status == 'blocked' or state_blocked(text))
+        identity = task_identity(root, p)
+        needs_decision = blocked or (kind == 'task' and status in ('draft', 'wrap-up'))
+        in_progress = status == 'running' and kind in ('task', 'step')
+        if needs_decision or in_progress:
+            recent = recent_work_state(text, 3 if for_handover else 1) or ['-']
+            if needs_decision:
+                needs_user.append(f'- {identity} | {status} | {recent[-1]}')
+            if in_progress:
+                parent = values.get('parent', '-')
+                label = f'{identity} <- {parent}' if kind == 'step' and parent != '-' else identity
+                running.append(f'- {label} | {status} | ' + '\n  '.join(recent))
         flags = []
-        live = False
+        terminal_state = None
         observed = 'Herdr unavailable'
         if tid != '-' and os.environ.get('HC_TERMINAL_ID'):
-            try:
-                info = terminal(hc('get', tid, '--json'))
-                live = info.get('state') == 'live'
+            info, error = observe(tid)
+            if error is None:
+                terminal_state = info.get('state')
                 agent_state = (info.get('status') or {}).get('state') or 'unknown'
                 observed = f'{info.get("state", "unknown")}/{agent_state}'
                 if agent_state in ('blocked', 'error'):
                     flags.append(agent_state)
-                if info.get('state') == 'finished':
+                if terminal_state == 'finished':
                     flags.append('exited')
-            except CWError as exc:
-                observed = ('' if closed and isinstance(exc, HCError)
-                            and exc.error.get('kind') == 'not_found' else str(exc))
+            else:
+                observed = ('' if closed and isinstance(error, HCError)
+                            and error.error.get('kind') == 'not_found' else str(error))
                 flags.append('unavailable')
-        if (not closed and live and values['kind'] == 'seat'
+        live = terminal_state == 'live'
+        if closed or terminal_state == 'finished':
+            stale_records.add(p)
+        if (not closed and live and kind == 'seat'
                 and values['seat'] in ('coordinator', 'coordinator-alt')):
             observed_coordinators.add(tid)
+        action_flags = []
+        if closed and live:
+            action_flags.append('closed, live terminal')
+        if pending:
+            action_flags.append('undelivered report')
+        if unread:
+            action_flags.append('unread report')
+        if action_flags:
+            needs_coordinator.append(f'- {identity} | {status} | ' + ', '.join(action_flags))
         if closed:
-            flags = ['closed, live terminal'] if live else []
-            if not (live or pending):
-                continue
+            flags = []
         if blocked:
             flags.append('BLOCKED: in State')
-        if pending:
-            flags.append('undelivered report')
-        if unread:
-            flags.append('unread report')
-        print(f'{p.relative_to(root)}: {tid}' + (f' {observed}' if observed else '')
-              + (' ! ' + ', '.join(flags) if flags else ''))
-    for project, (tid, name) in coordinator_rows(root).items():
-        flag = '' if tid == '-' or tid in observed_coordinators else ' ! no live non-closed coordinator seat'
-        if not os.environ.get('HC_TERMINAL_ID') and tid != '-':
-            flag = ' ! live coordinator unverified (Herdr unavailable)'
-        print(f'coordinator {project}: {tid} {name}{flag}')
+        flags.extend(action_flags)
+        if for_handover and not live:
+            continue
+        if flags or (not closed and tid != '-'):
+            details.append(f'{p.relative_to(root)}: {tid}' + (f' {observed}' if observed else '')
+                           + (' ! ' + ', '.join(flags) if flags else ''))
+    if not for_handover:
+        for project, (tid, name) in coordinator_rows(root).items():
+            flag = '' if tid == '-' or tid in observed_coordinators else ' ! no live non-closed coordinator seat'
+            if not os.environ.get('HC_TERMINAL_ID') and tid != '-':
+                flag = ' ! live coordinator unverified (Herdr unavailable)'
+            details.append(f'coordinator {project}: {tid} {name}{flag}')
     for path in sorted((root / 'cowork/locks').glob('*')):
         if path.name.startswith('.') or not path.is_file():
             continue
@@ -2372,27 +2503,32 @@ def status(root):
             continue
         stale = False
         if holder != '-':
-            record = resolve_task(root, root / f'cowork/projects/_misc/{today()}/status.md', holder)
-            if record:
-                values = load_task(root, record)[2]
-                stale = values['status'] == 'closed'
-                if not stale and task_terminal(values) != '-' and os.environ.get('HC_TERMINAL_ID'):
-                    try:
-                        stale = terminal(hc('get', task_terminal(values), '--json')).get('state') == 'finished'
-                    except CWError:
-                        pass
-            else:
-                stale = True
-        print(f'lock {path.name}: holder={holder} since={since} expected={expected} next={successor}'
-              + (' ! stale holder' if stale else ''))
+            record = resolve_task(root, root / f'cowork/projects/_misc/{today()}/status.md', holder, paths)
+            stale = record is None or record in stale_records
+        if stale:
+            needs_coordinator.append(f'- lock {path.name} | stale holder | {holder}')
+        details.append(f'lock {path.name}: holder={holder} since={since} expected={expected} next={successor}'
+                       + (' ! stale holder' if stale else ''))
+    board = {'Needs you': needs_user, 'Needs coordinator': needs_coordinator, 'Running': running}
+    if for_handover:
+        if details:
+            board['Live terminals and locks'] = details
+        return board
     trunk, items = git_hygiene(root)
     if items:
         counts = {}
         for _, _, labels, _ in items:
             for label in labels:
                 counts[label] = counts.get(label, 0) + 1
-        print(f'git (trunk={trunk}): ' + ', '.join(f'{count} {label}' for label, count in counts.items())
-              + ' (cw lint lists them)')
+        details.append(f'git (trunk={trunk}): ' + ', '.join(f'{count} {label}' for label, count in counts.items())
+                       + ' (cw lint lists them)')
+    return {**board, 'Details': details}
+
+
+def status(root):
+    for title, rows in collect_status(root).items():
+        if rows or title == 'Details':
+            print(f'{title}:', *rows, sep='\n')
 
 
 def read_lock(path):
@@ -2626,103 +2762,283 @@ def report_to(root, sender, target, text, message, address, recorder=None, deadl
     return 0 if all(results) else 1
 
 
-def handover(root, args):
-    if getattr(args, 'no_notify', False) and not args.accept:
-        raise CWError('--no-notify requires --accept.')
-    if not args.accept:
-        guard_coordinator_identity(root)
-    deadline, approved = time.monotonic() + STARTUP_TIMEOUT, set()
-    caller = os.environ.get('HC_TERMINAL_ID')
-    if not caller:
-        raise CWError('Handover needs HC_TERMINAL_ID; use the current Herdr coordinator.')
-    p, text, values = load_task(root, own_task(root, sync=False))
-    if values.get('seat') not in ('coordinator', 'coordinator-alt') or values.get('kind') != 'seat':
-        raise CWError('Only a coordinator seat may hand over or accept.')
-    addr_path = inside(root, 'cowork/coordinator.addr')
-    rows = coordinator_rows(root)
-    project = getattr(args, 'project', None)
-    if args.accept:
-        if args.reason or project:
-            raise CWError('Use either a handover reason or --accept.')
-        parent = resolve_task(root, p, values['parent']) if values['parent'] != '-' else None
-        if parent is None:
-            raise CWError('Handover acceptance requires a parent coordinator seat.')
-        previous_values = load_task(root, parent)[2]
-        if previous_values['kind'] != 'seat' or previous_values['seat'] not in ('coordinator', 'coordinator-alt'):
-            raise CWError('Handover parent must be a coordinator seat.')
-        previous = task_terminal(previous_values)
-        if previous == '-':
-            raise CWError('Handover parent has no terminal.')
-        match = re.search(r'^- Reason: project ([a-z0-9-]+)$', section(text, 'Handover'), re.M)
-        scope = match[1] if match else None
-        held = [key for key, (tid, _) in rows.items() if tid == previous and (scope is None or key == scope)]
-        if not held:
-            if any(tid == caller and (scope is None or key == scope) for key, (tid, _) in rows.items()):
-                return 0
-            raise CWError('Parent no longer holds the requested coordinator rows.')
-        info = terminal(hc('get', caller, '--json', deadline=deadline))
-        name = info.get('name') or info.get('title') or task_identity(root, p).replace('/', '-')
-        def transfer(current):
-            selected = [key for key, (tid, _) in current.items()
-                        if tid == previous and (scope is None or key == scope)]
-            if not selected:
+def held_rows(rows, tid, project=None):
+    return {key: row for key, row in rows.items()
+            if tid != '-' and row[0] == tid and (project is None or project == key)}
+
+
+def outgoing_record(root, rows, caller, reference):
+    paths = task_paths(root)
+    if reference:
+        probe = root / f'cowork/projects/_misc/{today()}/coordinator.md'
+        path = resolve_task(root, probe, reference, paths)
+        paths = [path] if path else []
+    candidates = []
+    for path in paths:
+        record = load_task(root, path)
+        values = record[2]
+        if (values['kind'] == 'seat' and values['seat'] in ('coordinator', 'coordinator-alt')
+                and values['status'] != 'closed' and held_rows(rows, task_terminal(values))):
+            candidates.append(record)
+    if not reference and held_rows(rows, caller):
+        candidates = [record for record in candidates if task_terminal(record[2]) == caller]
+    if len(candidates) != 1:
+        if candidates:
+            names = ', '.join(str(record[0].relative_to(root)) for record in candidates)
+            raise CWError(f'Ambiguous outgoing coordinator. Choose --from RECORD: {names}')
+        raise CWError('No non-closed coordinator seat holding rows matches ' + (reference or 'the address table') + '.')
+    return candidates[0]
+
+
+def handover_pack(root, outgoing, rows):
+    path, text, values = outgoing
+    print('Rows:')
+    print(coordinator_text(rows), end='')
+    print(f'\nOutgoing: {path.relative_to(root)}')
+    # Match the entire sections, including blank lines and Markdown indentation.
+    for heading in ('State', 'Handover'):
+        match = re.search(rf'^## {heading}[ \t]*\r?\n.*?(?=^## |\Z)', text, re.M | re.S)
+        print(match[0] if match else f'## {heading}\n', end='')
+    print('\nBoard:')
+    try:
+        board = collect_status(root, for_handover=True)
+    except (CWError, OSError) as exc:
+        print(f'Board unavailable: {exc}')
+    else:
+        for title, lines in board.items():
+            print(f'{title}:', *(lines or ['-']), sep='\n')
+    print('\nProjects:')
+    for project in rows:
+        if project == '*':
+            continue
+        readme = project_path(root, project)
+        print(project)
+        if not readme.is_file():
+            print('Project README unavailable.')
+            continue
+        body = read(readme)
+        print('Direction:', section(body, 'Direction').rstrip() or '-', sep='\n')
+        decisions = [line for line in section(body, 'Decisions').splitlines() if line.strip()]
+        print('Decisions:', *(decisions[-5:] or ['-']), sep='\n')
+    print('\nGit:')
+    changes = read_git(root, 'status', '--porcelain', '--untracked-files=normal')
+    if changes is None:
+        print('Git status unavailable.')
+    elif not changes:
+        print('Clean.')
+    else:
+        untracked = 0
+        for line in changes.split('\n'):
+            if line.startswith('?? '):
+                untracked += 1
+                if untracked > 10:
+                    continue
+            if line:
+                print(line)
+        if untracked > 10:
+            print(f'... {untracked - 10} more')
+    tid = task_terminal(values)
+    print(f'\nScreen: {tid}')
+    if not os.environ.get('HC_TERMINAL_ID'):
+        print('Herdr unavailable.')
+        return
+    try:
+        info = terminal(hc('get', tid, '--json'))
+        if info.get('state') == 'live':
+            screen = hc('read', '--lines', '40', tid, raw=True)
+            print('\n'.join(screen.splitlines()[-40:]))
+        else:
+            print(f'Terminal state: {info.get("state", "unknown")}.')
+    except CWError as exc:
+        print(f'Screen unavailable: {exc}')
+
+
+def successor_record(root, outgoing, held, target, reason, live):
+    path, _, values = outgoing
+    projects = [key for key in held if key != '*']
+    destination = projects[0] if len(projects) == 1 else '-'
+    name = choose_name(root, 'coordinator', live, reserve_file=True)
+    task = name[9:]
+    successor = new_task_path(root, task, project=destination, kind='seat')
+    new = new_text(task, 'seat', values['task'], target, destination)
+    body = f'- Read outgoing coordinator record: {path.relative_to(root)}\n- Reason: {reason}\n'
+    return successor, replace_section(new, 'Handover', body), name
+
+
+def check_adopt_source(previous, deadline):
+    try:
+        old = terminal(hc('get', previous, '--json', deadline=deadline))
+    except HCError as exc:
+        if exc.error.get('kind') == 'not_found':
+            return
+        raise
+    if old.get('state') == 'live' and (old.get('status') or {}).get('state') == 'working':
+        raise CWError('The outgoing coordinator is working; ask the user to stop it first.')
+
+
+def accept_handover(root, args, caller, outgoing, scope, successor=None):
+    """Pin the source before locking. Check ownership, reserve the record and transfer together."""
+    previous = task_terminal(outgoing[2])
+    adopting = successor is None
+    skipped = adopting or getattr(args, 'no_notify', False)
+    deadline = time.monotonic() + STARTUP_TIMEOUT
+    with coordinator_table_lock(root) as rows:
+        held = held_rows(rows, previous, scope)
+        if adopting:
+            if held_rows(rows, caller):
+                raise CWError('Adopt needs a fresh terminal that does not already hold coordinator rows.')
+            if not held:
                 raise CWError('Parent no longer holds the requested coordinator rows.')
-            for key in selected:
-                current[key] = (caller, name)
-            return selected
-        held = update_coordinator_rows(root, transfer)
-        write(root, p, edit_header(read(p), {'terminal': f'{name} ({caller})', 'status': 'running'}, p))
+            for record in task_paths(root):
+                values = load_task(root, record)[2]
+                if values['status'] != 'closed' and task_terminal(values) == caller:
+                    raise CWError(f'Adopt needs a fresh terminal. The caller is assigned to {record.relative_to(root)}.')
+            check_adopt_source(previous, deadline)
+            live = terminals(hc('ls', '--json', deadline=deadline))
+            seat = args.seat or outgoing[2]['seat']
+            path, text, _ = successor_record(root, outgoing, held, seat, 'adopt', live)
+        else:
+            path, text, values = load_task(root, successor)
+            # Re-reading an accepted cold seat must never take residual rows from its parent.
+            cold_seat = '- Reason: adopt' in section(text, 'Handover').splitlines()
+            if cold_seat or not held:
+                handover_rows = held_rows(rows, caller, scope)
+                if not handover_rows or task_terminal(values) != caller:
+                    raise CWError('Parent no longer holds the requested coordinator rows.')
+                held = {}
+        if held:
+            info = terminal(hc('get', caller, '--json', deadline=deadline))
+            name = info.get('name') or info.get('title') or task_identity(root, path).replace('/', '-')
+            updated = edit_header(text, {'terminal': f'{name} ({caller})', 'status': 'running'}, path)
+            conclusion = f'Coordinator handover accepted; {path}'
+            if skipped:
+                line = f'HANDOVER acceptance to {previous} (skipped): {conclusion} [no-notify]'
+                updated = receipt_append(updated, line, 'skipped')
+            handover_rows = dict.fromkeys(held, (caller, name))
+            rows.update(handover_rows)
+            write(root, path, updated)
+            try:
+                write(root, 'cowork/coordinator.addr', coordinator_text(rows))
+            except (CWError, OSError):
+                # Atomic file replacements leave the original address table intact on failure.
+                if adopting:
+                    path.unlink()
+                else:
+                    write(root, path, text)
+                raise
+
+    delivered = True
+    if held:
+        print(f'Accepted coordinator rows {", ".join(held)}: {caller} {name}')
         labels = info.get('labels') or {}
         rename_herdr_tab(caller, name, labels.get('herdr.space'), labels.get('herdr.tab'))
         if caller_is_agy(info):
             rename_agy_conversation(name)
-        print(f'Accepted coordinator rows {", ".join(held)}: {caller} {name}')
-        conclusion = f'Coordinator handover accepted; {p}'
-        message = f'[{values["task"]}] {conclusion}'
-        if getattr(args, 'no_notify', False):
-            line = f'HANDOVER acceptance to {previous} (skipped): {conclusion} [no-notify]'
-            write(root, p, receipt_append(read(p), line, 'skipped'))
-            return 0
-        delivered, detail = send_report(previous, message, deadline=deadline)
-        outcome = 'delivered' if delivered else 'undelivered'
-        line = f'HANDOVER acceptance to {previous} ({outcome}): {conclusion}'
-        if detail:
-            line += f' [{" ".join(detail.split())}]'
-        write(root, p, receipt_append(read(p), line, outcome))
-        if not delivered:
-            print(f'Relay to previous coordinator: {message}')
-        return 0 if delivered else 1
-    if not args.reason or (args.reason == 'project') != bool(project):
-        raise CWError('Choose handover context|tokens, project <name>, or --accept.')
-    held = [key for key, (tid, _) in rows.items() if tid == caller]
-    if not held or (project is not None and project not in held):
+        if not skipped:
+            message = f'[{path.stem}] {conclusion}'
+            delivered, detail = send_report(previous, message, deadline=deadline)
+            outcome = 'delivered' if delivered else 'undelivered'
+            line = f'HANDOVER acceptance to {previous} ({outcome}): {conclusion}'
+            if detail:
+                line += f' [{" ".join(detail.split())}]'
+            write(root, path, receipt_append(read(path), line, outcome))
+            if not delivered:
+                print(f'Relay to previous coordinator: {message}')
+    if adopting:
+        print("Closing the old coordinator terminal requires the user's consent.")
+    try:
+        handover_pack(root, outgoing, handover_rows)
+    except (CWError, OSError) as exc:
+        print(f'Accepted coordinator rows; handover pack incomplete: {exc}', file=sys.stderr)
+    return 0 if delivered else 1
+
+
+def handover(root, args):
+    reason = args.reason
+    project = getattr(args, 'project', None)
+    reference = getattr(args, 'outgoing', None)
+    scope = getattr(args, 'adopt_project', None)
+    if getattr(args, 'no_notify', False) and not args.accept:
+        raise CWError('--no-notify requires --accept.')
+    if args.accept and (reason or project):
+        raise CWError('Use either a handover reason or --accept.')
+    if reference and reason not in ('pack', 'adopt'):
+        raise CWError('--from requires handover pack or adopt.')
+    if (scope or getattr(args, 'seat', None)) and reason != 'adopt':
+        raise CWError('--project and --seat require handover adopt.')
+    if (reason == 'project') != bool(project):
+        raise CWError('Only handover project takes a positional project name.')
+    caller = os.environ.get('HC_TERMINAL_ID')
+    rows = coordinator_rows(root)
+    if reason == 'pack':
+        outgoing = outgoing_record(root, rows, caller, reference)
+        handover_pack(root, outgoing, held_rows(rows, task_terminal(outgoing[2])))
+        return 0
+    if not caller:
+        raise CWError('Handover needs HC_TERMINAL_ID; use the current Herdr coordinator.')
+    if reason == 'adopt':
+        if not re.fullmatch(r't[a-zA-Z0-9]+', caller) or held_rows(rows, caller) or os.environ.get('COWORK_TASK'):
+            raise CWError('Adopt needs a fresh terminal that does not already hold coordinator rows or a task.')
+        if scope:
+            validate_project(root, scope)
+        outgoing = outgoing_record(root, rows, caller, reference)
+        return accept_handover(root, args, caller, outgoing, scope)
+    if not args.accept:
+        guard_coordinator_identity(root)
+    current = load_task(root, own_task(root, sync=False))
+    p, text, values = current
+    if values.get('seat') not in ('coordinator', 'coordinator-alt') or values.get('kind') != 'seat':
+        raise CWError('Only a coordinator seat may hand over or accept.')
+    if args.accept:
+        body = section(text, 'Handover')
+        # The saved path disambiguates coordinator names reused on another day.
+        source = re.search(r'^- Read outgoing coordinator record: (.+)$', body, re.M)
+        parent_ref = values['parent']
+        if source and inside(root, source[1].strip()).is_file():
+            parent_ref = source[1].strip()
+        parent = resolve_task(root, p, parent_ref) if values['parent'] != '-' else None
+        if parent is None:
+            raise CWError('Handover acceptance requires a parent coordinator seat.')
+        outgoing = load_task(root, parent)
+        parent_values = outgoing[2]
+        if (parent_values['kind'] != 'seat' or parent_values['seat'] not in ('coordinator', 'coordinator-alt')
+                or parent_values['task'] != values['parent']):
+            raise CWError('Handover parent must be a coordinator seat matching the parent header.')
+        if task_terminal(parent_values) == '-':
+            raise CWError('Handover parent has no terminal.')
+        match = re.search(r'^- Reason: project ([a-z0-9-]+)$', body, re.M)
+        return accept_handover(root, args, caller, outgoing, match[1] if match else None, p)
+    if not reason:
+        raise CWError('Choose handover context|tokens, project <name>, pack, adopt, or --accept.')
+    held = held_rows(rows, caller, project)
+    if not held or task_terminal(values) != caller:
         raise CWError('Only the current outgoing coordinator can initiate handover for its rows.')
     summary = [line.strip() for line in section(text, 'Handover').splitlines() if line.strip()]
-    if not any(not line.startswith(('- Read outgoing', '- Reason:', '- Launch prompt:')) for line in summary):
-        raise CWError('Write the outgoing session summary in ## Handover before handing over.')
+    if (not any(not line.startswith(('- Read outgoing', '- Reason:', '- Launch prompt:')) for line in summary)
+            and not recent_work_state(text, 1)):
+        raise CWError('Write the outgoing session summary in ## Handover or update ## State before handing over.')
     if project:
         validate_project(root, project)
-        held = [project]
-    projects = [key for key in held if key != '*']
-    destination = projects[0] if len(projects) == 1 else '-'
     target = (('coordinator-alt' if values['seat'] == 'coordinator' else 'coordinator')
-              if args.reason == 'tokens' else values['seat'])
+              if reason == 'tokens' else values['seat'])
+    deadline, approved = time.monotonic() + STARTUP_TIMEOUT, set()
     info = terminal(hc('get', caller, '--json', deadline=deadline))
     live = terminals(hc('ls', '--json', deadline=deadline))
-    name = choose_name(root, 'coordinator', live, reserve_file=True)
-    successor_task = name[9:]
-    successor = new_task_path(root, successor_task, project=destination, kind='seat')
-    new = new_text(successor_task, 'seat', values['task'], target, destination)
-    reason = args.reason + (' ' + project if project else '')
-    new = replace_section(new, 'Handover', f'- Read outgoing coordinator record: {p.relative_to(root)}\n- Reason: {reason}\n')
-    sv = header(new, successor)[0]
-    prompt = render('handover-prompt.txt', seat=target, task=successor_task, name=name, taskfile=successor, previous=p, reason=reason).strip()
-    if '\n' in prompt or '\r' in prompt:
-        raise CWError('Handover launch prompt must be one line.')
-    new = replace_section(new, 'Handover', section(new, 'Handover').rstrip() + f'\n- Launch prompt: {prompt}\n')
-    commands = launch_plan(root, successor, sv, get_seat(root, target), name, prompt, info, handover=True)
-    write(root, successor, new)
+    reason += ' ' + project if project else ''
+    with coordinator_table_lock(root) as rows:
+        if held != held_rows(rows, caller, project):
+            raise CWError('Outgoing coordinator rows changed before launch.')
+        successor, new, name = successor_record(root, current, held, target, reason, live)
+        sv = header(new, successor)[0]
+        prompt = render('handover-prompt.txt', seat=target, task=sv['task'], name=name, taskfile=successor,
+                        previous=p, reason=reason).strip()
+        if '\n' in prompt or '\r' in prompt:
+            raise CWError('Handover launch prompt must be one line.')
+        new = replace_section(new, 'Handover', section(new, 'Handover').rstrip() + f'\n- Launch prompt: {prompt}\n')
+        commands = launch_plan(root, successor, sv, get_seat(root, target), name, prompt, info, handover=True)
+        write(root, successor, new)
     print(prompt, flush=True)
+    addr_path = inside(root, 'cowork/coordinator.addr')
     acceptance = (addr_path, held)
     tid = launch_task(commands, root, successor, name, get_seat(root, target)['agent'], deadline,
                       approved=approved, accept_path=acceptance, prompt=prompt)
@@ -2768,7 +3084,7 @@ def lint(root):
     except CWError as exc:
         violations.append(str(exc))
     duplicates = {}
-    template_lines = {line for name in ('task.md', 'project.md', 'agents-block.md', 'start-prompt.txt', 'discuss-prompt.txt', 'handover-prompt.txt',
+    template_lines = {line for name in ('task.md', 'project.md', 'agents-block.md', 'start-prompt.txt', 'discuss-prompt.txt', 'handover-prompt.txt', 'adopt-prompt.txt',
                                         'lessons-day.md', 'lessons-readme.md', 'cowork-readme.md')
                       for line in asset('templates/' + name).splitlines()}
     for path in sorted((root / 'cowork').rglob('*.md')):
@@ -2893,9 +3209,12 @@ def parser():
     q.add_argument('--to', help='Also report to a task terminal; copy the coordinator')
     q = command('ack', 'Acknowledge unresolved reports after reading a task State (coordinator only)')
     q.add_argument('taskfile')
-    q = command('handover', 'Launch a successor coordinator or accept the address')
-    q.add_argument('reason', nargs='?', choices=('context', 'tokens', 'project'))
+    q = command('handover', 'Inspect coordinator context, launch a successor, accept, or adopt its rows')
+    q.add_argument('reason', nargs='?', choices=('context', 'tokens', 'project', 'pack', 'adopt'))
     q.add_argument('project', nargs='?')
+    q.add_argument('--from', dest='outgoing', metavar='RECORD', help='Outgoing record path or yyyymmdd/task for pack or adopt')
+    q.add_argument('--project', dest='adopt_project', metavar='NAME', help='Adopt only this project')
+    q.add_argument('--seat', choices=('coordinator', 'coordinator-alt'), help='Successor seat for adopt')
     q.add_argument('--accept', action='store_true')
     q.add_argument('--no-notify', action='store_true', help='Accept without notifying the previous coordinator')
     command('index', 'Regenerate the task overview')

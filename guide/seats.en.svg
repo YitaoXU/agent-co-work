@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 660" width="960" height="660" role="img" aria-labelledby="title desc">
   <title id="title">agent-co-work seats and handoffs</title>
-  <desc id="desc">Detailed five-lane seat diagram (You, Coordinator, Advisor, Workers, Auditor) across five stages (Direction, Plan, Brief, Run and review, Wrap-up) with five user decision cards, a full-width any-time consent band under the You lane, an on-demand discussion side box linked to You and Coordinator, a coordinator-alt handover marker inside the Coordinator lane label area, a light one-row review-by-risk summary, and a light one-coordinator-per-project inset.</desc>
+  <desc id="desc">Detailed five-lane seat diagram (You, Coordinator, Advisor, Workers: heavy/light/text, Auditor) across five stages (Direction, Plan, Brief, Run and review, Wrap-up) with five user decision cards, a full-width any-time consent band under the You lane, an on-demand discussion side box linked to You and Coordinator, a coordinator handover marker (~60% context or end of day) inside the Coordinator lane label area, a light one-row review-by-risk summary, and a light one-coordinator-per-project inset.</desc>
   <style>
     :root {
       --bg: #f6f7f9;
@@ -175,9 +175,9 @@
   <text x="22" y="286" class="lane-name">Coordinator</text>
   <text x="22" y="301" class="lane-sub">one per project</text>
   <rect x="20" y="309" width="131" height="49" rx="6" class="ho-pill"/>
-  <text x="27" y="323" class="ho-title">→ coordinator-alt</text>
-  <text x="27" y="337" class="ho-sub">successor at ~60% ctx</text>
-  <text x="27" y="350" class="ho-sub">restates the summary</text>
+  <text x="27" y="323" class="ho-title">→ handover</text>
+  <text x="27" y="337" class="ho-sub">~60% context or</text>
+  <text x="27" y="350" class="ho-sub">end of day</text>
 
   <!-- Lane 3: Advisor -->
   <rect x="12" y="372" width="936" height="56" rx="8" class="lane-odd"/>
@@ -189,7 +189,7 @@
   <rect x="12" y="434" width="936" height="62" rx="8" class="lane-even"/>
   <rect x="12" y="434" width="4" height="62" rx="2" class="lane-bar-muted"/>
   <text x="22" y="462" class="lane-name">Workers</text>
-  <text x="22" y="478" class="lane-sub">heavy / light</text>
+  <text x="22" y="478" class="lane-sub">heavy / light / text</text>
 
   <!-- Lane 5: Auditor -->
   <rect x="12" y="502" width="936" height="56" rx="8" class="lane-odd"/>

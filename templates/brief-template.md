@@ -1,6 +1,6 @@
 # Plan NNN: <title>, brief
 
-Role: `<seat>`. Task file: `cowork/projects/<project>/<yyyymmdd>-<task>.md`.
+Role: `<seat>`. Task file: `cowork/projects/<project>/<yyyymmdd>/<task>.md`.
 
 ## Goal
 
@@ -17,6 +17,16 @@ List exact paths, existing entry points, commits, and budgets; leave nothing the
 
 Write one action per step; name phase transitions and reports. Avoid "if needed", "as appropriate", and "consider"; decide every choice or give a default. Each gate states what it rules out and what happens on failure; calibrate stop thresholds against a control in the same setting.
 
+## Non-goals and constraints
+
+- Files allowed to change: `<exact paths>`; do not touch `<out-of-scope paths>`.
+- Actions not allowed: `<e.g. staging/commits, schema or seat edits>`; put disposable scratch and test fixtures in `.tmp/<task>/`.
+
+## Acceptance checks
+
+- `<exact command>` -> `<expected exit code or output>`.
+- `git diff --check` -> clean, and only the allowed files above changed.
+
 ## Stop and report if
 
 List conditions whose outcome changes a conclusion or what runs next. At a stop, write `BLOCKED: <reason>` in the task's State and run `cowork/cw report "<conclusion>; <evidence path>"`.
@@ -24,10 +34,11 @@ List conditions whose outcome changes a conclusion or what runs next. At a stop,
 ## Outputs
 
 List exact paths of all files this task writes, including records and durable evidence (default `output/<project>/<yyyymmdd>/<task>/`, subject to the AGENTS.md layout). These exact Brief paths take precedence over defaults; preserve existing citations.
+Briefs for `worker-light` and `worker-text` name every file to touch and show an example of the expected output.
 
 ## Completion summary
 
-Fill `## Wrap-up` in the task record, whose path follows the core skill's migration exception, then run `cowork/cw report "<conclusion>; <evidence path>"`:
+Fill `## Wrap-up` in the task record, then run `cowork/cw report "<conclusion>; <evidence path>"`:
 
 - Result: what was carried out and verified.
 - Where: output paths, evidence, and commits.

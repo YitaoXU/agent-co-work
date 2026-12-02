@@ -536,10 +536,16 @@ class CWTests(unittest.TestCase):
         self.install()
         table = self.root / 'cowork/seats.tsv'
         fresh = table.read_text()
-        self.assertIn('worker-heavy\tcodex', fresh)
-        self.assertIn('worker-light\tcodex', fresh)
+        self.assertIn('worker-heavy\tcodex\tgpt-6.2-astra\txhigh\tlong\n', fresh)
+        self.assertIn('worker-light\tcodex\tgpt-6.2-sol\tmax\tlong\n', fresh)
+        self.assertIn('worker-text\tagy\tgemini-4-neon-xhigh\txhigh\tlong\n', fresh)
+        self.assertIn('auditor\tcodex\tgpt-6.2-astra\txhigh\tlong\n', fresh)
         self.assertIn('discussion\tclaude', fresh)
-        legacy = '\n'.join(line for line in fresh.splitlines() if not line.startswith('discussion\t')) + '\n'
+        self.assertEqual(tuple(self.module().seat_rows(fresh)),
+                         ('coordinator', 'coordinator-alt', 'advisor', 'worker-heavy', 'worker-light',
+                          'worker-text', 'auditor', 'discussion'))
+        legacy = '\n'.join(line for line in fresh.splitlines()
+                           if not line.startswith(('discussion\t', 'worker-text\t'))) + '\n'
         legacy = legacy.replace('worker-heavy', 'coder-heavy').replace('worker-light', 'coder-light')
         table.write_text(legacy)
         installed = self.root / 'cowork/cw'
@@ -548,6 +554,17 @@ class CWTests(unittest.TestCase):
         self.cw('new', 'legacy', '--seat', 'coder-heavy', '--kind', 'step', script=installed)
         legacy_launch = self.cw('start', f'cowork/projects/_misc/{DAY}/legacy.md', '--print', script=installed).stdout
         self.assertIn('You are seat coder-heavy on task legacy', legacy_launch)
+        self.cw('new', 'text', '--seat', 'worker-text', '--kind', 'step', script=installed)
+        text_task = self.root / f'cowork/projects/_misc/{DAY}/text.md'
+        before = self.snapshot()
+        text_launch = self.cw('start', text_task, '--print', script=installed).stdout
+        for text in ('You are seat worker-text on task text', '--no-parent',
+                     'agy --model gemini-4-neon-xhigh --effort xhigh'):
+            self.assertIn(text, text_launch)
+        self.assertEqual(before, self.snapshot())
+        self.assertEqual(legacy, table.read_text())
+        self.cw('seat', 'set', 'worker-text', 'codex', 'custom', 'max', script=installed)
+        self.assertIn('worker-text\tcodex\tcustom\tmax\tlong', table.read_text())
         self.cw('new', 'discussion', '--seat', 'discussion', '--kind', 'step', script=installed)
         task = self.root / f'cowork/projects/_misc/{DAY}/discussion.md'
         before = self.snapshot()
@@ -598,7 +615,7 @@ class CWTests(unittest.TestCase):
         self.install()
         task = self.new()
         p = self.root / 'cowork/seats.tsv'
-        p.write_text(p.read_text().replace('worker-light\tcodex\tgpt-6.1-sol\tmax\tlong', 'worker-light codex gpt-6.1-sol max long # personal comment'))
+        p.write_text(p.read_text().replace('worker-light\tcodex\tgpt-6.2-sol\tmax\tlong', 'worker-light codex gpt-6.2-sol max long # personal comment'))
         old = p.read_text().splitlines()
         self.cw('seat', 'set', 'worker-light', 'claude', 'other-model', 'high', env={'COWORK_TASK': str(task)})
         new = p.read_text().splitlines()
@@ -615,8 +632,8 @@ class CWTests(unittest.TestCase):
         task = self.new()
         table = self.root / 'cowork/seats.tsv'
         original = table.read_text()
-        table.write_text(original.replace('worker-light\tcodex\tgpt-6.1-sol\tmax\tlong',
-                                           'worker-light codex gpt-6.1-sol max long "--tag #literal" # personal comment'))
+        table.write_text(original.replace('worker-light\tcodex\tgpt-6.2-sol\tmax\tlong',
+                                           'worker-light codex gpt-6.2-sol max long "--tag #literal" # personal comment'))
         before = table.read_text().splitlines()
         coordinator = self.root / f'cowork/projects/_misc/{DAY}/coordinator.md'
         coordinator_before = coordinator.read_bytes()
@@ -692,7 +709,7 @@ class CWTests(unittest.TestCase):
         p = self.new()
         table = self.root / 'cowork/seats.tsv'
         original = table.read_text()
-        base = 'worker-light\tcodex\tgpt-6.1-sol\tmax\tlong'
+        base = 'worker-light\tcodex\tgpt-6.2-sol\tmax\tlong'
         for suffix in (' --sandbox workspace-write', ' "unterminated',
                        ' ' + shlex.quote('--config "unterminated'), ' "one" "two"'):
             with self.subTest(suffix=suffix):
@@ -745,7 +762,7 @@ class CWTests(unittest.TestCase):
         self.assertIn('--no-parent', launch)
         self.assertEqual(launch[-8:-1], ['claude', '-n', f'{DAY}-custom', '--model', 'another-model', '--effort', 'high'])
         self.cw('set', p, 'agent=-')
-        self.assertIn('codex --no-daemon -m gpt-6-astra -c model_reasoning_effort=high',
+        self.assertIn('codex --no-daemon -m gpt-6.2-astra -c model_reasoning_effort=xhigh',
                       self.cw('start', p, '--print').stdout)
         self.assertEqual(table, (self.root / 'cowork/seats.tsv').read_bytes())
 
@@ -2307,14 +2324,15 @@ sys.exit(namespace['main']())
         self.cw('set', successor, 'size=seat', 'parent=coordinator')
         env = {'HC_TERMINAL_ID': 't2', 'COWORK_TASK': str(successor)}
         self.cw('handover', '--accept', live=True, env=env)
-        self.assertEqual(self.calls(), [['get', 't2', '--json'],
-                                       ['send', 't1', f'[successor] Coordinator handover accepted; {successor}', '--json']])
+        self.assertEqual([call for call in self.calls() if call[0] not in ('get', 'read')],
+                         [['send', 't1', f'[successor] Coordinator handover accepted; {successor}', '--json']])
         self.assertIn('HANDOVER acceptance to t1 (delivered)', successor.read_text())
         self.assertEqual(outgoing.read_bytes(), previous)
         state = successor.read_bytes()
         self.clear_calls()
-        self.cw('handover', '--accept', live=True, env=env)
-        self.assertEqual(self.calls(), [])
+        again = self.cw('handover', '--accept', live=True, env=env)
+        self.assertIn('Outgoing:', again.stdout)
+        self.assertTrue(all(call[0] in ('get', 'read') for call in self.calls()))
         self.assertEqual(successor.read_bytes(), state)
 
     def test_handover_accept_failed_notification_is_recorded_without_resend(self):

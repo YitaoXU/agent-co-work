@@ -7,22 +7,23 @@
 - [开始之前](#开始之前)
 - [启动第一个协调员](#启动第一个协调员)
 - [接下来做什么](#接下来做什么)
+- [常用说法](#常用说法)
 - [席位](#席位)
 - [离开模式](#离开模式)
 - [目录布局](#目录布局)
 - [工作原理](#工作原理)
 - [Agent 参考](#agent-参考)
 
-一套让“人在回路（human-in-the-loop）”多智能体协作更轻松的可移植套件 - 每个关键决策都由你把关，其余工作交给同一项目上的多个 agent CLI（`claude`、`codex`、`agy`）；支持 macOS 与 Linux，依赖 [Herdr](https://herdr.dev/download/)（`hc`）、Python 3.9+ 和 `git`。
+一套可移植的 human-in-the-loop 多智能体协作套件：每个关键决策由你把关，其余工作交给同一项目上的多个 agent CLI（`claude`、`codex`、`agy`）协同完成；运行于 macOS 或 Linux，依赖 [Herdr](https://herdr.dev/download/)（`hc`）、Python 3.9+ 和 `git`。
 
-各个 agent 作为命名席位运行在持久的 Herdr 标签页中，状态保存在纯文本文件（`cowork/` 记录、`output/` 证据），由单个纯标准库 Python CLI（`cowork/cw`）按 [cowork 技能](skills/cowork/SKILL.md#task-loop) 执行关卡。任意席位都可运行任意受支持的 CLI，单 CLI 配置同样可用。
+每个 agent 作为命名席位运行在持久的 Herdr 标签页中，状态存为纯文本文件（`cowork/` 记录、`output/` 证据），由单个纯标准库 Python CLI（`cowork/cw`）按 [cowork 技能](skills/cowork/SKILL.md#task-loop) 把关。任意席位都可用任意受支持的 CLI，单 CLI 配置同样可用。
 
 **你的角色：** 确定 Direction，批准 Plan 与每个 Brief，裁决重大问题和 Wrap-up，并对高风险操作（删除、移动数据、破坏性 Git、未授权发布或关闭协调员终端）给出同意。Agent 负责起草、派工、执行、审查、记录与交接 - 执行者和审计员从不暂存或提交。
 
 **你会得到：**
-- **批准与风险关卡：** 未批准 Brief 时 `cw start` 拒绝启动；审查按风险从协调员检查、执行者测试升级到全新会话审计与 GPU 早期关卡。
-- **结论优先的证据摘要：** 工作席位带文件路径汇报；协调员读完证据后给出简短的结论优先 Wrap-up。
-- **长程协作连续性：** 每项目一位协调员（其上只有你）并支持带摘要交接、`cw lock` 独占资源队列、离开模式，以及记录与经验归纳。
+- **批准与风险关卡：** 未批准 Brief 时 `cw start` 拒绝启动；审查按风险从协调员检查、执行者测试扩展到全新会话审计与 GPU 早期关卡。
+- **结论优先的证据摘要：** 工作席位附文件路径汇报；协调员读完证据后给出简短的结论优先 Wrap-up。
+- **长程协作连续性：** 每项目一位协调员（其上只有你），配合带摘要交接、`cw lock` 独占资源队列、离开模式，以及记录与经验归纳。
 
 <p align="center"><img src="guide/workflow.zh.svg" alt="agent-co-work 运行流程图：Direction、Plan、Brief、执行、Wrap-up 五阶段卡片，上半为你的决策，下半为 Agent 步骤，含 Wrap-up 回到 Brief 的下一任务回环与底部高风险操作同意提示条" width="100%"></p>
 
@@ -75,11 +76,24 @@ cowork/cw lint 核对 SHA。使用以下描述准备项目的 Direction 和 Plan
 
 ## 接下来做什么
 
-- **确认席位与安装计划（新项目）：** 审阅协调员根据已安装 CLI 给出的推荐席位（包含 `discussion`）。选择**保留全部默认值**或**调整席位**（每个待调整席位选择默认配置，或根据列出的合法值填写 `agent model effort [life]`）。然后确认完整席位表、文件计划和 kit SHA，待协调员应用后再对照计划核对安装 SHA。
+- **确认席位与安装计划（新项目）：** 审阅协调员根据已安装 CLI 给出的推荐席位（包含 `worker-text` 和 `discussion`）。选择**保留全部默认值**或**调整席位**（每个待调整席位选择默认配置，或根据列出的合法值填写 `agent model effort [life]`）。然后确认完整席位表、文件计划和 kit SHA，待协调员应用后再对照计划核对安装 SHA。
 - **升级已有项目：** 告诉现有项目的协调员**升级（upgrade）**，审阅它展示的升级计划与 kit SHA，确认后再应用，并核对安装后的 SHA 与已确认计划一致。
 - **请求讨论席位：** 请协调员打开一个讨论席位（可指定希望使用的 agent），切换到它告知的 Herdr 标签页直接讨论。需要它编辑项目文件时明确提出；结束讨论时告知它，由它向协调员汇报结论和未决问题。
 - **批准 Brief 与决策：** 向协调员提供项目描述，讨论 Direction 和 Plan，在每个任务启动前批准 Brief，裁决上报的重大问题，并审阅协调员简短的结论优先 Wrap-up 摘要以确定下一步。需要你决定的内容统一放在消息末尾加粗的 **▶ 需要你决定** 块中；已完成且无待你决定事项的任务会自动关闭，并告知你已关闭。
 - **离开期间继续工作：** 离开前一次性批准队列计划，回来后阅读结构化摘要 - 详见[离开模式](#离开模式)。
+
+## 常用说法
+
+直接用自然语言对协调员发送即可（你无需自己运行 `cw`）：
+
+- **查看当前待办：** `现在有哪些事需要我处理或拍板？当前有哪些任务在运行？`
+- **新建项目：** `新建项目 <name>，目标是 <goal>，请先起草 Direction 和 Plan。`
+- **打开讨论席位：** `就 <topic> 打开一个讨论席位（可选：指定用 <agent>），启动后告诉我标签页名称。`
+- **离开模式：** `我将离开 <time>，请准备离开队列、完整 Brief，以及出发前需要我一次性回答的问题。`
+- **协调员交接：** `现在做一次协调员交接（保持原席位，或切到备用协调员），让继任者复述当前状态摘要。`
+- **冷接管（在新开的协调员标签页中发送）：** `从旧协调员标签页 <name> 冷接管本项目，不要唤醒旧会话，先总结当前状态与待决事项；未经我确认不要关闭旧标签页。`
+- **关闭已结束终端：** `关闭已结束的席位终端 <name>（若是旧协调员标签页，我同意关闭）。`
+- **升级套件：** `升级本项目的 agent-co-work：先展示升级计划和 kit SHA，等我确认后再应用。`
 
 ## 席位
 
@@ -87,15 +101,16 @@ cowork/cw lint 核对 SHA。使用以下描述准备项目的 Direction 和 Plan
 
 | seat | 职责 | 纯 Codex | agy + Codex | Claude + agy + Codex（默认配置） |
 |---|---|---|---|---|
-| `coordinator` | 与你沟通、制定计划、派工并验收 | `codex gpt-6-astra high long` | `agy gemini-4-carbon-high high long` | `claude claude-opus-5-5 high long` |
-| `coordinator-alt` | 主协调员 token 不足时接手 | `codex gpt-6-astra high long` | `codex gpt-6-astra high long` | `agy gemini-4-carbon-high high long` |
-| `advisor` | 审阅并提方案，引证事实 | `codex gpt-6-astra high short` | `agy gemini-4-neon-xhigh xhigh short` | `agy gemini-4-neon-xhigh xhigh short` |
-| `worker-heavy` | 跨模块、不明确或关键路径工作 | `codex gpt-6-astra high long` | `codex gpt-6-astra high long` | `codex gpt-6-astra high long` |
-| `worker-light` | 明确的单模块、机械或批量工作 | `codex gpt-6.1-sol max long` | `codex gpt-6.1-sol max long` | `codex gpt-6.1-sol max long` |
-| `auditor` | 全新会话检查高风险改动 | `codex gpt-6-astra high long` | `codex gpt-6-astra high long` | `codex gpt-6-astra high long` |
-| `discussion` | 在独立标签页中直接与你讨论 | `codex gpt-6-astra high long` | `agy gemini-4-carbon-high high long` | `claude claude-opus-5-5 high long` |
+| `coordinator` | 与你沟通、制定计划、派工并验收 | `codex gpt-6.2-astra xhigh long` | `agy gemini-4-carbon-high high long` | `claude claude-opus-5-5 high long` |
+| `coordinator-alt` | 主协调员 token 不足时接手 | `codex gpt-6.2-astra xhigh long` | `codex gpt-6.2-astra xhigh long` | `agy gemini-4-carbon-high high long` |
+| `advisor` | 审阅并提方案，引证事实 | `codex gpt-6.2-astra xhigh short` | `agy gemini-4-neon-xhigh xhigh short` | `agy gemini-4-neon-xhigh xhigh short` |
+| `worker-heavy` | 跨模块、不明确或关键路径工作 | `codex gpt-6.2-astra xhigh long` | `codex gpt-6.2-astra xhigh long` | `codex gpt-6.2-astra xhigh long` |
+| `worker-light` | 明确的单模块、机械或批量工作 | `codex gpt-6.2-sol max long` | `codex gpt-6.2-sol max long` | `codex gpt-6.2-sol max long` |
+| `worker-text` | 文档、翻译等非代码文本工作 | `codex gpt-6.2-sol max long` | `agy gemini-4-neon-xhigh xhigh long` | `agy gemini-4-neon-xhigh xhigh long` |
+| `auditor` | 全新会话检查高风险改动 | `codex gpt-6.2-astra xhigh long` | `codex gpt-6.2-astra xhigh long` | `codex gpt-6.2-astra xhigh long` |
+| `discussion` | 在独立标签页中直接与你讨论 | `codex gpt-6.2-astra xhigh long` | `agy gemini-4-carbon-high high long` | `claude claude-opus-5-5 high long` |
 
-<p align="center"><img src="guide/seats.zh.svg" alt="agent-co-work 详细席位协作图：展示你、协调员（含 coordinator-alt 交接）、顾问、执行者、审计员与按需 discussion 讨论席的协作与风险分档审查" width="100%"></p>
+<p align="center"><img src="guide/seats.zh.svg" alt="agent-co-work 详细席位协作图：展示你、协调员（含交接）、顾问、执行者（重型、轻量、文本）、审计员与按需 discussion 讨论席的协作与风险分档审查" width="100%"></p>
 
 > **提示：** `codex` 或 `agy` 协调员需要在沙盒外运行 `hc` 和 `git`，弹出相应权限提示时请批准。
 
@@ -167,7 +182,7 @@ cowork/cw lint 核对 SHA。使用以下描述准备项目的 Direction 和 Plan
 - **项目（Project）**：记录在 `cowork/projects/<name>/README.md` 中的长期工作（`status: active|closed`，包含 `Direction`、`Plan`、`Resources`、`Decisions`），由协调员维护。独立任务可不关联项目。
 - **任务（`kind: task`）**：以用户决策收尾的工作单元，运行在 `main` 或 `side` 线上（或 `-`）。每个任务启动前都必须获得用户批准，多个已批准任务可并行推进。
 - **步骤（`kind: step`）**：任务内部的具体工作（评审、实现、审计、修复、检查），可记录在任务的 `State` 中，也可新建带 `parent: <task>` 的独立步骤文件。协调员会话使用 `kind: seat`。
-- **席位（Seats）**：`cowork/seats.tsv` 中定义的命名角色（`coordinator`、`coordinator-alt`、`advisor`、`worker-heavy`、`worker-light`、`auditor`、`discussion`），将各角色映射到受支持的 agent CLI、模型、推理强度（effort）、生命周期（`short` 子终端或 `long` 无父终端），以及可选的带引号额外 CLI `args`。
+- **席位（Seats）**：`cowork/seats.tsv` 中定义的命名角色（`coordinator`、`coordinator-alt`、`advisor`、`worker-heavy`、`worker-light`、`worker-text`、`auditor`、`discussion`），将各角色映射到受支持的 agent CLI、模型、推理强度（effort）、生命周期（`short` 子终端或 `long` 无父终端），以及可选的带引号额外 CLI `args`。
 
 ### 运行流程
 

@@ -78,6 +78,7 @@ class ProjectDirectoryTests(unittest.TestCase):
         self.cw('project', 'new', 'campaign', script=self.root / 'cowork/cw')
         folder = self.root / 'docs/plans/campaign'
         self.assertEqual([p.name for p in folder.iterdir()], ['README.md'])
+        self.assertEqual((self.root / 'cowork/projects/campaign/history.md').read_text(), '# campaign history\n')
         self.assertEqual((folder / 'README.md').read_bytes(),
                          (test_cw.REPO / 'templates/plans-readme.md').read_bytes())
         self.assertEqual(root_index.read_bytes(), before)
@@ -88,16 +89,22 @@ class ProjectDirectoryTests(unittest.TestCase):
         for name, populated in (('empty', False), ('retained', True)):
             folder = self.root / 'docs/plans' / name
             folder.mkdir()
+            history = self.root / 'cowork/projects' / name / 'history.md'
             if populated:
                 (folder / 'README.md').write_bytes(b'Retained\r\n\xff\n')
                 (folder / 'old-plan.md').write_bytes(b'Old path remains valid\r\n')
+                history.parent.mkdir()
+                history.write_bytes(b'Retained history\r\n')
             before = self.snapshot()
             output = self.cw('project', 'new', name).stdout
             self.assertEqual(sum(line.startswith('Note:') for line in output.splitlines()), 1)
             after = self.snapshot()
             self.assertEqual({p: v for p, v in before.items() if p != 'cowork/coordinator.addr'},
                              {p: v for p, v in after.items() if p in before and p != 'cowork/coordinator.addr'})
-            self.assertEqual(set(after) - set(before) - {'cowork/.coordinator.flock'}, {f'cowork/projects/{name}/README.md', f'cowork/projects/{name}/INDEX.md'})
+            expected = {f'cowork/projects/{name}/README.md', f'cowork/projects/{name}/INDEX.md'}
+            if not populated:
+                expected.add(f'cowork/projects/{name}/history.md')
+            self.assertEqual(set(after) - set(before) - {'cowork/.coordinator.flock'}, expected)
 
     def test_project_new_missing_case_variant_or_declared_layout_is_noop(self):
         for number, case in enumerate(('missing', 'Docs/plans', 'docs/Plans', 'declared')):
@@ -117,5 +124,8 @@ class ProjectDirectoryTests(unittest.TestCase):
                 self.assertEqual(sum(line.startswith('Note:') for line in output.splitlines()), 1)
                 self.assertEqual({p: v for p, v in before.items() if p != 'cowork/coordinator.addr'},
                              {p: v for p, v in after.items() if p in before and p != 'cowork/coordinator.addr'})
-                self.assertEqual(set(after) - set(before) - {'cowork/.coordinator.flock'}, {'cowork/projects/campaign/README.md', 'cowork/projects/campaign/INDEX.md'})
+                self.assertEqual(set(after) - set(before) - {'cowork/.coordinator.flock'}, {
+                    'cowork/projects/campaign/README.md', 'cowork/projects/campaign/INDEX.md',
+                    'cowork/projects/campaign/history.md',
+                })
                 self.assertFalse((self.root / 'docs/plans/campaign').exists())

@@ -7,22 +7,23 @@ English | [中文](README.zh.md) | [Overview page](https://yitaoxu.github.io/age
 - [Before you start](#before-you-start)
 - [Start your first coordinator](#start-your-first-coordinator)
 - [What you do afterwards](#what-you-do-afterwards)
+- [Common prompts](#common-prompts)
 - [Seats](#seats)
 - [Away mode](#away-mode)
 - [Folder layout](#folder-layout)
 - [How it works](#how-it-works)
 - [Reference for agents](#reference-for-agents)
 
-A portable kit that makes human-in-the-loop multi-agent work easier - you stay in the loop at every decision while several agent CLIs (`claude`, `codex`, `agy`) handle the rest on one project, on macOS or Linux with [Herdr](https://herdr.dev/download/) (`hc`), Python 3.9+, and `git`.
+A portable human-in-the-loop multi-agent collaboration kit: you make every key decision while agent CLIs (`claude`, `codex`, `agy`) share the work on one project, running on macOS or Linux with [Herdr](https://herdr.dev/download/) (`hc`), Python 3.9+, and `git`.
 
-Agents run as named seats in persistent Herdr tabs, store state in plain files (`cowork/` records, `output/` evidence), and follow [skill cowork](skills/cowork/SKILL.md#task-loop), enforced by one standard-library Python CLI (`cowork/cw`). Any seat can run any supported CLI, including single-CLI setups.
+Each agent runs as a named seat in a persistent Herdr tab, keeps state in plain files (`cowork/` records, `output/` evidence), and follows [skill cowork](skills/cowork/SKILL.md#task-loop) through one standard-library Python CLI (`cowork/cw`). Any seat can run any supported CLI, including single-CLI setups.
 
 **Your role:** set Direction, approve the Plan and every Brief, decide hard questions and Wrap-ups, and consent to risky actions (deletions, data moves, destructive Git, unauthorized publishing, or closing a coordinator terminal). Agents draft, dispatch, execute, review, record, and hand over - workers and auditors never stage or commit.
 
 **What you get:**
-- **Approval & risk gates:** `cw start` refuses unapproved Briefs; review scales from coordinator checks and worker tests to fresh-session auditors and GPU early gates.
-- **Evidence-first summaries:** workers report with file paths; the coordinator reads the evidence and sends short conclusion-first Wrap-ups.
-- **Long-running continuity:** one coordinator per project (only you above it) with summary-backed handover, `cw lock` queues for exclusive phases, away mode, and record/lesson consolidation.
+- **Approval & risk gates:** `cw start` refuses unapproved Briefs; review scales by risk from coordinator checks and worker tests to fresh-session auditors and GPU early gates.
+- **Evidence-first summaries:** workers report with file paths; the coordinator reads the evidence before sending short conclusion-first Wrap-ups.
+- **Long-running continuity:** one coordinator per project (only you above it), summary-backed handovers, `cw lock` queues for exclusive phases, away mode, and record/lesson consolidation.
 
 <p align="center"><img src="guide/workflow.en.svg" alt="Workflow diagram of agent-co-work: five stages (Direction, Plan, Brief, Run, Wrap-up) showing your decisions on top, agents' steps below, the next-task loop from Wrap-up to Brief, and the any-time consent band" width="100%"></p>
 
@@ -77,11 +78,24 @@ What to do first:
 
 ## What you do afterwards
 
-- **Confirm seats and the install plan (new project):** Review the coordinator's recommended seats (including `discussion`), built from your installed CLIs. Choose **keep all defaults** or **adjust seats** (for each adjusted seat, pick its default or type `agent model effort [life]` from the listed valid values). Then confirm the complete seat table, file plan, and kit SHA before the coordinator applies it, and check the installed SHA against the plan.
+- **Confirm seats and the install plan (new project):** Review the coordinator's recommended seats (including `worker-text` and `discussion`), built from your installed CLIs. Choose **keep all defaults** or **adjust seats** (for each adjusted seat, pick its default or type `agent model effort [life]` from the listed valid values). Then confirm the complete seat table, file plan, and kit SHA before the coordinator applies it, and check the installed SHA against the plan.
 - **Upgrade an existing project:** Tell the project's coordinator to **upgrade**, review the upgrade plan and kit SHA it shows, confirm before it applies, and check that the installed SHA matches the confirmed plan.
 - **Ask for a discussion seat:** Ask the coordinator to open a discussion (name an agent if you prefer), switch to the Herdr tab it gives you, and discuss directly there. Ask explicitly if you want it to edit project files, and let it know when you end the discussion so it reports conclusions and open questions back to the coordinator.
 - **Approve Briefs and decisions:** Give the coordinator your project description, discuss Direction and Plan, approve each task's Brief before launch, decide hard questions when escalated, and review the coordinator's short conclusion-first Wrap-up summaries to agree on next steps. Anything you must decide is collected at the end of a message under a bold **▶ Decision needed** block; finished tasks with nothing left for you close automatically and are reported as closed.
 - **Work while you are away:** Approve a queued plan once and review a structured summary on return - see [Away mode](#away-mode).
+
+## Common prompts
+
+Say any of these in plain language to the coordinator (you never run `cw` yourself):
+
+- **What needs you now:** `What needs me right now, and what is currently running?`
+- **New project:** `Start a new project <name> with goal <goal>, and draft its Direction and Plan.`
+- **Discussion seat:** `Open a discussion seat on <topic> (optional: using <agent>) and tell me the tab name.`
+- **Away mode:** `I will be away for <time>. Prepare an away queue with full Briefs and all questions I need to answer before I leave.`
+- **Coordinator handover:** `Hand over the coordinator now (same seat, or switch to the alternate coordinator) and have the successor summarize current state.`
+- **Cold takeover (say in a new coordinator tab):** `Take over as coordinator for this project from old coordinator tab <name> without waking it, and summarize status and open decisions. Do not close the old tab without my confirmation.`
+- **Close a finished terminal:** `Close the finished seat terminal <name> (if it is an old coordinator tab, I confirm closing it).`
+- **Upgrade the kit:** `Upgrade agent-co-work in this project: show me the plan and kit SHA first, and apply only after I confirm.`
 
 ## Seats
 
@@ -89,15 +103,16 @@ Any seat can run any supported CLI (`claude`, `codex`, or `agy`); single-CLI set
 
 | seat | Role | Codex only | agy + Codex | Claude + agy + Codex (shipped default) |
 |---|---|---|---|---|
-| `coordinator` | Talks with you, plans, dispatches, accepts | `codex gpt-6-astra high long` | `agy gemini-4-carbon-high high long` | `claude claude-opus-5-5 high long` |
-| `coordinator-alt` | Takes over when tokens run low | `codex gpt-6-astra high long` | `codex gpt-6-astra high long` | `agy gemini-4-carbon-high high long` |
-| `advisor` | Reviews and proposes, citing evidence | `codex gpt-6-astra high short` | `agy gemini-4-neon-xhigh xhigh short` | `agy gemini-4-neon-xhigh xhigh short` |
-| `worker-heavy` | Cross-module, unclear or critical work | `codex gpt-6-astra high long` | `codex gpt-6-astra high long` | `codex gpt-6-astra high long` |
-| `worker-light` | Specified, mechanical or batch work | `codex gpt-6.1-sol max long` | `codex gpt-6.1-sol max long` | `codex gpt-6.1-sol max long` |
-| `auditor` | Fresh-session checks of risky changes | `codex gpt-6-astra high long` | `codex gpt-6-astra high long` | `codex gpt-6-astra high long` |
-| `discussion` | Talks with you in its own tab | `codex gpt-6-astra high long` | `agy gemini-4-carbon-high high long` | `claude claude-opus-5-5 high long` |
+| `coordinator` | Talks with you, plans, dispatches, accepts | `codex gpt-6.2-astra xhigh long` | `agy gemini-4-carbon-high high long` | `claude claude-opus-5-5 high long` |
+| `coordinator-alt` | Takes over when tokens run low | `codex gpt-6.2-astra xhigh long` | `codex gpt-6.2-astra xhigh long` | `agy gemini-4-carbon-high high long` |
+| `advisor` | Reviews and proposes, citing evidence | `codex gpt-6.2-astra xhigh short` | `agy gemini-4-neon-xhigh xhigh short` | `agy gemini-4-neon-xhigh xhigh short` |
+| `worker-heavy` | Cross-module, unclear or critical work | `codex gpt-6.2-astra xhigh long` | `codex gpt-6.2-astra xhigh long` | `codex gpt-6.2-astra xhigh long` |
+| `worker-light` | Specified, mechanical or batch work | `codex gpt-6.2-sol max long` | `codex gpt-6.2-sol max long` | `codex gpt-6.2-sol max long` |
+| `worker-text` | Docs, translation and other non-coding text | `codex gpt-6.2-sol max long` | `agy gemini-4-neon-xhigh xhigh long` | `agy gemini-4-neon-xhigh xhigh long` |
+| `auditor` | Fresh-session checks of risky changes | `codex gpt-6.2-astra xhigh long` | `codex gpt-6.2-astra xhigh long` | `codex gpt-6.2-astra xhigh long` |
+| `discussion` | Talks with you in its own tab | `codex gpt-6.2-astra xhigh long` | `agy gemini-4-carbon-high high long` | `claude claude-opus-5-5 high long` |
 
-<p align="center"><img src="guide/seats.en.svg" alt="Detailed seat diagram of agent-co-work: You, Coordinator (with coordinator-alt handover), Advisor, Workers, Auditor, and the on-demand discussion side seat" width="100%"></p>
+<p align="center"><img src="guide/seats.en.svg" alt="Detailed seat diagram of agent-co-work: You, Coordinator (with handover), Advisor, Workers (heavy, light, text), Auditor, and the on-demand discussion side seat" width="100%"></p>
 
 > **Note:** A `codex` or `agy` coordinator runs `hc` and `git` outside its sandbox, so approve those prompts when it asks.
 
@@ -169,7 +184,7 @@ See [consolidation](skills/cowork-consolidate/SKILL.md) for each class's lifecyc
 - **Project**: a long effort in `cowork/projects/<name>/README.md` (`status: active|closed`, with `Direction`, `Plan`, `Resources`, `Decisions`), owned by the coordinator. Standalone tasks work without a project.
 - **Task (`kind: task`)**: a unit ending in a user decision, running on the `main` or `side` line (or `-`). Every task needs user approval before launch, and multiple approved tasks can run in parallel.
 - **Step (`kind: step`)**: work inside a task (review, implementation, audit, fix, check), tracked in the task's `State` or in a separate step file with `parent: <task>`. Coordinator sessions use `kind: seat`.
-- **Seats**: named roles in `cowork/seats.tsv` (`coordinator`, `coordinator-alt`, `advisor`, `worker-heavy`, `worker-light`, `auditor`, `discussion`) mapping each role to a supported agent CLI, model, effort, lifetime (`short` child terminal vs `long` parentless terminal), and optional quoted extra CLI `args`.
+- **Seats**: named roles in `cowork/seats.tsv` (`coordinator`, `coordinator-alt`, `advisor`, `worker-heavy`, `worker-light`, `worker-text`, `auditor`, `discussion`) mapping each role to a supported agent CLI, model, effort, lifetime (`short` child terminal vs `long` parentless terminal), and optional quoted extra CLI `args`.
 
 ### How it runs
 

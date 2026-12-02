@@ -17,6 +17,7 @@ class OpsTests(unittest.TestCase):
         self.install(live=True)
         p = self.coordinator()
         module = self.module()
+        p.write_text(module.replace_section(p.read_text(), 'State', ''))
         for body in ('', '- Read outgoing coordinator record: previous.md\n- Reason: context\n',
                      '- Launch prompt: automated instructions\n'):
             p.write_text(module.replace_section(p.read_text(), 'Handover', body))
