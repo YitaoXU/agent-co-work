@@ -55,10 +55,10 @@ Fresh installation also lists and creates the project-folder index `docs/plans/R
 
 ### Upgrade details
 
-- `cowork/cw upgrade` checks the release clone, pulls with `--ff-only` (retrying once on failure), and shows its upgrade plan and SHA.
-- After user confirmation, the coordinator runs `cowork/cw upgrade --apply`, which applies the current clone **without another pull**, then runs the newly installed lint. Keep the shared clone unchanged between review and apply; if another project changes it, review a new plan.
+- `cowork/cw upgrade` checks the release clone, runs `git pull --ff-only` (retrying once on failure), and shows its upgrade plan and SHA. The update retains Git's configured upstream semantics.
+- After user confirmation, the coordinator runs `cowork/cw upgrade --apply`, which applies the current clone **without another pull**, then runs the newly installed lint. Each plan or apply holds an exclusive lock on the clone's Git directory until the release CLI finishes reading its assets; concurrent calls print one waiting line and block, without creating a lock file. Keep the shared clone unchanged between review and apply; if another project changes it, review a new plan. Legacy clients and direct Git updates do not take this lock; run those separately.
 - Compare the installed SHA against the confirmed plan. Upgrade refreshes the CLI, bundled templates, copied skills, version stamp, kit-owned `cowork/.gitignore`, and marked `AGENTS.md` block. It preserves seats, task records, the coordinator address, the root `.gitignore`, and project text outside that block.
-- Missing kit files, a non-root/non-Git kit directory, a development checkout, any dirty or untracked kit file, an incomplete project installation, or two failed pulls stop the upgrade. After two failed pulls, the CLI suggests rerunning outside a sandbox if applicable, since sandboxes often block network access and writes under the release clone's `.git`. It then prints exact `init --upgrade` plan/apply commands for the existing clone; review that clone before using the fallback. If the old CLI lacks `upgrade`, the coordinator uses the legacy commands above once, then uses the short command thereafter.
+- Missing kit files, a non-root/non-Git kit directory, a development checkout, any dirty or untracked kit file, an incomplete project installation, or two failed pulls stop the upgrade. After two failed pulls, the CLI suggests waiting and retrying if another project is upgrading from the same clone, or rerunning outside a sandbox if it blocks network access and writes under the release clone's `.git`. It then prints exact `init --upgrade` plan/apply commands for the existing clone; review that clone before using the fallback. If the old CLI lacks `upgrade`, the coordinator uses the legacy commands above once, then uses the short command thereafter.
 
 For paths moved in November and December 2026, look up the original citation in the project's `cowork/projects/MOVED.tsv`.
 
@@ -219,7 +219,7 @@ All `cw` commands (global flag: `--root <dir>`):
 | Command | Purpose |
 |---|---|
 | `python3 ~/.agent-co-work/bin/cw init [--seat seat=agent:model:effort:life] [--upgrade] [--apply]` | Install or upgrade from the fixed GitHub release clone; plan the version and write `cowork/kit-version` on fresh install or upgrade |
-| `cw upgrade [--kit <dir>] [--apply]` | Pull and show the release plan/SHA; apply without pulling, then run the new lint |
+| `cw upgrade [--kit <dir>] [--apply]` | Lock the shared release clone, pull with `--ff-only` and show the plan/SHA; apply without pulling, then run the new lint |
 | `cw seats` | Print `cowork/seats.tsv` |
 | `cw seat set [--args='...'] <seat[,seat...]> <agent> <model> <effort> [life]` | Update the listed seats together and append one State entry |
 | `cw seat swap <old-model> <new-model> [--agent A] [--effort E] [--args='...'] [--all] [--apply]` | Preview changes by model or apply them locally and request changes from registered peers |

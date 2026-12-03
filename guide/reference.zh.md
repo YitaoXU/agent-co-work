@@ -55,10 +55,10 @@ cowork/cw lint
 
 ### 升级细节
 
-- `cowork/cw upgrade` 检查发布 clone、执行 `--ff-only` 拉取（失败后重试一次），并展示升级计划与 SHA。
-- 用户确认后，协调员运行 `cowork/cw upgrade --apply`，**不再次拉取**，直接应用当前 clone，然后运行新安装的 lint。审阅至应用期间应保持共享 clone 不变；若其他项目更新了它，先重新审阅计划。
+- `cowork/cw upgrade` 检查发布 clone，执行 `git pull --ff-only`（失败后重试一次），并展示升级计划与 SHA。更新沿用 Git 配置的上游分支语义。
+- 用户确认后，协调员运行 `cowork/cw upgrade --apply`，**不再次拉取**，直接应用当前 clone，然后运行新安装的 lint。每次计划或应用都对 clone 的 Git 目录加排他锁，直至发布版 CLI 读取完资源；并发调用会打印一行等待提示并阻塞，不创建锁文件。审阅至应用期间应保持共享 clone 不变；若其他项目更新了它，先重新审阅计划。旧版 CLI 和直接执行的 Git 更新不使用此锁，需错开运行。
 - 对照确认的计划核对安装 SHA。升级刷新 CLI、内嵌模板、复制的技能、版本记录、由套件维护的 `cowork/.gitignore` 和 `AGENTS.md` 标记块。席位、任务记录、协调员地址、根目录的 `.gitignore` 及标记块以外的项目文字保持原样。
-- kit 文件缺失、kit 不是 Git 仓库根目录、使用开发仓库、有任何未提交或未跟踪文件、项目安装不完整或两次拉取失败，都会停止升级。两次拉取失败后，CLI 会提示如果此次在沙盒中运行，则在沙盒外重试，因为沙盒经常阻止网络访问及对发布 clone 的 `.git` 的写入；随后打印基于现有 clone 的精确 `init --upgrade` 计划与应用命令。使用回退前先检查 clone。若旧 CLI 不支持 `upgrade`，协调员先执行上方旧版命令一次，此后使用短命令。
+- kit 文件缺失、kit 不是 Git 仓库根目录、使用开发仓库、有任何未提交或未跟踪文件、项目安装不完整或两次拉取失败，都会停止升级。两次拉取失败后，CLI 提示若有其他项目正在从同一 clone 升级，则等待后重试；若沙盒阻止网络访问或对发布 clone 的 `.git` 的写入，则在沙盒外重试。随后打印基于现有 clone 的精确 `init --upgrade` 计划与应用命令。使用回退前先检查 clone。若旧 CLI 不支持 `upgrade`，协调员先执行上方旧版命令一次，此后使用短命令。
 
 2026 年 11 月至 12 月迁移的路径，可在相应项目的 `cowork/projects/MOVED.tsv` 中按旧引用查找。
 
@@ -219,7 +219,7 @@ Claude 的 effort 为 `low`、`medium`、`high`、`xhigh`、`max`；agy 列出�
 | 命令 | 用途 |
 |---|---|
 | `python3 ~/.agent-co-work/bin/cw init [--seat seat=agent:model:effort:life] [--upgrade] [--apply]` | 从固定 GitHub 发布 clone 安装或升级；规划版本，并在首次安装或升级时写入 `cowork/kit-version` |
-| `cw upgrade [--kit <dir>] [--apply]` | 拉取并显示发布计划/SHA；应用时不拉取，随后运行新 lint |
+| `cw upgrade [--kit <dir>] [--apply]` | 锁定共享发布 clone，执行 `--ff-only` 拉取并显示计划/SHA；应用时不拉取，随后运行新 lint |
 | `cw seats` | 打印 `cowork/seats.tsv` |
 | `cw seat set [--args='...'] <seat[,seat...]> <agent> <model> <effort> [life]` | 一次更新所列席位并追加一行 State |
 | `cw seat swap <old-model> <new-model> [--agent A] [--effort E] [--args='...'] [--all] [--apply]` | 按模型预览；可应用到本地并请求已登记项目的协调员执行 |

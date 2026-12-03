@@ -258,41 +258,53 @@ def init(root, args):
 
 
 def upgrade(root, args):
-    """Plan from an updated release clone; apply that clone without pulling."""
+    """Serialize access to a shared release clone for each plan or apply."""
     kit = Path(args.kit).expanduser().resolve()
-    for name in ('bin/cw', 'bin/cwlib/__init__.py'):
-        if not (kit / name).is_file():
-            raise core.CWError(f'Release clone is missing {kit / name}.')
+
+    def check_release_files():
+        for name in ('bin/cw', 'bin/cwlib/__init__.py'):
+            if not (kit / name).is_file():
+                raise core.CWError(f'Release clone is missing {kit / name}.')
+
     top = core.git_run(kit, 'rev-parse', '--show-toplevel')
     if top.returncode or Path(top.stdout.strip()).resolve() != kit:
+        check_release_files()  # Preserve the missing-file diagnostic for invalid clones.
         raise core.CWError('Upgrade kit must be a git repository root.')
-    if (kit / 'cowork').exists() or (kit / 'tools/publish-kit').exists():
-        raise core.CWError('Upgrade refuses a development checkout; use a release clone.')
-    dirty = core.git_run(kit, 'status', '--porcelain=v1', '--untracked-files=all')
-    if dirty.returncode or dirty.stdout:
-        raise core.CWError('Upgrade requires a clean release clone, including untracked files.')
-    for name in ('cowork/cw', 'cowork/cwlib/__init__.py', 'cowork/seats.tsv'):
-        if not core.inside(root, name).is_file():
-            raise core.CWError(f'Installed project is missing {root / name}.')
-    if not args.apply:
-        pulled = core.git_run(kit, 'pull', '--ff-only')
-        if pulled.returncode:
+    git_dir = core.git_run(kit, 'rev-parse', '--absolute-git-dir')
+    if git_dir.returncode:
+        raise core.CWError('Cannot determine the release clone git directory.')
+    # The directory itself is the guard, so no lock file dirties the clone.
+    # Hold it during validation and until the release CLI has finished reading its assets.
+    with core.directory_lock(Path(git_dir.stdout.rstrip('\n')),
+                             on_wait=lambda: print(f'Waiting for another upgrade of {kit}.', flush=True)):
+        check_release_files()
+        if (kit / 'cowork').exists() or (kit / 'tools/publish-kit').exists():
+            raise core.CWError('Upgrade refuses a development checkout; use a release clone.')
+        dirty = core.git_run(kit, 'status', '--porcelain=v1', '--untracked-files=all')
+        if dirty.returncode or dirty.stdout:
+            raise core.CWError('Upgrade requires a clean release clone, including untracked files.')
+        for name in ('cowork/cw', 'cowork/cwlib/__init__.py', 'cowork/seats.tsv'):
+            if not core.inside(root, name).is_file():
+                raise core.CWError(f'Installed project is missing {root / name}.')
+        if not args.apply:
             pulled = core.git_run(kit, 'pull', '--ff-only')
-        if pulled.returncode:
-            fallback = shlex.join([sys.executable, str(kit / 'bin/cw'), '--root', str(root), 'init', '--upgrade'])
-            raise core.CWError('Upgrade pull --ff-only failed after one retry: '
-                          + (pulled.stderr.strip() or pulled.stdout.strip())
-                          + f'\nIf this ran inside a sandbox, rerun outside it: sandboxes often block network access and writes under {kit}/.git.'
-                          + f'\nManual fallback (review the existing clone first): {fallback}; '
-                          + f'after confirming its plan: {fallback} --apply')
-    head = core.git_run(kit, 'rev-parse', '--verify', 'HEAD^{commit}')
-    if head.returncode:
-        raise core.CWError('Upgrade kit has no HEAD commit.')
-    print('Upgrade kit: ' + head.stdout.strip(), flush=True)
-    command = [sys.executable, str(kit / 'bin/cw'), '--root', str(root), 'init', '--upgrade']
-    if args.apply:
-        command.append('--apply')
-    result = subprocess.run(command)
+            if pulled.returncode:
+                pulled = core.git_run(kit, 'pull', '--ff-only')
+            if pulled.returncode:
+                fallback = shlex.join([sys.executable, str(kit / 'bin/cw'), '--root', str(root), 'init', '--upgrade'])
+                raise core.CWError('Upgrade pull --ff-only failed after one retry: '
+                              + (pulled.stderr.strip() or pulled.stdout.strip())
+                              + f'\nAnother project may be upgrading from the same clone (wait and retry), or a sandbox may block network access and writes under {kit}/.git (rerun outside it).'
+                              + f'\nManual fallback (review the existing clone first): {fallback}; '
+                              + f'after confirming its plan: {fallback} --apply')
+        head = core.git_run(kit, 'rev-parse', '--verify', 'HEAD^{commit}')
+        if head.returncode:
+            raise core.CWError('Upgrade kit has no HEAD commit.')
+        print('Upgrade kit: ' + head.stdout.strip(), flush=True)
+        command = [sys.executable, str(kit / 'bin/cw'), '--root', str(root), 'init', '--upgrade']
+        if args.apply:
+            command.append('--apply')
+        result = subprocess.run(command)
     if result.returncode or not args.apply:
         return result.returncode
     return subprocess.run([sys.executable, str(core.inside(root, 'cowork/cw')),

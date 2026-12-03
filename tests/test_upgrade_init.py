@@ -16,6 +16,8 @@ if args[:2] != ['--no-optional-locks', '-C']:
 operation = args[3:]
 if operation == ['rev-parse', '--show-toplevel']:
     print(pathlib.Path(args[2]).resolve())
+elif operation == ['rev-parse', '--absolute-git-dir']:
+    print(pathlib.Path(args[2]).resolve() / '.git')
 elif operation == ['rev-parse', '--verify', 'HEAD^{commit}']:
     print('a' * 40)
 elif operation[:3] == ['status', '--porcelain=v1', '--untracked-files=all']:
@@ -38,6 +40,7 @@ class UpgradeInitTests(unittest.TestCase):
         test_cw.CWTests.setUp(self)
         self.kit = self.work / 'release kit'
         self.kit.mkdir()
+        (self.kit / '.git').mkdir()
         for name in ('bin', 'skills', 'templates'):
             shutil.copytree(test_cw.REPO / name, self.kit / name)
         fake = Path(self.env['PATH'].split(os.pathsep)[0]) / 'git'

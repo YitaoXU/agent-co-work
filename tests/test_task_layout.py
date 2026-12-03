@@ -135,6 +135,7 @@ class TaskLayoutTests(unittest.TestCase):
         (kit / 'bin/cwlib').mkdir(parents=True)
         (kit / 'bin/cwlib/__init__.py').write_text('')
         (kit / 'bin/cw').write_text('fixture')
+        (kit / '.git').mkdir()
 
         args = argparse.Namespace(kit=str(kit), apply=False)
         for succeeds in (True, False):
@@ -145,6 +146,8 @@ class TaskLayoutTests(unittest.TestCase):
                     operation = command[4:]
                     if operation == ['rev-parse', '--show-toplevel']:
                         return subprocess.CompletedProcess(command, 0, str(kit) + '\n', '')
+                    if operation == ['rev-parse', '--absolute-git-dir']:
+                        return subprocess.CompletedProcess(command, 0, str(kit / '.git') + '\n', '')
                     if operation == ['status', '--porcelain=v1', '--untracked-files=all']:
                         return subprocess.CompletedProcess(command, 0, '', '')
                     if operation == ['pull', '--ff-only']:

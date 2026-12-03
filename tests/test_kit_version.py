@@ -3,6 +3,8 @@ import contextlib
 import io
 import json
 import os
+from pathlib import Path
+import select
 import shlex
 import shutil
 import subprocess
@@ -10,7 +12,7 @@ import sys
 import unittest
 from unittest import mock, skipUnless
 import test_cw
-from cwlib import cli, coords, herdr, watch
+from cwlib import cli, coords, core, herdr, watch
 
 
 @skipUnless(shutil.which('git'), 'git is required for local clone fixtures')
@@ -31,7 +33,7 @@ class KitVersionTests(unittest.TestCase):
         self.copy_assets(self.source)
         (self.source / 'tests').mkdir()
         (self.source / 'tests/fixture.txt').write_text('Release test fixture.\n')
-        self.git('init', '--quiet', cwd=self.source)
+        self.git('init', '--quiet', '-b', 'main', cwd=self.source)
         self.git('add', '.', cwd=self.source)
         self.git('-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'Kit fixture', cwd=self.source)
         self.kit = self.work / 'kit clone'
@@ -54,6 +56,38 @@ class KitVersionTests(unittest.TestCase):
 
     def kit_cw(self, *args, **kwargs):
         return self.cw(*args, script=self.kit / 'bin/cw', **kwargs)
+
+    def advance_release(self):
+        (self.source / 'bin/cwlib/next_release.py').write_text('# Next release module.\n')
+        self.git('add', 'bin/cwlib/next_release.py', cwd=self.source)
+        self.git('-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'Next release', cwd=self.source)
+        return self.git('rev-parse', 'HEAD', cwd=self.source)
+
+    def start_upgrade(self, root, *flags):
+        process = subprocess.Popen([sys.executable, str(root / 'cowork/cw'), 'upgrade', '--kit', str(self.kit), *flags],
+                                   cwd=root, env=self.env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        def cleanup():
+            if process.poll() is None:
+                process.kill()
+            process.wait(timeout=10)
+            process.stdout.close()
+            process.stderr.close()
+        self.addCleanup(cleanup)
+        return process
+
+    def assert_upgrade_waiting(self, process):
+        ready, _, _ = select.select([process.stdout], [], [], 10)
+        self.assertTrue(ready, 'Upgrade did not report lock contention within 10 seconds')
+        self.assertEqual(process.stdout.readline(), f'Waiting for another upgrade of {self.kit}.\n')
+        with self.assertRaises(subprocess.TimeoutExpired):
+            process.wait(timeout=0.1)
+
+    def finish_waiting_upgrade(self, process, sha):
+        stdout, stderr = process.communicate(timeout=20)
+        self.assertEqual(process.returncode, 0, stdout + stderr)
+        self.assertIn('Upgrade kit: ' + sha, stdout)
+        self.assertNotIn('Waiting for another upgrade', stdout + stderr)
+        return stdout
 
     def test_clone_install_plan_stamp_lint_and_idempotency(self):
         before = self.snapshot()
@@ -410,6 +444,118 @@ class KitVersionTests(unittest.TestCase):
             self.assertEqual(before[path], after[path], path)
         self.assertEqual(self.calls(), [])
 
+    def test_upgrade_handles_preexisting_duplicate_fetch_head(self):
+        self.kit_cw('init', '--apply')
+        next_sha = self.advance_release()
+        self.git('fetch', 'origin')
+        fetch_head = Path(self.git('rev-parse', '--absolute-git-dir')) / 'FETCH_HEAD'
+        line = fetch_head.read_text()
+        self.assertEqual(len(line.splitlines()), 1)
+        self.assertIn(f"{next_sha}\t\tbranch 'main' of ", line)
+        fetch_head.write_text(line * 3)
+        before = self.snapshot()
+        result = self.cw('upgrade', '--kit', self.kit, script=self.root / 'cowork/cw')
+        self.assertIn('Upgrade kit: ' + next_sha, result.stdout)
+        self.assertIn('cowork/cwlib/next_release.py: create', result.stdout)
+        self.assertNotIn('Waiting for another upgrade', result.stdout + result.stderr)
+        self.assertEqual(self.git('rev-parse', 'HEAD'), next_sha)
+        self.assertEqual(fetch_head.read_text(), line)
+        self.assertEqual(self.git('status', '--porcelain=v1', '--untracked-files=all'), '')
+        self.assertEqual(before, self.snapshot())
+
+    def test_preview_and_apply_wait_before_reading_release_clone(self):
+        self.kit_cw('init', '--apply')
+        next_sha = self.advance_release()
+        git_dir = Path(self.git('rev-parse', '--absolute-git-dir'))
+        for flags in ((), ('--apply',)):
+            with self.subTest(flags=flags):
+                before = self.snapshot()
+                head = self.git('rev-parse', 'HEAD')
+                # Simulate a file temporarily missing during another checkout.
+                # Even the release-file and dirty checks must wait for the lock.
+                marker = self.kit / 'bin/cwlib/__init__.py'
+                saved = self.work / 'marker'
+                with core.directory_lock(git_dir):
+                    marker.rename(saved)
+                    try:
+                        process = self.start_upgrade(self.root, *flags)
+                        self.assert_upgrade_waiting(process)
+                        self.assertEqual(head, self.git('rev-parse', 'HEAD'))
+                        self.assertEqual(before, self.snapshot())
+                    finally:
+                        saved.rename(marker)
+                self.finish_waiting_upgrade(process, next_sha)
+                self.assertEqual(self.git('status', '--porcelain=v1', '--untracked-files=all'), '')
+                if not flags:
+                    self.assertEqual(before, self.snapshot())
+                else:
+                    self.assertEqual((self.root / 'cowork/kit-version').read_text(), f'{next_sha} {self.source}\n')
+        before = self.snapshot()
+        result = self.cw('upgrade', '--kit', self.kit, script=self.root / 'cowork/cw')
+        self.assertIn('nothing to do', result.stdout)
+        self.assertNotIn('Waiting for another upgrade', result.stdout + result.stderr)
+        self.assertEqual(self.git('rev-parse', 'HEAD'), next_sha)
+        self.assertEqual(before, self.snapshot())
+
+    def test_two_previews_share_one_release_clone(self):
+        other = self.work / 'second project'
+        other.mkdir()
+        projects = (self.root, other)
+        for root in projects:
+            self.kit_cw('init', '--apply', cwd=root)
+        next_sha = self.advance_release()
+        before = self.snapshot()
+        # Start both clients together at the guard, then let them contend for it.
+        with core.directory_lock(Path(self.git('rev-parse', '--absolute-git-dir'))):
+            processes = [self.start_upgrade(root) for root in projects]
+            for process in processes:
+                self.assert_upgrade_waiting(process)
+            self.assertEqual(self.git('rev-parse', 'HEAD'), self.sha)
+        for process in processes:
+            stdout = self.finish_waiting_upgrade(process, next_sha)
+            self.assertIn('cowork/cwlib/next_release.py: create', stdout)
+        self.assertEqual(self.git('rev-parse', 'HEAD'), next_sha)
+        self.assertEqual(self.git('status', '--porcelain=v1', '--untracked-files=all'), '')
+        self.assertEqual(before, self.snapshot())
+        for root in projects:
+            self.assertEqual((root / 'cowork/kit-version').read_text(), self.stamp)
+            self.assertFalse((root / 'cowork/cwlib/next_release.py').exists())
+
+    def test_upgrade_refuses_when_tracked_branch_disappears_from_remote(self):
+        self.kit_cw('init', '--apply')
+        self.git('branch', '-m', 'stable', cwd=self.source)
+        self.advance_release()
+        before = self.snapshot()
+        # The cached origin/main still exists, but the remote has renamed main.
+        result = self.cw('upgrade', '--kit', self.kit, script=self.root / 'cowork/cw', code=1)
+        self.assertIn('Upgrade pull --ff-only failed after one retry:', result.stderr)
+        self.assertIn('Manual fallback (review the existing clone first):', result.stderr)
+        self.assertNotIn('Upgrade kit:', result.stdout)
+        self.assertEqual(self.git('rev-parse', 'HEAD'), self.sha)
+        self.assertEqual(self.git('rev-parse', 'origin/main'), self.sha)
+        self.assertEqual(self.git('status', '--porcelain=v1', '--untracked-files=all'), '')
+        self.assertEqual(self.snapshot(), before)
+
+    def test_upgrade_pulls_from_configured_upstream_remote(self):
+        self.kit_cw('init', '--apply')
+        releases = self.work / 'releases remote'
+        self.git('clone', '--quiet', '--no-hardlinks', str(self.source), str(releases), cwd=self.work)
+        self.git('remote', 'add', 'releases', str(releases))
+        self.git('fetch', 'releases')
+        self.git('branch', '--set-upstream-to=releases/main')
+        (releases / 'bin/cwlib/next_release.py').write_text('# Next release module.\n')
+        self.git('add', 'bin/cwlib/next_release.py', cwd=releases)
+        self.git('-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'Next release', cwd=releases)
+        next_sha = self.git('rev-parse', 'HEAD', cwd=releases)
+        before = self.snapshot()
+        result = self.cw('upgrade', '--kit', self.kit, script=self.root / 'cowork/cw')
+        self.assertIn('Upgrade kit: ' + next_sha, result.stdout)
+        self.assertIn('cowork/cwlib/next_release.py: create', result.stdout)
+        self.assertEqual(self.git('rev-parse', 'HEAD'), next_sha)
+        self.assertEqual(self.git('rev-parse', 'origin/main'), self.sha)
+        self.assertEqual(self.git('status', '--porcelain=v1', '--untracked-files=all'), '')
+        self.assertEqual(self.snapshot(), before)
+
     def test_upgrade_refuses_invalid_clones_before_pull_or_apply(self):
         self.kit_cw('init', '--apply')
         before = self.snapshot()
@@ -457,7 +603,7 @@ class KitVersionTests(unittest.TestCase):
         self.assertIn('pull --ff-only failed', result.stderr)
         self.assertEqual(before, self.snapshot())
 
-    def test_upgrade_pull_failure_explains_sandbox_before_manual_fallback(self):
+    def test_upgrade_pull_failure_explains_shared_clone_and_sandbox_before_manual_fallback(self):
         self.kit_cw('init', '--apply')
         self.git('remote', 'remove', 'origin')
         before = self.snapshot()
@@ -465,7 +611,7 @@ class KitVersionTests(unittest.TestCase):
         self.assertIn('Upgrade pull --ff-only failed after one retry:', result.stderr)
         fallback = shlex.join([sys.executable, str(self.kit / 'bin/cw'), '--root', str(self.root), 'init', '--upgrade'])
         self.assertEqual(result.stderr.splitlines()[-2:], [
-            f'If this ran inside a sandbox, rerun outside it: sandboxes often block network access and writes under {self.kit}/.git.',
+            f'Another project may be upgrading from the same clone (wait and retry), or a sandbox may block network access and writes under {self.kit}/.git (rerun outside it).',
             f'Manual fallback (review the existing clone first): {fallback}; after confirming its plan: {fallback} --apply',
         ])
         self.assertEqual(before, self.snapshot())

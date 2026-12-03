@@ -194,12 +194,19 @@ def trace(event, **fields):
 
 
 @contextmanager
-def directory_lock(directory):
+def directory_lock(directory, on_wait=None):
     # The directory survives atomic replacement of its tables. No lock file
     # is created on invalid requests or no-match applies.
     fd = os.open(directory, os.O_RDONLY)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        if on_wait is None:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        else:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                on_wait()
+                fcntl.flock(fd, fcntl.LOCK_EX)
         yield
     finally:
         os.close(fd)
