@@ -13,6 +13,7 @@
 - [目录布局](#目录布局)
 - [工作原理](#工作原理)
 - [Agent 参考](#agent-参考)
+- [致谢](#致谢)
 
 一套可移植的 human-in-the-loop 多智能体协作套件：每个关键决策由你把关，其余工作交给同一项目上的多个 agent CLI（`claude`、`codex`、`agy`）协同完成；运行于 macOS 或 Linux，依赖 [Herdr](https://herdr.dev/download/)（`hc`）、Python 3.9+ 和 `git`。
 
@@ -55,17 +56,11 @@ claude
 ### 协调员提示词
 
 ```text
-在这个项目中安装或升级 agent-co-work。首次安装时，若 ~/.agent-co-work
-不存在，运行：
+在这个项目中安装或升级 agent-co-work。若 ~/.agent-co-work 不存在，运行：
 git clone https://github.com/YitaoXU/agent-co-work.git ~/.agent-co-work
-否则用 git -C ~/.agent-co-work pull --ff-only 更新发布 clone。
-已有安装使用 cowork/cw upgrade 拉取并显示计划；若没有此命令，按
-cowork-init 的旧版引导流程操作。
-阅读 ~/.agent-co-work/skills/cowork-init/SKILL.md。检测已安装的 agent CLI
-和模型，只用可用项提出推荐席位表，然后问我保留默认值 / 调整席位。
-需要调整时，每个席位问一个问题：默认配置 / 自填 agent model effort [life]。
-展示完整席位表、文件计划和 kit SHA。等我确认后再应用，然后运行
-cowork/cw lint 核对 SHA。使用以下描述准备项目的 Direction 和 Plan。
+然后阅读 ~/.agent-co-work/skills/cowork-init/SKILL.md 并按步骤执行；安装或升级后，
+加载已安装的 cowork 技能（有 skill 工具则用工具，否则阅读 .agents/skills/cowork/SKILL.md），
+并使用以下描述准备本项目的 Direction 和 Plan。
 
 <project description>
 目标：
@@ -76,7 +71,12 @@ cowork/cw lint 核对 SHA。使用以下描述准备项目的 Direction 和 Plan
 
 ## 接下来做什么
 
-- **确认席位与安装计划（新项目）：** 审阅协调员根据已安装 CLI 给出的推荐席位（包含 `worker-text` 和 `discussion`）。选择**保留全部默认值**或**调整席位**（每个待调整席位选择默认配置，或根据列出的合法值填写 `agent model effort [life]`）。然后确认完整席位表、文件计划和 kit SHA，待协调员应用后再对照计划核对安装 SHA。
+- **初始化新项目：** 协调员会按顺序向你确认以下问题：
+  1. **席位：** 保留全部默认值（根据已安装 CLI 推荐），或逐个调整席位（从列出的可选值中填写 `agent model effort [life]`）。
+  2. **安装计划：** 在应用前确认完整席位表、文件计划和 kit SHA，应用后再对照计划核对安装后的 SHA。
+  3. **可选的服务器指南：** 填写远程服务器信息（`docs/server.md`），或跳过。
+  4. **顾问审阅：** 选择是否由顾问（advisor）审阅 Plan 和 Brief（`always` / `ask` / `auto` / `off`，分别为每次审阅、每次询问、按条件审阅、仅应要求审阅）。
+  5. **Direction 和 Plan，随后是每个 Brief：** 商定 Direction 和 Plan，再批准每个任务的 Brief。
 - **升级已有项目：** 告诉现有项目的协调员**升级（upgrade）**，审阅它展示的升级计划与 kit SHA，确认后再应用，并核对安装后的 SHA 与已确认计划一致。
 - **请求讨论席位：** 请协调员打开一个讨论席位（可指定希望使用的 agent），切换到它告知的 Herdr 标签页直接讨论。需要它编辑项目文件时明确提出；结束讨论时告知它，由它向协调员汇报结论和未决问题。
 - **批准 Brief 与决策：** 向协调员提供项目描述，讨论 Direction 和 Plan，在每个任务启动前批准 Brief，裁决上报的重大问题，并审阅协调员简短的结论优先 Wrap-up 摘要以确定下一步。需要你决定的内容统一放在消息末尾加粗的 **▶ 需要你决定** 块中；已完成且无待你决定事项的任务会自动关闭，并告知你已关闭。
@@ -93,6 +93,7 @@ cowork/cw lint 核对 SHA。使用以下描述准备项目的 Direction 和 Plan
 - **协调员交接：** `现在做一次协调员交接（保持原席位，或切到备用协调员），让继任者复述当前状态摘要。`
 - **冷接管（在新开的协调员标签页中发送）：** `从旧协调员标签页 <name> 冷接管本项目，不要唤醒旧会话，先总结当前状态与待决事项；未经我确认不要关闭旧标签页。`
 - **关闭已结束终端：** `关闭已结束的席位终端 <name>（若是旧协调员标签页，我同意关闭）。`
+- **切换模型：** `列出本项目（或所有已登记项目）使用 <旧模型> 的席位，等我确认后切换到 <新模型>。`
 - **升级套件：** `升级本项目的 agent-co-work：先展示升级计划和 kit SHA，等我确认后再应用。`
 
 ## 席位
@@ -153,11 +154,11 @@ cowork/cw lint 核对 SHA。使用以下描述准备项目的 Direction 和 Plan
 └── .worktrees/                          # Git 忽略：隔离任务检出（合并时移除）
 ```
 
-记录位于 `cowork/projects/<project>/<yyyymmdd>/<task>.md`：目录依次取任务的 project、父任务的 project，否则用 `_misc`（包括席位和独立讨论）。步骤与父任务同目录。`cw new` 拒绝同一天在任意项目目录中已用过的任务名；项目在创建时固定，`cw set project` 会拒绝。父任务跨目录查找：先匹配同日，否则取最新同名记录。锁和报告目标继续使用从日期目录和文件名解析的 `yyyymmdd/<task>` 标识。记录创建后不再移动，一次性[迁移](guide/reference.zh.md#一次性记录迁移)是唯一例外。项目历史存于项目 README 旁的 `history.md`，lessons 和 locks 布局不变。
+记录位于 `cowork/projects/<project>/<yyyymmdd>/<task>.md`：目录依次取任务的 project、父任务的 project，否则用 `_misc`（包括席位和独立讨论）。步骤与父任务同目录。`cw new` 拒绝同一天在任意项目目录中已用过的任务名；项目在创建时固定，`cw set project` 会拒绝。父任务跨目录查找：先匹配同日，否则取最新同名记录。锁和报告目标继续使用从日期目录和文件名解析的 `yyyymmdd/<task>` 标识。记录创建后不再移动。项目历史存于项目 README 旁的 `history.md`，lessons 和 locks 布局不变。
 
 `cw index` 生成每个项目的 `INDEX.md`：Active 列出未关闭记录，By date 按日期倒序列出所有 task、seat 和 step，并注明步骤的 parent；手写 `README.md` 保持不变。首次初始化及新建项目会创建初始索引。
 
-项目可在 `AGENTS.md` 中声明存放规则。Brief 明确指定的输出路径始终优先。新输出的 `<project>` 依次取任务、父任务的 project，否则为 `_misc`；项目名不含 `_`。可在标记区块外写一行 `cowork-outputs: <template>`，用 `{project}`、`{yyyymmdd}`、`{task}` 覆盖默认布局（例如 `output/{yyyymmdd}/{task}/`）；只有布局没有另行指定无项目任务的目录时才使用 `_misc`。启动提示通过 `COWORK_ROOT` 显示主 checkout 中的默认路径。已有输出和计划只通过过渡性[迁移](guide/reference.zh.md#一次性记录迁移)搬动，其移动映射保留旧引用。忽略的证据留在本地，需要项目自己的备份策略。
+项目可在 `AGENTS.md` 中声明存放规则。Brief 明确指定的输出路径始终优先。新输出的 `<project>` 依次取任务、父任务的 project，否则为 `_misc`；项目名不含 `_`。可在标记区块外写一行 `cowork-outputs: <template>`，用 `{project}`、`{yyyymmdd}`、`{task}` 覆盖默认布局（例如 `output/{yyyymmdd}/{task}/`）；只有布局没有另行指定无项目任务的目录时才使用 `_misc`。启动提示通过 `COWORK_ROOT` 显示主 checkout 中的默认路径。忽略的证据留在本地，需要项目自己的备份策略。
 
 | 路径 | 内容 | 首次安装时 Git 跟踪 | 持久证据 |
 |---|---|---|---|
@@ -192,6 +193,12 @@ cowork/cw lint 核对 SHA。使用以下描述准备项目的 Direction 和 Plan
 
 </details>
 
+在 Herdr 中成功启动席位后，每个项目根目录会启动一个无需模型的监听器。席位持续等待输入、报错或意外退出时，监听器会通知当前协调员。用 `cowork/cw status` 查看监听终端。依次运行 `cowork/cw watch stop` 和 `cowork/cw watch start --notify-only` 可切换到只通知、由人处理提示的模式。
+
 ## Agent 参考
 
 协调员命令、安装与升级细节、席位参数、讨论席位机制、资源与锁、记录与交接、无 Herdr 模式、故障排查、命令参考、已知限制与仓库布局见 [guide/reference.zh.md](guide/reference.zh.md)。
+
+## 致谢
+
+agent-co-work 构建于 [Herdr](https://herdr.dev/)（`hc`）之上，每个席位依赖的持久终端、agent 启动与消息传递均由它提供。agent-co-work 是独立项目，与 Herdr 无隶属关系，亦未获其背书，且不捆绑 Herdr：请从 Herdr 官网并按其条款安装。它所驱动的 agent CLI（`claude`、`codex`、`agy`）均为各自所属方的产品。本项目采用 [Apache-2.0](https://github.com/YitaoXU/agent-co-work/blob/main/LICENSE) 许可证。

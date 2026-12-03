@@ -2,7 +2,8 @@
 # cw v0.1.0
 """Portable, standard-library-only collaboration records and Herdr launcher."""
 import argparse
-from contextlib import contextmanager
+import asyncio
+from contextlib import contextmanager, nullcontext
 import datetime as dt
 import fcntl
 from functools import cache
@@ -13,6 +14,7 @@ from pathlib import Path
 import re
 import shlex
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -32,6 +34,16 @@ ADAPTERS = {
     'claude': ['claude', '-n', '{name}', '--model', '{model}', '--effort', '{effort}', '{prompt}'],
     'agy': ['agy', '--model', '{model}', '--effort', '{effort}'],
     'codex': ['codex', '--no-daemon', '-m', '{model}', '-c', 'model_reasoning_effort={effort}'],
+}
+SEAT_ROLES = {
+    'coordinator': 'plan, dispatch and accept work',
+    'coordinator-alt': 'take over coordination',
+    'advisor': 'review plans and briefs',
+    'worker-heavy': 'cross-module, unclear or critical work',
+    'worker-light': 'specified, mechanical or batch work',
+    'worker-text': 'writing, translation and other text work',
+    'auditor': 'independent checks of high-risk changes',
+    'discussion': 'discuss a topic with the user',
 }
 APPROVALS = {
     'codex': {'trust': r'^Trust and continue\b'},
@@ -317,9 +329,15 @@ def terminals(data):
     raise CWError('Expected a terminal list from hc ls.')
 
 
-def task_name(name):
+def task_name(name, field='Task'):
     if not TASK_RE.fullmatch(name):
-        raise CWError('Task names must match [a-z0-9]([a-z0-9-]{0,18}[a-z0-9])?.')
+        raise CWError(f'{field} names must match {TASK_RE.pattern}.')
+    return name
+
+
+def project_name(name):
+    if name != '_misc' and not TASK_RE.fullmatch(name):
+        raise CWError(f'Project names must match {TASK_RE.pattern} or be _misc.')
     return name
 
 
@@ -339,8 +357,7 @@ def task_identity(root, path):
         if len(relative.parts) != 3 or p.suffix != '.md':
             raise ValueError()
         folder, day, _ = relative.parts
-        if folder != '_misc':
-            task_name(folder)
+        project_name(folder)
         if not re.fullmatch(r'\d{8}', day):
             raise ValueError()
         dt.datetime.strptime(day, '%Y%m%d')
@@ -397,7 +414,7 @@ def validate_task_header(values, path=None):
             if values.get(key) not in allowed:
                 raise CWError(f'Invalid task {key}: {values.get(key)!r}; expected {", ".join(allowed)}.')
         if values['project'] != '-':
-            task_name(values['project'])
+            task_name(values['project'], 'Project')
         if values['status'] == 'debrief':
             values['status'] = 'wrap-up'
         agent_override(values.get('agent', '-'))
@@ -431,7 +448,7 @@ def header(text, path=None, task=True):
 
 
 def project_path(root, name):
-    task_name(name)
+    project_name(name)
     return inside(root, f'cowork/projects/{name}/README.md')
 
 
@@ -442,7 +459,10 @@ def validate_project(root, name):
     values = header(read(p), p, task=False)[0]
     if values.get('status') not in ('active', 'closed'):
         raise CWError(f'{p}: Invalid project status: {values.get("status")!r}.')
-    return p
+    mode = values.get('advisor', 'ask')
+    if mode not in ('ask', 'always', 'auto', 'off'):
+        raise CWError(f'{p}: Invalid advisor mode: {mode!r}; expected ask, always, auto or off.')
+    return mode
 
 
 def resolve_task(root, sender, target, paths=None):
@@ -516,6 +536,8 @@ def default_outputs(root, path, values):
 
 
 def new_project(root, name):
+    if name == '_misc':
+        raise CWError('Project name _misc is reserved.')
     path = project_path(root, name)
     if path.exists():
         raise CWError(f'Project already exists: {name}')
@@ -651,441 +673,23 @@ def task_paths(root):
                   key=lambda p: (p.parent.name, p.name, p.parent.parent.name))
 
 
-# transitional: remove in kit Plan 21
-def flat_task_paths(root):
-    return sorted(p for p in (root / 'cowork/projects').glob('*/*.md')
-                  if p.name not in ('README.md', 'history.md', 'INDEX.md')
-                  and p.parent.name != 'archive')
-
-
-# transitional: remove in kit Plan 21
 def old_coordinator_address(root):
     path = inside(root, 'cowork/coordinator.addr')
     if not path.is_file():
         return False
     lines = read(path).strip().splitlines()
-    return (len(lines) == 1 and bool(re.fullmatch(r'(?:t[a-zA-Z0-9]+|-)\s+.+', lines[0]))
-            and len(lines[0].split(maxsplit=2)) >= 2)
+    return len(lines) == 1 and bool(re.fullmatch(r'(?:t[a-zA-Z0-9]+|-)\s+.+', lines[0]))
 
 
-# transitional: remove in kit Plan 21
 def legacy_layout(root):
     base = inside(root, 'cowork')
+    projects = base / 'projects'
     return (any(p.is_dir() and re.fullmatch(r'\d{8}', p.name) for p in base.glob('*'))
-            or any((base / 'projects').glob('*.md')) or bool(flat_task_paths(root))
-            or old_coordinator_address(root))
-
-
-# transitional: remove in kit Plan 21
-def guard_legacy_upgrade(root):
-    if not legacy_layout(root):
-        return
-    base = inside(root, 'cowork')
-    old = [p for p in base.glob('????????/*.md') if re.fullmatch(r'\d{8}', p.parent.name)]
-    archives = set((base / 'projects/archive').glob('*-history.md'))
-    active = []
-    for path in sorted(old + flat_task_paths(root) + [p for p in task_paths(root) if p not in archives]):
-        values = header(read(inside(root, path)), path)[0]
-        if values['kind'] in ('task', 'step') and values['status'] in ('running', 'blocked') and values.get('terminal', '-') != '-':
-            active.append(str(path.relative_to(root)))
-    if active:
-        raise CWError('Upgrade refused on legacy layout; finish or close these assigned running/blocked tasks or steps first: '
-                      + ', '.join(active))
-
-
-# transitional: remove in kit Plan 21
-def moved_path(path, moves):
-    """Directory manifest rows resolve by prefix; follow earlier migration chains."""
-    seen = set()
-    while path not in seen:
-        seen.add(path)
-        old = next((parent for parent in (path, *path.parents) if parent in moves), None)
-        if old is None:
-            return path
-        path = moves[old] / path.relative_to(old)
-    raise CWError(f'Migration mapping cycle: {path}')
-
-
-# transitional: remove in kit Plan 21
-def migration_text(root, text, old, new, moves):
-    """Repair moved targets and rebase relative Markdown links in living text."""
-    def link(match):
-        prefix, target, suffix = match.groups()
-        bracketed = target.startswith('<') and target.endswith('>')
-        value = target[1:-1] if bracketed else target
-        path, anchor, fragment = value.partition('#')
-        if not path or re.match(r'[a-zA-Z][a-zA-Z0-9+.-]*:', path):
-            return match[0]
-        root_relative = path.startswith(('cowork/', 'docs/', 'output/'))
-        source = (root / path if root_relative else old.parent / path).resolve()
-        if not source.is_relative_to(root):
-            return match[0]
-        destination = moved_path(source, moves)
-        if root_relative:
-            replacement = destination.relative_to(root).as_posix()
-        elif Path(path).is_absolute():
-            replacement = str(destination)
-        else:
-            replacement = os.path.relpath(destination, new.parent)
-        replacement += anchor + fragment
-        return prefix + ('<' + replacement + '>' if bracketed else replacement) + suffix
-    text = re.sub(r'(\]\()(<[^>\n]+>|[^\s)]+)([ \t][^)\n]*\)|\))', link, text)
-    text = re.sub(r'(^\s*\[[^]\n]+\]:\s*)(<[^>]+>|[^\s]+)([^\n]*)', link, text, flags=re.M)
-    replacements = {str(old): str(moved_path(old, moves)) for old in moves}
-    replacements.update({old.relative_to(root).as_posix(): moved_path(old, moves).relative_to(root).as_posix()
-                         for old in moves})
-    if replacements:
-        pattern = '|'.join(re.escape(value) for value in sorted(replacements, key=len, reverse=True))
-        text = re.sub(r'(?<![\w/-])(?:' + pattern + r')(?![\w.-])',
-                      lambda match: replacements[match[0]], text)
-    return text
-
-
-# transitional: remove in kit Plan 21
-def migration_cites(root, text, path, moves):
-    # Historical logs may contain long unclosed Markdown fragments. Detect direct
-    # citations without parsing/rebuilding all links in arbitrary executed output.
-    if any(str(old) in text or old.relative_to(root).as_posix() in text for old in moves):
-        return True
-    targets = re.findall(r'\]\((<[^>\n]+>|[^\s)]+)(?:[ \t][^)\n]*)?\)', text)
-    targets += re.findall(r'^\s*\[[^]\n]+\]:[ \t]*(<[^>\n]+>|[^\s]+)', text, re.M)
-    for target in targets:
-        value = target.strip('<>').split('#', 1)[0]
-        if not value or re.match(r'[a-zA-Z][a-zA-Z0-9+.-]*:', value):
-            continue
-        source = (root / value if value.startswith(('cowork/', 'docs/', 'output/')) else path.parent / value).resolve()
-        if source.is_relative_to(root) and moved_path(source, moves) != source:
-            return True
-    return False
-
-
-# transitional: remove in kit Plan 21
-def migration_manifest(root):
-    path = inside(root, 'cowork/projects/MOVED.tsv')
-    if not path.exists():
-        return {}
-    rows = [line.split('\t') for line in read(path).splitlines()]
-    if not rows or rows[0] != ['old', 'new'] or any(len(row) != 2 for row in rows[1:]):
-        raise CWError(f'Invalid migration map: {path}')
-    result = {}
-    for old, new in rows[1:]:
-        if old in result or Path(old).is_absolute() or Path(new).is_absolute():
-            raise CWError(f'Invalid migration mapping for {old}; see {path}.')
-        result[old] = new
-    return {inside(root, old): inside(root, new) for old, new in result.items()}
-
-
-# transitional: remove in kit Plan 21
-def migration_open_output(path):
-    try:
-        result = subprocess.run(['lsof', '-Fpf', '+D', str(path)], capture_output=True, text=True, timeout=30)
-    except FileNotFoundError:
-        print('Note: lsof unavailable; open-output check skipped (best effort).')
-        return
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        print(f'Note: lsof check unavailable for {path}: {exc} (best effort).')
-        return
-    # lsof can return 1 despite reporting open files (for example on macOS).
-    # A machine-readable process record is positive evidence regardless of exit.
-    if re.search(r'^p[0-9]+$', result.stdout, re.M):
-        raise CWError(f'Migration refuses open output directory: {path}\n{result.stdout.strip()}')
-    if result.returncode not in (0, 1) or result.stderr.strip() or result.stdout.strip():
-        detail = result.stderr.strip() or result.stdout.strip() or f'exit {result.returncode}'
-        print(f'Note: lsof could not inspect {path}: {detail} (best effort).')
-
-
-# transitional: remove in kit Plan 21
-def migrate_layout(root, apply=False, keep=()):
-    base = inside(root, 'cowork')
-    journal = inside(root, 'cowork/projects/MIGRATING.json')
-    if journal.exists():
-        payload = json.loads(read(journal))
-        return finish_migration(root, payload, journal, apply)
-    days = sorted(p for p in base.glob('*') if p.is_dir() and re.fullmatch(r'\d{8}', p.name))
-    projects = sorted((base / 'projects').glob('*.md'))
-    archives = sorted((base / 'projects/archive').glob('*-history.md'))
-    old_tasks = sorted(p for day in days for p in day.glob('*.md'))
-    flat = flat_task_paths(root)
-    existing = task_paths(root)
-    records = {p: header(read(inside(root, p)), p)[0] for p in old_tasks + flat + existing}
-    for path in flat:
-        if not re.fullmatch(r'\d{8}-.+', path.stem):
-            raise CWError(f'Invalid legacy task record: {path.relative_to(root)}')
-    identities = {p: (task_reference(p.parent.name + '/' + p.stem) if p in old_tasks
-                      else task_reference(p.stem[:8] + '/' + p.stem[9:]) if p in flat
-                      else task_identity(root, p)) for p in records}
-    names = sorted({p.stem for p in projects} | {p.parent.name for p in (base / 'projects').glob('*/README.md')
-                                               if p.parent.name != '_misc'})
-    old_address = old_coordinator_address(root)
-    address_path = inside(root, 'cowork/coordinator.addr')
-    address = read(address_path).strip()
-    if old_address:
-        tid, name = address.split(maxsplit=1)
-        rows = {'*': (tid, name), **{project: (tid, name) for project in names}}
-    else:
-        rows = coordinator_rows(root)
-    resolved = {}
-    def folder(path, visiting=()):
-        if path in resolved:
-            return resolved[path]
-        if path in visiting:
-            raise CWError(f'Migration parent cycle: {path.relative_to(root)}')
-        values = records[path]
-        if path in flat and not old_address:
-            result = path.parent.name, 'folder'
-        elif values['project'] != '-':
-            result = values['project'], 'header'
-        else:
-            peers = [p for p, identity in identities.items()
-                     if p != path and identity.split('/')[1] == values.get('parent', '-')]
-            same_day = [p for p in peers if identities[p][:8] == identities[path][:8]]
-            parents = sorted(same_day or peers, key=lambda p: identities[p])
-            inherited = records[parents[-1]]['project'] if parents else '-'
-            if parents and values['kind'] == 'step':
-                inherited = folder(parents[-1], (*visiting, path))[0]
-            if inherited == '-':
-                inherited = '_misc'
-            result = inherited, 'parent' if inherited != '_misc' else '_misc'
-        resolved[path] = result
-        return result
-    plan, seat_projects = [], {}
-    for path in records:
-        project, source = folder(path)
-        values = records[path]
-        # The old address is the generation marker. Fresh installations keep their initial seat.
-        if (old_address and len(names) == 1
-                and ((path in old_tasks and project == '_misc')
-                     or (path.parent.name if path in flat else path.parent.parent.name) == '_misc')
-                and values['kind'] == 'seat'
-                and values['seat'] in ('coordinator', 'coordinator-alt')):
-            project, source = names[0], 'sole project'
-            seat_projects[path] = project
-            resolved[path] = (project, source)
-        if path in old_tasks or path in flat or path in seat_projects:
-            destination = base / 'projects' / project / (identities[path] + '.md')
-            task_identity(root, destination)
-            plan.append((path, destination, source))
-    for path in projects:
-        plan.append((path, project_path(root, path.stem), 'header'))
-        values = header(read(inside(root, path)), path, task=False)[0]
-        if values.get('status') not in ('active', 'closed'):
-            raise CWError(f'{path}: Invalid project status.')
-    for path in archives:
-        name = task_name(path.name.removesuffix('-history.md'))
-        plan.append((path, base / 'projects' / name / 'history.md', 'header'))
-    flat_plans = sorted(p for p in (root / 'docs/plans').glob('*.md') if re.match(r'^\d{3}-', p.name))
-    if 'plans' not in keep:
-        for path in flat_plans:
-            cited = {folder(record)[0] for record in records
-                     if migration_cites(root, read(record), record, {path: path.with_name('MOVED-' + path.name)})}
-            if len(cited) != 1:
-                print(f'Unresolved plan: {path.relative_to(root)} (projects: {", ".join(sorted(cited)) or "none"}); left in place.')
-            else:
-                plan.append((path, path.parent / next(iter(cited)) / path.name, 'citing records'))
-    if 'outputs' not in keep:
-        for day in sorted((root / 'output').glob('*')):
-            if not day.is_dir() or not re.fullmatch(r'\d{8}', day.name):
-                continue
-            for path in sorted(day.iterdir()):
-                if not path.is_dir():
-                    continue
-                candidates = [p for p, identity in identities.items()
-                              if identity.split('/')[1] == path.name and identity[:8] <= day.name]
-                latest = max((identities[p][:8] for p in candidates), default=None)
-                matches = [p for p in candidates if identities[p][:8] == latest]
-                if not matches:
-                    print(f'Unresolved output: {path.relative_to(root)} (no matching record); left in place.')
-                    continue
-                if len(matches) != 1:
-                    raise CWError(f'Migration task identity collision: {day.name}/{path.name}')
-                project, source = folder(matches[0])
-                plan.append((path, root / 'output' / project / day.name / path.name, source))
-    for category in keep:
-        print(f'Keeping {category} for this invocation.')
-    if not plan and not days and not old_address:
-        print('nothing to do')
-        return
-    moves = migration_manifest(root)
-    destinations, seen = set(), set()
-    for path, identity in identities.items():
-        if identity in seen:
-            raise CWError(f'Migration task identity collision: {identity}')
-        seen.add(identity)
-        values = records[path]
-        if values['kind'] in ('task', 'step') and values['status'] in ('running', 'blocked') and values.get('terminal', '-') != '-':
-            raise CWError(f'Migration refused: active task/step terminal in {path.relative_to(root)}.')
-    for old, new, source in plan:
-        for path in (old, new):
-            if inside(root, path) != path or path.is_symlink():
-                raise CWError(f'Migration refuses aliased path: {path.relative_to(root)}')
-        if new.exists() or new in destinations:
-            raise CWError(f'Migration destination exists or collides: {new.relative_to(root)}')
-        for parent in new.parents:
-            if parent == root:
-                break
-            if parent.exists() and not parent.is_dir():
-                raise CWError(f'Migration destination parent is not a directory: {parent.relative_to(root)}')
-        if old in moves:
-            raise CWError(f'Migration source already recorded: {old.relative_to(root)}')
-        if old.is_dir():
-            migration_open_output(old)
-        destinations.add(new)
-        moves[old] = new
-    for day in days:
-        if inside(root, day) != day or day.is_symlink():
-            raise CWError(f'Migration refuses aliased path: {day.relative_to(root)}')
-        if any(p not in old_tasks and not (p.name == '.DS_Store' and p.is_file() and not p.is_symlink())
-               for p in day.iterdir()):
-            raise CWError(f'Migration refuses unrecognized entries in {day.relative_to(root)}.')
-    updates = {}
-    living = projects + [p for p, v in records.items() if v['status'] != 'closed']
-    living += [p for p in (base / 'projects').glob('*/README.md') if p not in living]
-    living += list((root / 'docs/plans').rglob('README.md'))
-    overview_path = inside(root, 'cowork/README.md')
-    if overview_path.exists():
-        living.append(overview_path)
-    for old in living:
-        new = moved_path(old, moves)
-        updates[new] = migration_text(root, read(inside(root, old)), old, new, moves)
-    for old, project in seat_projects.items():
-        new = moved_path(old, moves)
-        updates[new] = edit_header(updates.get(new, read(old)), {'project': project}, old)
-    migration_plan_indexes(root, plan, moves, updates)
-    agents = inside(root, 'AGENTS.md')
-    if agents.exists():
-        text = read(agents)
-        updates[agents] = re.sub(re.escape(BEGIN) + r'.*?' + re.escape(END),
-                                lambda m: migration_text(root, m[0], agents, agents, moves), text, flags=re.S)
-    projected = [(moved_path(p, moves), updates.get(moved_path(p, moves), read(p))) for p in records]
-    updates[overview_path] = overview(root, address=coordinator_text(rows).strip(), entries=projected)
-    updates.update(project_indexes(root, entries=projected, folders=names))
-    # Count citing files per output task directory, keeping records individually visible.
-    retained = {}
-    for directory, folders, files in os.walk(root):
-        folders[:] = [name for name in folders if name not in ('.git', '.tmp', '.worktrees', '.scratch')]
-        for name in files:
-            path = Path(directory) / name
-            if (path.is_symlink() or path == journal or path == base / 'projects/MOVED.tsv'):
-                continue
-            destination = moved_path(path, moves)
-            try:
-                text = updates[destination] if destination in updates else read(path)
-            except (UnicodeError, OSError):
-                continue
-            if migration_cites(root, text, destination if destination in updates else path, moves):
-                relative = path.relative_to(root)
-                parts = relative.parts
-                if parts[0] == 'output' and len(parts) > 2:
-                    depth = 3 if re.fullmatch(r'\d{8}', parts[1]) else 4 if (
-                        len(parts) > 3 and re.fullmatch(r'\d{8}', parts[2])) else 2
-                    relative = Path(*parts[:min(depth, len(parts) - 1)])
-                retained[relative] = retained.get(relative, 0) + 1
-    for path, count in sorted(retained.items()):
-        print(f'Retained citation: {path} ({count} citing file(s))')
-    manifest = 'old\tnew\n' + ''.join(f'{old.relative_to(root)}\t{new.relative_to(root)}\n' for old, new in moves.items())
-    updates[inside(root, 'cowork/projects/MOVED.tsv')] = manifest
-    payload = {'plan': [[str(old.relative_to(root)), str(new.relative_to(root)), source] for old, new, source in plan],
-               'updates': {str(path.relative_to(root)): text for path, text in updates.items()},
-               'days': [str(day.relative_to(root)) for day in days],
-               'address': coordinator_text(rows), 'address_changed': old_address}
-    if apply:
-        write(root, journal, json.dumps(payload, ensure_ascii=False) + '\n')
-    return finish_migration(root, payload, journal, apply)
-
-
-# transitional: remove in kit Plan 21
-def migration_plan_indexes(root, plan, moves, updates):
-    plans = root / 'docs/plans'
-    selected = [(old, new) for old, new, _ in plan if old.parent == plans]
-    if not selected:
-        return
-    index = inside(root, plans / 'README.md')
-    original = read(index) if index.exists() else ''
-    lines = original.splitlines()
-    table = [line for line in lines if line.startswith('|')]
-    columns = table[:2] if len(table) >= 2 else ['| # | Plan | Brief | State |', '|---|---|---|---|']
-    grouped, consumed = {}, set()
-    for line in table[2:]:
-        projects = {new.parent.name for old, new in selected if old.name in line}
-        if len(projects) == 1:
-            project = next(iter(projects))
-            grouped.setdefault(project, []).append(line)
-            consumed.add(line)
-    for project in sorted({new.parent.name for _, new in selected}):
-        destination = inside(root, plans / project / 'README.md')
-        body = updates.get(destination, read(destination) if destination.exists() else asset('templates/plans-readme.md'))
-        existing_columns = [line for line in body.splitlines() if line.startswith('|')][:2]
-        if existing_columns != columns:
-            if destination.exists():
-                raise CWError(f'Migration plan index columns differ: {destination.relative_to(root)}')
-            body = body[:body.index('|')] + '\n'.join(columns) + '\n'
-        state_index = next((i for i, value in enumerate(columns[0].split('|')) if value.strip().lower() == 'state'), None)
-        for row in grouped.get(project, []):
-            cells = row.split('|')
-            if state_index is not None and len(cells) > state_index:
-                cells[state_index] = ' ' + re.split(r'(?<=[.!?])\s+', cells[state_index].strip(), maxsplit=1)[0] + ' '
-            body += migration_text(root, '|'.join(cells), index, destination, moves) + '\n'
-        numbers = [int(p.name[:3]) for p in destination.parent.glob('*.md') if re.match(r'^\d{3}-', p.name)]
-        numbers += [int(new.name[:3]) for _, new in selected if new.parent == destination.parent]
-        numbers += [int(number) for number in re.findall(r'^\|\s*(\d{3})\s*\|', body, re.M)]
-        reserved = [int(number) for number in re.findall(r'Next free number: (\d+)', body)]
-        next_number = max([max(numbers, default=0) + 1, *reserved])
-        body = re.sub(r'Next free number: \d+', f'Next free number: {next_number:03}', body)
-        updates[destination] = body
-    body = asset('templates/plans-index.md').rstrip() + '\n'
-    folders = {p.parent.name for p in plans.glob('*/README.md')} | {new.parent.name for _, new in selected}
-    for project in sorted(folders):
-        body += f'| [{project}]({project}/README.md) | Project plans and briefs |\n'
-    remaining = [line for line in table[2:] if line not in consumed]
-    if remaining:
-        body += '\n## Unresolved flat entries\n\n' + '\n'.join(columns + remaining) + '\n'
-    updates[index] = body
-
-
-# transitional: remove in kit Plan 21
-def finish_migration(root, payload, journal, apply):
-    plan = [(inside(root, old), inside(root, new), source) for old, new, source in payload['plan']]
-    updates = {inside(root, path): text for path, text in payload['updates'].items()}
-    for old, new, source in plan:
-        print(f'{old.relative_to(root)} -> {new.relative_to(root)} (project source: {source})')
-        if old.exists() and new.exists():
-            raise CWError(f'Migration destination exists or collides: {new.relative_to(root)}')
-        if not old.exists() and not new.exists():
-            raise CWError(f'Migration source and destination missing: {old.relative_to(root)}')
-        if old.is_symlink() or new.is_symlink():
-            raise CWError(f'Migration refuses aliased path: {old.relative_to(root)}')
-        if old.is_dir():
-            migration_open_output(old)
-    if payload['address_changed']:
-        print('cowork/coordinator.addr -> project address table (written last)')
-    if not apply:
-        print('Plan only. Confirm the migration, then rerun with --apply.')
-        return
-    for old, new, _ in plan:
-        if old.exists():
-            new.parent.mkdir(parents=True, exist_ok=True)
-            old.rename(new)
-    for path, text in updates.items():
-        if not path.exists() or read(path) != text:
-            write(root, path, text)
-    for relative in payload['days']:
-        day = inside(root, relative)
-        if day.is_dir():
-            metadata = day / '.DS_Store'
-            if list(day.iterdir()) == [metadata] and metadata.is_file() and not metadata.is_symlink():
-                metadata.unlink()
-            day.rmdir()
-    archive = inside(root, 'cowork/projects/archive')
-    if archive.is_dir() and not any(archive.iterdir()):
-        archive.rmdir()
-    write(root, 'cowork/coordinator.addr', payload['address'])
-    journal.unlink()
-    print(f'Migrated {len(plan)} files or directories; cowork/projects/MOVED.tsv records every move.')
-    for old, new, _ in plan:
-        if new.suffix == '.md' and new.parent.parent.parent == root / 'cowork/projects':
-            values = header(read(new), new)[0]
-            if values['kind'] == 'seat' and values['status'] == 'running':
-                print(f'COWORK_TASK for {values["task"]}: {new}')
+            or any(projects.glob('*.md'))
+            or any(p.name not in ('README.md', 'history.md', 'INDEX.md') and p.parent.name != 'archive'
+                   for p in projects.glob('*/*.md'))
+            or old_coordinator_address(root)
+            or inside(root, projects / 'MIGRATING.json').exists())
 
 
 def extra_argv(value):
@@ -1117,7 +721,7 @@ def seat_comment(line):
     return ''
 
 
-def seat_rows(text):
+def seat_rows(text, machine=False):
     result = {}
     for line in text.splitlines():
         try:
@@ -1126,6 +730,8 @@ def seat_rows(text):
             raise CWError(f'Invalid seat row: {line}: {exc}') from exc
         if not row:
             continue
+        if machine and len(row) != 5:
+            raise CWError('Machine seat rows require five columns (no args).')
         if len(row) not in (5, 6) or any(not value or re.search(r'\s|#', value) for value in row[:5]):
             raise CWError(f'Invalid seat row: {line}')
         name, agent, model, effort, life = row[:5]
@@ -1146,7 +752,10 @@ def seats(root):
 
 
 def get_seat(root, name):
-    rows = seats(root)
+    return lookup_seat(seats(root), name)
+
+
+def lookup_seat(rows, name):
     if name not in rows:
         rows = seat_rows(asset('templates/seats.tsv'))
     if name not in rows:
@@ -1154,33 +763,250 @@ def get_seat(root, name):
     return rows[name]
 
 
-def replace_seat(text, name, agent, model, effort, life, extra_args=None):
-    rows = seat_rows(text)
-    if name not in rows:
-        defaults = seat_rows(asset('templates/seats.tsv'))
-        if name not in defaults:
-            raise CWError(f'Unknown seat: {name}')
-        row = defaults[name]
-        text += ('' if not text or text.endswith('\n') else '\n') + '\t'.join(row[k] for k in ('seat', 'agent', 'model', 'effort', 'life')) + '\n'
-        rows[name] = row
-    for value in (agent, model, effort, life):
-        if not value or re.search(r'\s|#', value):
-            raise CWError('Seat values must be nonempty whitespace-free tokens.')
-    extra_args = rows[name]['args'] if extra_args is None else extra_args
-    extra_argv(extra_args)
-    replacement = '\t'.join((name, agent, model, effort, life))
-    if extra_args not in ('', '-'):
-        replacement += '\t' + shlex.quote(extra_args)
-    seat_rows(replacement)
+def updated_seat(row, agent, model, effort, life=None, extra_args=None):
+    if extra_args is None:
+        extra_args = row['args'] if agent == row['agent'] else '-'
+    return dict(seat=row['seat'], agent=agent, model=model, effort=effort,
+                life=row['life'] if life is None else life, args=extra_args or '-')
+
+
+def replace_seats(text, replacements):
+    """Render validated rows together, leaving other rows and trailing comments intact."""
+    pending = {}
+    for name, row in replacements.items():
+        fields = [row[key] for key in ('seat', 'agent', 'model', 'effort', 'life')]
+        if row['args'] != '-':
+            fields.append(row['args'])
+        line = '\t'.join(map(shlex.quote, fields))
+        seat_rows(line)
+        pending[name] = line
     lines = text.splitlines(keepends=True)
     for i, line in enumerate(lines):
-        parts = shlex.split(line, comments=True)
-        if parts and parts[0] == name:
+        fields = shlex.split(line, comments=True)
+        if fields and fields[0] in pending:
             comment = seat_comment(line)
-            ending = '\r\n' if line.endswith('\r\n') else '\n' if line.endswith('\n') else ''
-            lines[i] = replacement + ('  ' + comment if comment else '') + ending
-            break
-    return ''.join(lines)
+            ending = line[len(line.rstrip('\r\n')):]
+            lines[i] = pending.pop(fields[0]) + ('  ' + comment if comment else '') + ending
+    result = ''.join(lines)
+    if pending:
+        if result and not result.endswith(('\r', '\n')):
+            result += '\n'
+        result += ''.join(line + '\n' for line in pending.values())
+    return result
+
+
+def seat_config(row):
+    return ' '.join(row[key] for key in ('agent', 'model', 'effort', 'life'))
+
+
+def seat_changes(text, args, machine=False):
+    """Validate the whole request in memory, preserving unselected rows and comments."""
+    rows = seat_rows(text)
+    if args.action == 'set':
+        names = args.seat.split(',')
+        if '' in names or len(set(names)) != len(names):
+            raise CWError('Seat names must be nonempty and unique.')
+    else:
+        names = [name for name, row in rows.items() if row['model'] == args.old_model]
+    changes = {}
+    for name in names:
+        before = lookup_seat(rows, name)
+        agent = args.agent if args.agent is not None else before['agent']
+        extra = '-' if machine else args.extra_args
+        effort = before['effort'] if args.effort is None else args.effort
+        life = args.life if args.action == 'set' and args.life is not None else before['life']
+        after = updated_seat(before, agent, args.model, effort, life, extra)
+        changes[name] = (before, after)
+    replacements = {name: after for name, (before, after) in changes.items() if before != after or name not in rows}
+    return replace_seats(text, replacements), changes
+
+
+def show_seat_changes(args, changes):
+    for name, (before, after) in changes.items():
+        print(f"  {name}: {seat_config(before)} args={before['args']} -> {seat_config(after)} args={after['args']}")
+        if args.extra_args is None and before['agent'] != after['agent'] and before['args'] not in ('', '-'):
+            print(f"    dropped args: {before['args']}")
+
+
+@contextmanager
+def directory_lock(directory):
+    # The directory survives atomic replacement of its tables. No lock file
+    # is created on invalid requests or no-match applies.
+    fd = os.open(directory, os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def project_seat_change(root, args, apply):
+    path = inside(root, 'cowork/seats.tsv')
+    with directory_lock(path.parent) if apply else nullcontext():
+        old = read(path)
+        new, changes = seat_changes(old, args)
+        if getattr(args, 'all', False):
+            other = [name for name in seat_rows(old) if name not in changes]
+            if other:
+                print('  Other seats: ' + ', '.join(other))
+        if not changes:
+            print(f'No seats match model {args.old_model}; nothing to do.')
+            return False
+        show_seat_changes(args, changes)
+        changed = {name for name, (before, after) in changes.items() if before != after}
+        if changed:
+            for p in task_paths(root):
+                _, text, values = load_task(root, p)
+                if (values['seat'] in changed and values.get('agent', '-') == '-' and values['status'] != 'closed'
+                        and (values['status'] in ('running', 'blocked') or state_blocked(text))):
+                    print(f"  {task_identity(root, p)} ({values['kind']}, {values['status']}, {values['seat']}): "
+                          "keeps the old model until relaunch")
+        if apply and (args.action == 'set' or changed):
+            task = own_task(root)
+            summary = ', '.join(f"{name}: {seat_config(after)} args={shlex.quote(after['args'])}"
+                                for name, (_, after) in changes.items())
+            state = state_append(read(task), 'seat ' + summary)
+            if old != new:
+                write(root, path, new)
+            try:
+                write(root, task, state)
+            except OSError:
+                if old != new:
+                    write(root, path, old)
+                raise
+        return bool(changed)
+
+
+def machine_config_dir():
+    return Path(os.environ.get('COWORK_CONFIG_DIR') or Path.home() / '.config/agent-co-work').expanduser().resolve()
+
+
+def machine_seats(config):
+    text = read(inside(config, 'seats.tsv'))
+    if not seat_rows(text, machine=True):
+        raise CWError(f'{config / "seats.tsv"}: empty machine seat table.')
+    return text
+
+
+def project_registry(config):
+    try:
+        text = read(inside(config, 'projects'))
+    except FileNotFoundError:
+        text = ''
+    roots = {}
+    for line in filter(None, text.splitlines()):
+        path = Path(line)
+        if not path.is_absolute():
+            raise CWError(f'{config / "projects"}: expected an absolute project root: {line!r}')
+        roots[path.resolve()] = None
+    return text, list(roots)
+
+
+def register_project(root):
+    if os.environ.get('COWORK_NO_REGISTER') == '1':
+        return
+    try:
+        config = machine_config_dir()
+        config.mkdir(parents=True, exist_ok=True)
+        if '\n' in str(root) or '\r' in str(root):
+            raise CWError('Cannot register a project path containing a newline.')
+        with directory_lock(config):
+            previous, roots = project_registry(config)
+            if root not in roots:
+                roots.append(root)
+            updated = ''.join(f'{path}\n' for path in roots)
+            if updated != previous:
+                write(config, 'projects', updated)
+    except OSError:
+        # Installation still works on hosts without a writable machine registry.
+        pass
+
+
+def swap_coordinator_live(project, tid, name, *, peer):
+    if tid == '-':
+        return False
+    try:
+        info = terminal(hc('get', tid, '--json'))
+    except CWError as exc:
+        print(f'  {tid}: {exc}')
+        return False
+    if not peer:
+        return info.get('state') == 'live' and info.get('address', tid) == tid
+    if info.get('state') != 'live' or (info.get('address'), info.get('name')) != (tid, name):
+        return False
+    # cw start launches "env NAME=value ... agent". Read only its leading
+    # assignments. A terminal's cwd may point at a worktree.
+    env = info.get('env') or {}
+    owner = env.get('COWORK_ROOT') if isinstance(env, dict) else None
+    argv = info.get('argv') or []
+    if argv[:1] in (['env'], ['/usr/bin/env']):
+        for arg in argv[1:]:
+            if arg.startswith('-'):
+                return False
+            key, sep, value = arg.partition('=')
+            if not sep:
+                break
+            if key == 'COWORK_ROOT':
+                owner = value
+    return owner == str(project)
+
+
+def swap_all(root, args):
+    config = machine_config_dir()
+    command = ['cowork/cw', 'seat', 'swap', args.old_model, args.model]
+    for option, value in (('agent', args.agent), ('effort', args.effort), ('args', args.extra_args)):
+        if value is not None:
+            command.append(f'--{option}={value}')
+    local_command = shlex.join([*command, '--apply'])
+    requests = []
+    # Only the calling project and machine defaults are writable here. Each
+    # foreign coordinator performs its own local, guarded apply.
+    with directory_lock(config) if args.apply and config.is_dir() else nullcontext():
+        try:
+            old = machine_seats(config)
+        except FileNotFoundError:
+            old = None
+        print(f'Machine defaults: {config / "seats.tsv"}')
+        if old is None:
+            print('  missing (skipped); confirm machine defaults with cowork-init')
+        else:
+            new, changes = seat_changes(old, args, machine=True)
+            show_seat_changes(args, changes)
+            if not changes:
+                print(f'No seats match model {args.old_model}; nothing to do.')
+        # Check peers first so a bad registry entry cannot follow a local write.
+        _, projects = project_registry(config)
+        peers = [project for project in projects if project != root]
+        for project in [*peers, root]:
+            table = inside(project, 'cowork/seats.tsv')
+            if table == inside(config, 'seats.tsv'):
+                raise CWError('Machine defaults and project seats must use separate files.')
+            if not table.is_file():
+                print(f'{project}: missing (skipped)')
+                continue
+            tid, name = coordinator_rows(project)['*']
+            live = swap_coordinator_live(project, tid, name, peer=project != root)
+            print(f'{project}: * coordinator {tid} {name} ({"live" if live else "offline or unverified"})')
+            if project_seat_change(project, args, apply=args.apply and project == root) and project != root:
+                requests.append((project, tid, name, live))
+        if not args.apply:
+            return 0
+        if old is not None and new != old:
+            write(config, 'seats.tsv', new)
+    failed = False
+    for project, tid, name, live in requests:
+        message = f'Apply the requested seat change in {project}: {local_command}'
+        if live and swap_coordinator_live(project, tid, name, peer=True):
+            try:
+                if coordinator_rows(project)['*'] == (tid, name):
+                    hc('send', tid, message, '--json')
+                    print(f'Requested {tid}: {message}')
+                    continue
+            except (CWError, OSError) as exc:
+                print(f'{project}: delivery unconfirmed: {exc}', file=sys.stderr)
+                failed = True
+        print(f'{project}: {local_command}')
+    return 1 if failed else 0
 
 
 def coordinator_rows(root, text=None):
@@ -1195,7 +1021,7 @@ def coordinator_rows(root, text=None):
             raise CWError('Invalid coordinator address table; expected <project|*> <t-id> <name>.')
         project, tid, name = fields
         if project != '*':
-            task_name(project)
+            task_name(project, 'Project')
         if project in rows or (tid != '-' and not re.fullmatch(r't[a-zA-Z0-9]+', tid)):
             raise CWError(f'Invalid or duplicate coordinator row: {line}')
         rows[project] = (tid, name)
@@ -1255,31 +1081,10 @@ def guard_default_coordinator(root):
     if not path.exists():
         return
     caller = os.environ.get('HC_TERMINAL_ID')
-    if not old_coordinator_address(root):
-        guard_coordinator_identity(root)
-    text = read(path)
-    if old_coordinator_address(root):
-        expected = text.split(maxsplit=1)[0]
-    else:
-        expected = coordinator_rows(root, text)['*'][0]
+    guard_coordinator_identity(root)
+    expected = coordinator_rows(root)['*'][0]
     if caller and expected != '-' and caller != expected:
         raise CWError('Only the default (*) coordinator may perform repo-wide work.')
-
-
-# transitional: remove in kit Plan 21 after every pre-migration seat has handed over
-def migrated_caller(root, path):
-    manifest = inside(root, 'cowork/projects/MOVED.tsv')
-    if not manifest.is_file():
-        return path
-    moves = migration_manifest(root)
-    mapped = moved_path(path, moves)
-    if mapped == path:
-        raise CWError(f'No such file or directory: {path}; see {manifest} for migrated record paths.')
-    task_identity(root, mapped)
-    if not mapped.is_file():
-        raise CWError(f'No such file or directory: {mapped}; mapped from {path} in {manifest}.')
-    print(f'Note: COWORK_TASK mapped via {manifest} to {mapped}', file=sys.stderr)
-    return mapped
 
 
 def rename_herdr_tab(tid, name, expected_space=None, expected_tab=None):
@@ -1357,7 +1162,6 @@ def own_task(root, sync=True):
     env = os.environ.get('COWORK_TASK')
     if env:
         path = inside(root, env)
-        path = path if path.exists() else migrated_caller(root, path)
         caller = os.environ.get('HC_TERMINAL_ID')
         if sync and not _AGY_SELF_SYNCED and caller:
             values = header(read(path), path)[0]
@@ -1431,19 +1235,19 @@ def project_index(root, project, entries):
                   active='\n'.join(active) or '- None.', dates='\n\n'.join(reversed(dated)) or '- None.')
 
 
-def project_indexes(root, entries=None, folders=()):
-    entries = [(p, read(p)) for p in task_paths(root)] if entries is None else entries
+def project_indexes(root):
+    entries = [(p, read(p)) for p in task_paths(root)]
     base = root / 'cowork/projects'
-    names = set(folders) | {p.parent.name for p in base.glob('*/README.md')}
+    names = {p.parent.name for p in base.glob('*/README.md')}
     if (base / '_misc').exists() or any(p.parent.parent.name == '_misc' for p, _ in entries):
         names.add('_misc')
     return {inside(root, base / name / 'INDEX.md'): project_index(root, name, entries) for name in sorted(names)}
 
 
-def overview(root, address=None, extra=None, entries=None):
+def overview(root, address=None, extra=None):
     groups, recent = {}, []
     cutoff = dt.date.today() - dt.timedelta(days=6)
-    entries = [(p, read(p)) for p in task_paths(root)] if entries is None else entries
+    entries = [(p, read(p)) for p in task_paths(root)]
     if extra:
         entries.append(extra)
     records = {p: header(text, p)[0] for p, text in entries}
@@ -1485,19 +1289,27 @@ def overview(root, address=None, extra=None, entries=None):
 
 
 def init(root, args):
-    if args.upgrade:
-        guard_legacy_upgrade(root)
+    seat_path = inside(root, 'cowork/seats.tsv')
     default_seats = asset('templates/seats.tsv')
+    default_source = 'kit template'
+    if not seat_path.exists() or args.upgrade:
+        try:
+            default_seats = machine_seats(machine_config_dir())
+            default_source = 'machine defaults'
+        except OSError:
+            pass
     for override in args.seat:
         try:
             name, config = override.split('=', 1)
             agent, model, effort, life = config.split(':')
         except ValueError as exc:
             raise CWError('--seat expects seat=agent:model:effort:life') from exc
-        default_seats = replace_seat(default_seats, name, agent, model, effort, life)
-    seat_path = inside(root, 'cowork/seats.tsv')
+        base = lookup_seat(seat_rows(default_seats), name)
+        default_seats = replace_seats(default_seats, {name: updated_seat(base, agent, model, effort, life)})
     table = read(seat_path) if seat_path.exists() else default_seats
-    seat_rows(table)
+    rows = seat_rows(table)
+    if args.upgrade and rows != seat_rows(default_seats):
+        print(f'Note: cowork/seats.tsv differs from {default_source}; keeping installed seats.')
     heading = ('Seat table (installed; unchanged):' if seat_path.exists()
                else 'Seat table (confirm with the user before --apply):')
     print(heading + '\n' + table.rstrip())
@@ -1550,7 +1362,7 @@ def init(root, args):
     if fresh or args.upgrade:
         contents[KIT_VERSION] = version + '\n'
     # On later dates, rerunning init must not create another coordinator record.
-    existing_seat = legacy_layout(root) or any(header(read(p), p)[0].get('kind') == 'seat' for p in task_paths(root))
+    existing_seat = any(header(read(p), p)[0].get('kind') == 'seat' for p in task_paths(root))
     if initial is not None and not existing_seat:
         contents[str(coordinator.relative_to(root))] = initial
         contents['cowork/projects/_misc/INDEX.md'] = project_index(root, '_misc', [(coordinator, initial)])
@@ -1629,13 +1441,12 @@ def init(root, args):
     else:
         print('Plan only. Confirm the upgrade plan, then rerun with --apply.' if args.upgrade else
               'Plan only. Confirm the seats, then rerun with --apply.')
-    if args.upgrade and args.apply and legacy_layout(root):
-        print('Next: cowork/cw migrate-layout')
+    if args.apply:
+        register_project(root)
 
 
 def upgrade(root, args):
     """Plan from an updated release clone; apply that clone without pulling."""
-    guard_legacy_upgrade(root)
     kit = Path(args.kit).expanduser().resolve()
     if not kit.is_dir() or not (kit / 'bin/cw').is_file():
         raise CWError('Upgrade requires an existing release kit directory with bin/cw.')
@@ -1672,8 +1483,6 @@ def upgrade(root, args):
     result = subprocess.run(command)
     if result.returncode or not args.apply:
         return result.returncode
-    if legacy_layout(root):
-        return 0
     return subprocess.run([sys.executable, str(inside(root, 'cowork/cw')),
                            '--root', str(root), 'lint']).returncode
 
@@ -2149,9 +1958,413 @@ def start(root, args):
         for cmd in commands:
             print(shlex.join(cmd))
         return
-    tid = launch_task(commands, root, p, name, seat['agent'], deadline, retry_early_exit=True, prompt=prompt,
-                      allowed_folder=inside(root, worktree) if worktree != '-' else root)
+    with watch_lease(startup_marker(root, name), 'Task launch already in progress.'):
+        tid = launch_task(commands, root, p, name, seat['agent'], deadline, retry_early_exit=True, prompt=prompt,
+                          allowed_folder=inside(root, worktree) if worktree != '-' else root)
     print(f'{name} ({tid})')
+    if os.environ.get('COWORK_NO_WATCH') != '1':
+        try:
+            manage_watch(root, 'start', caller_info=info)
+        except (CWError, OSError) as exc:
+            print(f'Task launched; watcher startup failed: {exc}', file=sys.stderr)
+
+
+def open_watch_lock(path, create=False):
+    flags = os.O_RDWR | os.O_CREAT if create else os.O_RDONLY
+    fd = os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        os.close(fd)
+        raise CWError(f'Expected a private regular watcher lock: {path}')
+    return os.fdopen(fd, 'r+' if create else 'r')
+
+
+def current_watch_inode(path, guard):
+    try:
+        return os.path.samestat(path.lstat(), os.fstat(guard.fileno()))
+    except FileNotFoundError:
+        return False
+
+
+@contextmanager
+def watch_lease(path, message):
+    # A waiter can have opened an inode just before its previous owner unlinked it.
+    while True:
+        guard = open_watch_lock(path, create=True)
+        try:
+            fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            guard.close()
+            raise CWError(message)
+        if current_watch_inode(path, guard):
+            break
+        guard.close()
+    try:
+        yield guard
+    finally:
+        if current_watch_inode(path, guard):
+            path.unlink()
+        guard.close()
+
+
+def watch_lock_info(path):
+    try:
+        guard = open_watch_lock(path)
+    except FileNotFoundError:
+        return False, {}
+    with guard:
+        try:
+            fcntl.flock(guard, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            held = False
+        except BlockingIOError:
+            held = True
+        try:
+            data = json.load(guard)
+        except ValueError:
+            data = {}
+        return held, data if isinstance(data, dict) else {}
+
+
+def startup_marker(root, name):
+    return inside(root, 'cowork') / f'.watch-start-{hashlib.sha256(name.encode()).hexdigest()[:20]}'
+
+
+def watcher_command(root, notify_only):
+    return [sys.executable, str(Path(__file__).resolve()), '--root', str(root), 'watch',
+            *(['--notify-only'] if notify_only else [])]
+
+
+def manage_watch(root, action, notify_only=False, caller_info=None):
+    path = inside(root, 'cowork') / '.watch.lock'
+    # Serialize independent start/stop requests without leaving another lock file.
+    directory = os.open(path.parent, os.O_RDONLY)
+    try:
+        fcntl.flock(directory, fcntl.LOCK_EX)
+        held, info = watch_lock_info(path)
+        if action == 'stop':
+            if not path.exists():
+                print('No watcher recorded.')
+                return
+            if not info.get('managed'):
+                if held:
+                    raise CWError('Foreground watcher: interrupt its process to stop it.')
+            else:
+                tid = info['tid']
+                try:
+                    actual = terminal(hc('get', tid, '--json'))
+                except HCError as exc:
+                    if exc.error.get('kind') != 'not_found' or held:
+                        raise
+                else:
+                    if (actual.get('address') != tid or actual.get('name') != info['name']
+                            or actual.get('created_ms') != info['created_ms']
+                            or actual.get('cwd') != str(root)
+                            or (actual.get('labels') or {}).get('cowork.watch') != info['managed']
+                            or actual.get('argv') != info['argv']):
+                        raise CWError('Recorded watcher identity changed; inspect before stopping.')
+                    if actual.get('state') == 'live':
+                        hc('kill', tid, '--json')
+                    hc('rm', tid, '--json')
+            if path.exists():
+                with watch_lease(path, 'Watcher is still shutting down.'):
+                    pass
+            print('Watcher stopped.')
+            return
+        if held:
+            print(f'Watcher already running: {info.get("name", "starting")} ({info.get("tid", "-")})')
+            return
+        caller = os.environ.get('HC_TERMINAL_ID')
+        if not caller:
+            raise CWError('A Herdr terminal is required for cw watch start.')
+        caller_info = terminal(hc('get', caller, '--json')) if caller_info is None else caller_info
+        space = (caller_info.get('labels') or {}).get('herdr.space')
+        tag = os.urandom(16).hex()
+        for attempt in range(9):
+            name = choose_name(root, 'cowork-watch', terminals(hc('ls', '--json')))
+            try:
+                result = terminal(hc('run', '--bg', '--no-parent', '--name', name, '--cwd', str(root),
+                                     '--label', f'cowork.watch={tag}', *(['--label', f'herdr.space={space}'] if space else []),
+                                     '--json', '--', *watcher_command(root, notify_only)))
+                break
+            except HCError as exc:
+                if exc.error.get('kind') != 'name_taken' or attempt == 8:
+                    raise
+        tid = result['address']
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            held, owner = watch_lock_info(path)
+            if held and owner.get('tid'):
+                print(f'Watcher: {owner["name"]} ({owner["tid"]})')
+                return
+            time.sleep(0.05)
+        raise CWError(f'Watcher {name} ({tid}) did not register; inspect hc read {tid}.')
+    finally:
+        os.close(directory)
+
+
+async def watch_hc(*args, raw=False):
+    child = await asyncio.create_subprocess_exec('hc', *args, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        out, err = await asyncio.wait_for(child.communicate(), 70 if args[0] == 'send' else 5)
+    finally:
+        if child.returncode is None:
+            try:
+                child.kill()
+            except ProcessLookupError:
+                pass
+            await child.wait()
+    if child.returncode:
+        raise CWError(f'hc {args[0]} failed ({child.returncode}): {(err or out).decode().strip()}')
+    return out.decode() if raw else json.loads(out)
+
+
+def runtime_cw_keys(root, screen, status):
+    # Require the active permission menu in full. Earlier terminal output can contain
+    # copied dialogs, arbitrary command text, or a different selection.
+    lines, _ = approval_menu(screen, 'agy')
+    if lines.count('Requesting permission for:') != 1 or lines.count('Run this command?') != 1:
+        return None
+    active = [line for line in lines[lines.index('Requesting permission for:'):] if line]
+    if len(active) < 7 or active[2] != 'Run this command?':
+        return None
+    command = active[1]
+    # Permit plain words and quoted literal arguments, never shell expansion.
+    word = r"""(?:[a-zA-Z0-9_./@%+:,=~-]+|'[^'\x00-\x1f]*'|"[^"\x00-\x1f`$!\\]*")"""
+    if not re.fullmatch(r'cowork/cw(?: +' + word + r')+', command):
+        return None
+    if status.get('msg') != f'Approve Bash: {command}':
+        return None
+    choices = ["Yes, run command", "Yes, and always allow in this conversation for commands that start with 'cowork/cw'",
+               "Yes, and always allow for commands that start with 'cowork/cw' (Persist to settings.json)", "No, cancel"]
+    _, options = approval_menu('\n'.join(active), 'agy')
+    if [label for _, label in options] != choices:
+        return None
+    # Anchor the four numbered options immediately below the question.
+    if any(not re.fullmatch(r'[>❯›●◉→*]?\s*' + str(i) + r'\.\s+' + re.escape(label), active[2+i])
+           for i, label in enumerate(choices, 1)):
+        return None
+    return approval_keys(root, '\n'.join(active), 'agy', require_selected=True)
+
+
+class WatchEvents:
+    def __init__(self, root, notify_only):
+        self.root = root
+        self.notify_only = notify_only
+        self.facts = {}
+        self.episodes = {}
+        self.jobs = set()
+        self.record_paths = {}
+        self.refresh_after = 0
+        self.seq = -1
+        self.heartbeat = False
+
+    def forget(self, tid):
+        self.facts.pop(tid, None)
+        episode = self.episodes.pop(tid, None)
+        if episode:
+            episode[1].cancel()
+
+    def update(self, tid, facts):
+        self.facts[tid] = facts
+        reason = (facts.get('status') or {}).get('state')
+        if facts.get('state') == 'finished':
+            reason = 'finished' if facts.get('reason') not in ('killed', 'server_stop') else None
+        previous = self.episodes.get(tid)
+        if previous and previous[0] != reason:
+            previous[1].cancel()
+            del self.episodes[tid]
+        if reason in ('blocked', 'finished', 'error') and tid not in self.episodes:
+            job = asyncio.create_task(self.handle(tid, reason))
+            self.episodes[tid] = reason, job
+            self.jobs.add(job)
+            job.add_done_callback(self.jobs.discard)
+
+    def receive(self, obj):
+        method = obj.get('method')
+        p = obj.get('params', {})
+        if method == 'heartbeat':
+            if not self.heartbeat:
+                print('Watcher received heartbeat.', flush=True)
+                self.heartbeat = True
+            return
+        if method == 'missed' or (method is None and 'terminals' in obj):
+            snapshot = p if method else obj
+            fresh = {t['address']: t for t in snapshot['terminals']}
+            self.seq = snapshot['seq']
+            for tid in self.facts.keys() - fresh.keys():
+                self.forget(tid)
+            for tid, facts in fresh.items():
+                self.update(tid, facts)
+            print(f'Watcher received {method or "initial"} snapshot ({len(fresh)} terminals).', flush=True)
+            return
+        kind = p.get('type')
+        if method != 'event' or kind not in ('created', 'restarted', 'status', 'finished', 'lost', 'removed'):
+            return
+        if p['seq'] <= self.seq:
+            return
+        self.seq = p['seq']
+        tid, data = p['terminal'], p.get('data') or {}
+        if kind == 'removed':
+            self.forget(tid)
+            return
+        facts = {**self.facts.get(tid, {}), **data}
+        if kind in ('finished', 'lost'):
+            facts['state'] = 'finished'
+        elif kind in ('created', 'restarted'):
+            facts['state'] = data.get('state', 'live')
+        self.update(tid, facts)
+
+    def record_path(self, tid, name):
+        if time.monotonic() >= self.refresh_after:
+            records = {}
+            for path in task_paths(self.root):
+                try:
+                    _, _, values = load_task(self.root, path)
+                except (CWError, OSError, ValueError) as exc:
+                    print(f'Watcher skipped record {path}: {exc}', flush=True)
+                    continue
+                assigned = task_terminal(values)
+                if assigned != '-' and values['status'] != 'closed':
+                    # Ambiguous ownership cannot select a coordinator for this terminal.
+                    records[assigned] = path if assigned not in records else None
+            self.record_paths = records
+            self.refresh_after = time.monotonic() + 1
+        matches = {self.record_paths[key] for key in (tid, name) if key in self.record_paths}
+        return matches.pop() if len(matches) == 1 else None
+
+    async def handle(self, tid, reason):
+        await asyncio.sleep(2.5 if reason == 'blocked' else 1.5)
+        path = None
+        attempted = set()
+        while True:
+            try:
+                info = self.facts[tid]
+                name = info.get('name', '')
+                if name and watch_lock_info(startup_marker(self.root, name))[0]:
+                    await asyncio.sleep(1)
+                    continue
+                if path is None:
+                    path = self.record_path(tid, name)
+                if path is None:
+                    return
+                _, text, values = load_task(self.root, path)
+                seat = values['seat']
+                if (task_terminal(values) not in (tid, name) or values['status'] == 'closed'
+                        or seat in ('coordinator', 'coordinator-alt', 'discussion')):
+                    return
+                if reason != 'blocked' and (values['status'] != 'running' or unresolved_reports(text, unread=True)):
+                    return
+                rows = coordinator_rows(self.root)
+                dest = rows.get(resolved_project(self.root, path, values), rows['*'])[0]
+                if tid in {row[0] for row in rows.values()}:
+                    return
+                life = {**get_seat(self.root, seat), **agent_override(values.get('agent', '-'))}['life']
+                if dest == '-' or (life == 'short' and info.get('parent') == dest and info.get('notify', True)):
+                    await asyncio.sleep(5)
+                    continue
+                live = terminal(await watch_hc('get', tid, '--json'))
+                live_name = live.get('name')
+                if live.get('address') != tid or values.get('terminal') not in (tid, live_name, f'{live_name} ({tid})'):
+                    return
+                status = live.get('status') or {}
+                if reason == 'finished':
+                    if live.get('state') != 'finished' or live.get('reason') in ('killed', 'server_stop'):
+                        return
+                elif live.get('state') != 'live' or status.get('state') != reason:
+                    return
+                if (reason == 'blocked' and not self.notify_only and status.get('app') == 'antigravity'
+                        and status.get('kind') == 'permission'):
+                    screen = await watch_hc('read', tid, '--lines', '0', raw=True)
+                    keys = runtime_cw_keys(self.root, screen, status)
+                    worktree = values.get('worktree', '-')
+                    expected_cwd = inside(self.root, worktree) if worktree != '-' else self.root
+                    if keys and screen not in attempted:
+                        navigation = keys[:-1]
+                        for batch in filter(None, (navigation, ['enter'])):
+                            if navigation and batch == ['enter']:
+                                screen = await watch_hc('read', tid, '--lines', '0', raw=True)
+                                keys = runtime_cw_keys(self.root, screen, status)
+                            current = terminal(await watch_hc('get', tid, '--json'))
+                            if current.get('state') != 'live' or (current.get('status') or {}).get('state') != 'blocked':
+                                return
+                            cwd = (current.get('foreground') or {}).get('cwd', current.get('cwd'))
+                            if current.get('status') != status or cwd != str(expected_cwd):
+                                break
+                            if batch == ['enter'] and (keys != ['enter'] or screen in attempted):
+                                break
+                            attempted.add(screen)
+                            await watch_hc('keys', tid, *batch, '--json')
+                        else:
+                            print(f'Answered {tid} cowork/cw permission dialog.', flush=True)
+                            await asyncio.sleep(2.5)
+                            continue  # A still-blocked command after Enter needs a coordinator.
+                if coordinator_address(self.root, path)[0] != dest:
+                    continue  # A handover during inspection must also re-evaluate parent suppression.
+                desc = {'blocked': 'is blocked on a prompt', 'error': 'reported an error', 'finished': 'exited'}[reason]
+                note = f'[cw watch] {tid} ({task_identity(self.root, path)}) {desc}; hc read {tid} and answer per skill cowork.'
+                await watch_hc('send', dest, note, '--json')
+                print(f'Notified {dest}: {note}', flush=True)
+                return
+            except (CWError, OSError, ValueError, asyncio.TimeoutError) as exc:
+                print(f'Watcher retry for {tid}: {exc}', flush=True)
+                await asyncio.sleep(3)
+
+    async def follow(self):
+        delay = 1
+        while True:
+            child = None
+            try:
+                child = await asyncio.create_subprocess_exec('hc', 'events', '--json', stdout=subprocess.PIPE,
+                                                             limit=16 * 1024 * 1024)
+                while raw := await child.stdout.readline():
+                    obj = json.loads(raw)
+                    self.receive(obj)
+                    if obj.get('method') == 'heartbeat':
+                        delay = 1
+            except (OSError, ValueError, KeyError) as exc:
+                print(f'Watcher event stream: {exc}', flush=True)
+            finally:
+                if child and child.returncode is None:
+                    try:
+                        child.terminate()
+                    except ProcessLookupError:
+                        pass
+                    await child.communicate()
+            print(f'Watcher reconnecting in {delay}s.', flush=True)
+            await asyncio.sleep(delay)
+            delay = min(10, delay * 2)
+
+
+async def watch_foreground(root, notify_only):
+    path = inside(root, 'cowork') / '.watch.lock'
+    with watch_lease(path, 'A watcher already holds this project lock.') as lock:
+        tid = os.environ.get('HC_TERMINAL_ID')
+        current = terminal(hc('get', tid, '--json')) if tid else {}
+        labels = current.get('labels') or {}
+        argv = current.get('argv')
+        info = dict(tid=tid, pid=os.getpid(), name=current.get('name') or 'foreground',
+                    space=labels.get('herdr.space'), started=dt.datetime.now(dt.timezone.utc).isoformat(),
+                    created_ms=current.get('created_ms'), argv=argv if argv == watcher_command(root, notify_only) else None,
+                    managed=labels.get('cowork.watch') if argv == watcher_command(root, notify_only) else None)
+        lock.seek(0)
+        lock.truncate()
+        json.dump(info, lock)
+        lock.flush()
+        watcher = WatchEvents(root, notify_only)
+        loop, task = asyncio.get_running_loop(), asyncio.current_task()
+        for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+            loop.add_signal_handler(sig, task.cancel)
+        try:
+            await watcher.follow()
+        except asyncio.CancelledError:
+            pass
+        finally:
+            pending = list(watcher.jobs)
+            for job in pending:
+                job.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
+            for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+                loop.remove_signal_handler(sig)
 
 
 def task_terminal(values):
@@ -2289,9 +2502,8 @@ def close_terminal(root, path, original, updated, values, args):
 def read_git(root, *args, return_code=False):
     """Optional, read-only Git queries shared by the advisory checks."""
     try:
-        result = subprocess.run(['git', '--no-optional-locks', '-C', str(root), *args],
-                                text=True, errors='surrogateescape', capture_output=True)
-        return result.returncode if return_code else (result.stdout if result.returncode == 0 else None)
+        result = subprocess.run(['git', '--no-optional-locks', '-C', str(root), *args], capture_output=True)
+        return result.returncode if return_code else (os.fsdecode(result.stdout) if result.returncode == 0 else None)
     except OSError:
         return None
 
@@ -2301,6 +2513,16 @@ def git_worktrees(root):
     # NUL records preserve paths containing whitespace, quotes or newlines.
     return [dict(field.partition(' ')[::2] for field in block.split('\0'))
             for block in output.rstrip('\0').split('\0\0') if block]
+
+
+def git_status_entries(output):
+    """Porcelain v1 -z puts the destination first and the rename/copy source in the next field."""
+    fields = iter(output.split('\0'))
+    for field in fields:
+        if field:
+            status = field[:2]
+            source = next(fields) if 'R' in status or 'C' in status else None
+            yield status, field[3:], source
 
 
 def git_hygiene(root, dirty=False):
@@ -2356,12 +2578,7 @@ def git_hygiene(root, dirty=False):
                 if output is None:
                     detail = 'uncommitted=unknown'
                 else:
-                    entries, count, pos = output.rstrip('\0').split('\0') if output else [], 0, 0
-                    while pos < len(entries):
-                        # Renames/copies contain a second pathname, not a second change.
-                        pos += 2 if 'R' in entries[pos][:2] or 'C' in entries[pos][:2] else 1
-                        count += 1
-                    detail = f'uncommitted={count}'
+                    detail = f'uncommitted={sum(1 for _ in git_status_entries(output))}'
             items.append(('worktree', str(path), labels, detail))
     branches = read_git(root, 'for-each-ref', '--format=%(refname)%00%(committerdate:unix)', 'refs/heads/')
     if trunk and branches:
@@ -2526,7 +2743,12 @@ def collect_status(root, for_handover=False):
 
 
 def status(root):
-    for title, rows in collect_status(root).items():
+    board = collect_status(root)
+    path = inside(root, 'cowork') / '.watch.lock'
+    if path.exists():
+        held, owner = watch_lock_info(path)
+        board['Details'].append(f'watcher: {"running" if held else "stopped"} {owner.get("name", "-")} ({owner.get("tid") or "-"})')
+    for title, rows in board.items():
         if rows or title == 'Details':
             print(f'{title}:', *rows, sep='\n')
 
@@ -2549,7 +2771,7 @@ def resource_lock(root, args):
         guard_default_coordinator(root)
     if args.action in ('next', 'take') or (args.action == 'release' and args.force):
         guard_coordinator_identity(root)
-    task_name(args.resource)
+    task_name(args.resource, 'Resource')
     sender, _, values = load_task(root, own_task(root))
     caller = task_identity(root, sender)
     coordinator = values['seat'] in ('coordinator', 'coordinator-alt') and values['kind'] == 'seat'
@@ -2790,7 +3012,40 @@ def outgoing_record(root, rows, caller, reference):
     return candidates[0]
 
 
-def handover_pack(root, outgoing, rows):
+def print_handover_git(root):
+    changes = read_git(root, 'status', '--porcelain=v1', '-z', '--untracked-files=normal')
+    if changes is None:
+        print('Git status unavailable.')
+        return
+    if not changes:
+        print('Clean.')
+        return
+
+    def display(path):
+        return path if path.isprintable() and '"' not in path and '\\' not in path else json.dumps(path)
+
+    untracked = {}
+    for status, path, source in git_status_entries(changes):
+        if status == '??':
+            folder, slash, _ = path.partition('/')
+            untracked.setdefault(folder + slash, []).append(path)
+        else:
+            change = f'{display(source)} -> {display(path)}' if source is not None else display(path)
+            print(f'{status} {change}')
+
+    root_files = 0
+    for group, paths in sorted(untracked.items()):
+        if not group.endswith('/'):
+            root_files += 1
+            if root_files > 10:
+                continue
+        entry = display(paths[0]) if len(paths) == 1 else f'{display(group)} ({len(paths)} entries)'
+        print(f'?? {entry}')
+    if root_files > 10:
+        print(f'... {root_files - 10} more')
+
+
+def handover_pack(root, outgoing, rows, screen_lines=40):
     path, text, values = outgoing
     print('Rows:')
     print(coordinator_text(rows), end='')
@@ -2798,7 +3053,12 @@ def handover_pack(root, outgoing, rows):
     # Match the entire sections, including blank lines and Markdown indentation.
     for heading in ('State', 'Handover'):
         match = re.search(rf'^## {heading}[ \t]*\r?\n.*?(?=^## |\Z)', text, re.M | re.S)
-        print(match[0] if match else f'## {heading}\n', end='')
+        contents = match[0] if match else f'## {heading}\n'
+        if heading == 'Handover':
+            contents = re.sub(r'^- (?:(?:Read outgoing coordinator record|Launch prompt):[^\n]*|'
+                              rf'Reason: (?:context|tokens|adopt|project {TASK_RE.pattern}))(?:\r?\n|\Z)',
+                              '', contents, flags=re.M)
+        print(contents, end='')
     print('\nBoard:')
     try:
         board = collect_status(root, for_handover=True)
@@ -2821,22 +3081,7 @@ def handover_pack(root, outgoing, rows):
         decisions = [line for line in section(body, 'Decisions').splitlines() if line.strip()]
         print('Decisions:', *(decisions[-5:] or ['-']), sep='\n')
     print('\nGit:')
-    changes = read_git(root, 'status', '--porcelain', '--untracked-files=normal')
-    if changes is None:
-        print('Git status unavailable.')
-    elif not changes:
-        print('Clean.')
-    else:
-        untracked = 0
-        for line in changes.split('\n'):
-            if line.startswith('?? '):
-                untracked += 1
-                if untracked > 10:
-                    continue
-            if line:
-                print(line)
-        if untracked > 10:
-            print(f'... {untracked - 10} more')
+    print_handover_git(root)
     tid = task_terminal(values)
     print(f'\nScreen: {tid}')
     if not os.environ.get('HC_TERMINAL_ID'):
@@ -2845,8 +3090,8 @@ def handover_pack(root, outgoing, rows):
     try:
         info = terminal(hc('get', tid, '--json'))
         if info.get('state') == 'live':
-            screen = hc('read', '--lines', '40', tid, raw=True)
-            print('\n'.join(screen.splitlines()[-40:]))
+            screen = hc('read', '--lines', str(screen_lines), tid, raw=True)
+            print('\n'.join(screen.splitlines()[-screen_lines:]))
         else:
             print(f'Terminal state: {info.get("state", "unknown")}.')
     except CWError as exc:
@@ -2947,7 +3192,7 @@ def accept_handover(root, args, caller, outgoing, scope, successor=None):
     if adopting:
         print("Closing the old coordinator terminal requires the user's consent.")
     try:
-        handover_pack(root, outgoing, handover_rows)
+        handover_pack(root, outgoing, handover_rows, screen_lines=40 if adopting else 10)
     except (CWError, OSError) as exc:
         print(f'Accepted coordinator rows; handover pack incomplete: {exc}', file=sys.stderr)
     return 0 if delivered else 1
@@ -3040,13 +3285,14 @@ def handover(root, args):
     print(prompt, flush=True)
     addr_path = inside(root, 'cowork/coordinator.addr')
     acceptance = (addr_path, held)
-    tid = launch_task(commands, root, successor, name, get_seat(root, target)['agent'], deadline,
-                      approved=approved, accept_path=acceptance, prompt=prompt)
-    try:
-        wait_ready(tid, root, get_seat(root, target)['agent'], deadline, approved, accept_path=acceptance)
-    except Blocked:
-        write(root, successor, edit_header(read(successor), {'status': 'blocked'}, successor))
-        raise
+    with watch_lease(startup_marker(root, name), 'Handover launch already in progress.'):
+        tid = launch_task(commands, root, successor, name, get_seat(root, target)['agent'], deadline,
+                          approved=approved, accept_path=acceptance, prompt=prompt)
+        try:
+            wait_ready(tid, root, get_seat(root, target)['agent'], deadline, approved, accept_path=acceptance)
+        except Blocked:
+            write(root, successor, edit_header(read(successor), {'status': 'blocked'}, successor))
+            raise
     print(f'Handover accepted: {read(addr_path).strip()}')
 
 
@@ -3151,19 +3397,26 @@ def parser():
     q.add_argument('--seat', action='append', default=[])
     q.add_argument('--upgrade', action='store_true')
     q.add_argument('--apply', action='store_true')
-    q = command('migrate-layout', 'Plan the one-time project record migration; --apply renames files')
-    q.add_argument('--apply', action='store_true')
-    q.add_argument('--keep', action='append', choices=('outputs', 'plans'), default=[])
     q = command('upgrade', 'Pull and plan a release upgrade; --apply uses the clone without pulling')
     q.add_argument('--kit', default='~/.agent-co-work', help='Release clone directory')
     q.add_argument('--apply', action='store_true')
     command('seats', 'Print the seat table')
-    q = command('seat', 'Change one seat')
-    r = q.add_subparsers(dest='action', required=True).add_parser('set')
+    q = command('seat', 'Update seats by name or model')
+    actions = q.add_subparsers(dest='action', required=True)
+    r = actions.add_parser('set', help='Update a seat or comma-separated list of seats')
     for field in ('seat', 'agent', 'model', 'effort'):
         r.add_argument(field)
     r.add_argument('life', nargs='?')
-    r.add_argument('--args', dest='extra_args', help='Extra agent CLI arguments; quote the string, use - to clear, omit to preserve')
+    args_help = 'Extra CLI arguments; use - to clear. Omit to keep on the same adapter or drop on a switch.'
+    r.add_argument('--args', dest='extra_args', help=args_help)
+    r = actions.add_parser('swap', help='Preview or apply changes to explicit rows matching an old model')
+    r.add_argument('old_model')
+    r.add_argument('model', metavar='new_model')
+    r.add_argument('--agent', choices=ADAPTERS)
+    r.add_argument('--effort')
+    r.add_argument('--args', dest='extra_args', help=args_help)
+    r.add_argument('--all', action='store_true', help='Include machine defaults and registered projects')
+    r.add_argument('--apply', action='store_true')
     q = command('new', 'Create a daily task record')
     q.add_argument('task')
     q.add_argument('--seat', required=True)
@@ -3203,6 +3456,9 @@ def parser():
     q.add_argument('taskfile')
     q = command('approve', 'Answer a recognized project trust or cowork/cw permission prompt')
     q.add_argument('terminal')
+    q = command('watch', 'Watch Herdr for blocked seats and unexpected exits')
+    q.add_argument('action', choices=('start', 'stop'), nargs='?')
+    q.add_argument('--notify-only', action='store_true', help='Send notifications without answering any prompt')
     command('status', 'Show active task terminals and problems')
     q = command('report', 'Send a conclusion; path to the coordinator')
     q.add_argument('text')
@@ -3229,32 +3485,20 @@ def main():
     try:
         root = root_for(args)
         cmd = args.command
-        if legacy_layout(root) and cmd not in ('migrate-layout', 'upgrade') and not (cmd == 'init' and args.upgrade):
-            raise CWError('Legacy record layout; run cowork/cw migrate-layout.')
-        if inside(root, 'cowork/projects/MIGRATING.json').exists() and cmd != 'migrate-layout':
-            raise CWError('Incomplete migration; run cowork/cw migrate-layout --apply.')
-        if cmd in ('upgrade', 'migrate-layout', 'seat', 'index', 'lessons') or (cmd == 'init' and args.upgrade):
+        if legacy_layout(root):
+            raise CWError('Legacy record layout: upgrade to kit 387c9e8 first and run its cowork/cw migrate-layout.')
+        if cmd in ('upgrade', 'seat', 'index', 'lessons') or (cmd == 'init' and args.upgrade):
             guard_default_coordinator(root)
         if cmd == 'init':
             init(root, args)
-        elif cmd == 'migrate-layout':
-            migrate_layout(root, args.apply, args.keep)
         elif cmd == 'upgrade':
             return upgrade(root, args)
         elif cmd == 'seats':
             print(read(inside(root, 'cowork/seats.tsv')), end='')
         elif cmd == 'seat':
-            guard_coordinator_identity(root)
-            path = inside(root, 'cowork/seats.tsv')
-            old = read(path)
-            row = get_seat(root, args.seat)
-            life = args.life or row['life']
-            extra_args = row['args'] if args.extra_args is None else args.extra_args
-            new = replace_seat(old, args.seat, args.agent, args.model, args.effort, life, extra_args)
-            task = own_task(root)
-            state = state_append(read(task), f'seat {args.seat}: {args.agent} {args.model} {args.effort} {life} args={shlex.quote(extra_args or "-")}')
-            write(root, path, new)
-            write(root, task, state)
+            if args.action == 'swap' and args.all:
+                return swap_all(root, args)
+            project_seat_change(root, args, apply=args.action == 'set' or args.apply)
         elif cmd == 'new':
             guard_coordinator_identity(root)
             if os.environ.get('COWORK_SEAT') not in (None, '', 'coordinator', 'coordinator-alt'):
@@ -3262,12 +3506,14 @@ def main():
             task_name(args.task)
             if args.parent:
                 task_name(args.parent)
-            get_seat(root, args.seat)
-            if args.project != '-':
-                validate_project(root, args.project)
+            seat = {**get_seat(root, args.seat), **agent_override(args.agent)}
+            project = '-' if args.project == '_misc' else args.project
+            mode = validate_project(root, project) if project != '-' else None
             kind = args.kind or KINDS[args.size]
-            path = new_task_path(root, args.task, args.project, args.parent, kind)
-            text = new_text(args.task, kind, args.parent, args.seat, args.project, args.line)
+            path = new_task_path(root, args.task, project, args.parent, kind)
+            if kind == 'task' and mode is None and path.parent.parent.name != '_misc':
+                mode = validate_project(root, path.parent.parent.name)
+            text = new_text(args.task, kind, args.parent, args.seat, project, args.line)
             text = edit_header(text, {'agent': args.agent, 'args': args.args}, path)
             if args.worktree:
                 git_check = subprocess.run(['git', 'rev-parse', '--is-inside-work-tree'], cwd=root, text=True, capture_output=True)
@@ -3283,6 +3529,11 @@ def main():
                 text = edit_header(text, {'worktree': relative}, path)
             write(root, path, text)
             print(path.relative_to(root))
+            role = ': ' + SEAT_ROLES[args.seat] if args.seat in SEAT_ROLES else ''
+            override = ' (task override)' if args.agent != '-' else ''
+            print(f'seat {args.seat}{role} -> {seat_config(seat)}{override}', file=sys.stderr)
+            if kind == 'task' and mode:
+                print(f'advisor: {mode}', file=sys.stderr)
         elif cmd == 'project':
             new_project(root, args.name)
         elif cmd == 'lock':
@@ -3313,6 +3564,11 @@ def main():
             check(root, args)
         elif cmd == 'approve':
             approve(root, args.terminal)
+        elif cmd == 'watch':
+            if args.action:
+                manage_watch(root, args.action, args.notify_only)
+            else:
+                asyncio.run(watch_foreground(root, args.notify_only))
         elif cmd == 'status':
             status(root)
         elif cmd == 'report':

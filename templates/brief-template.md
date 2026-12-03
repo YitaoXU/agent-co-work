@@ -34,7 +34,7 @@ List conditions whose outcome changes a conclusion or what runs next. At a stop,
 ## Outputs
 
 List exact paths of all files this task writes, including records and durable evidence (default `output/<project>/<yyyymmdd>/<task>/`, subject to the AGENTS.md layout). These exact Brief paths take precedence over defaults; preserve existing citations.
-Briefs for `worker-light` and `worker-text` name every file to touch and show an example of the expected output.
+A `worker-light` Brief names every file to touch. A `worker-text` Brief names the sources, target deliverable and audience. Include an example when the output format is unclear.
 
 ## Completion summary
 

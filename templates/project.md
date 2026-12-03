@@ -1,5 +1,6 @@
 ---
 project: {project}
+advisor: ask              # ask | always | auto | off
 status: active           # active | closed
 ---
 <!-- Archive older decisions to history.md in this folder. -->
@@ -9,8 +10,8 @@ status: active           # active | closed
 ## Plan
 <!-- New plans: docs/plans/{project}/ (follow any AGENTS.md layout); move closed rows to history.md at milestones. -->
 
-| # | Task | Status | Summary / next |
-|---|---|---|---|
+| # | Task | Seat | Status | Summary / next |
+|---|---|---|---|---|
 
 ## Resources
 ## Decisions

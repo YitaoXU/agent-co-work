@@ -182,6 +182,7 @@ class CWTests(unittest.TestCase):
         self.config.write_text('{}')
         self.env = {k: v for k, v in os.environ.items() if not k.startswith(('HC_', 'COWORK_', 'ANTIGRAVITY_', 'HERDR_APP_'))}
         self.env.update(PATH=str(fake_dir) + os.pathsep + os.environ.get('PATH', ''),
+                        COWORK_NO_WATCH='1', COWORK_CONFIG_DIR=str(self.work / 'machine config'),
                         FAKE_LOG=str(self.log), FAKE_CONFIG=str(self.config), FAKE_PROJECT=str(self.root),
                         TMPDIR=str(SCRATCH), PYTHONDONTWRITEBYTECODE='1',
                         GIT_CEILING_DIRECTORIES=str(self.work))
@@ -303,7 +304,7 @@ class CWTests(unittest.TestCase):
 
     def test_help_lists_commands(self):
         output = self.cw('--help').stdout
-        for command in ('init', 'upgrade', 'seats', 'seat', 'new', 'set', 'start', 'approve', 'check', 'status', 'report', 'ack', 'handover', 'index', 'lessons', 'lint'):
+        for command in ('init', 'upgrade', 'seats', 'seat', 'new', 'set', 'start', 'approve', 'check', 'watch', 'status', 'report', 'ack', 'handover', 'index', 'lessons', 'lint'):
             self.assertIn(command, output)
 
     def test_readme_links_to_core_task_loop_rules(self):
@@ -644,8 +645,10 @@ class CWTests(unittest.TestCase):
         self.assertEqual(sum(a != b for a, b in zip(before, table.read_text().splitlines())), 1)
         self.assertIn('# personal comment', table.read_text())
         self.assertEqual(self.module().get_seat(self.root, 'worker-light')['args'], extra)
-        self.cw('seat', 'set', 'worker-light', 'agy', 'other', 'xhigh', env=own)
-        self.assertEqual(self.module().get_seat(self.root, 'worker-light')['args'], extra)
+        result = self.cw('seat', 'set', 'worker-light', 'agy', 'other', 'xhigh', env=own)
+        self.assertIn('dropped args', result.stdout)
+        self.assertIn(extra, result.stdout)
+        self.assertEqual(self.module().get_seat(self.root, 'worker-light')['args'], '-')
         self.assertIn('args=', task.read_text())
         self.cw('seat', 'set', 'worker-light', 'agy', 'other', 'xhigh', '--args=-', env=own)
         self.assertEqual(self.module().get_seat(self.root, 'worker-light')['args'], '-')
@@ -952,7 +955,7 @@ class CWTests(unittest.TestCase):
                             self.assertNotIn('hc keys', preview)
                             self.assertNotIn('Reply with the single word', preview)
                         self.assertNotIn('hc send ' + name + " '/rename", preview)
-                        self.assertIn('Read skill cowork', calls[-1][2])
+                        self.assertIn('Load skill cowork (skill tool if present, else read .agents/skills/cowork/SKILL.md)', calls[-1][2])
                     elif agent == 'claude':
                         self.assertEqual(payload[4:11], ['claude', '-n', name, '--model', 'test-model', '--effort', 'high'])
                     self.assertIn(f'terminal: {name} (t42)', p.read_text())

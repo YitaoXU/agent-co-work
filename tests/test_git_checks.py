@@ -31,7 +31,7 @@ class GitChecks(unittest.TestCase):
         self.env.update(GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull,
                         GIT_AUTHOR_NAME='Test', GIT_AUTHOR_EMAIL='fixture@localhost',
                         GIT_COMMITTER_NAME='Test', GIT_COMMITTER_EMAIL='fixture@localhost',
-                        PYTHONDONTWRITEBYTECODE='1')
+                        PYTHONDONTWRITEBYTECODE='1', COWORK_CONFIG_DIR=str(self.root.parent / 'machine config'))
         self.cw('init', '--apply')
 
     def cw(self, *args, env=None):

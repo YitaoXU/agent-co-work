@@ -285,61 +285,6 @@ class KitVersionTests(unittest.TestCase):
         self.assertIn('pull --ff-only failed', result.stderr)
         self.assertEqual(before, self.snapshot())
 
-    def test_upgrade_legacy_layout_prints_next_step_without_moving_records(self):
-        self.kit_cw('init', '--apply')
-        current = self.root / f'cowork/projects/_misc/{test_cw.DAY}/coordinator.md'
-        legacy = self.root / f'cowork/{test_cw.DAY}/coordinator.md'
-        legacy.parent.mkdir()
-        current.rename(legacy)
-        before = legacy.read_bytes()
-        result = self.cw('upgrade', '--kit', self.kit, '--apply', script=self.root / 'cowork/cw')
-        self.assertTrue(result.stdout.endswith('Next: cowork/cw migrate-layout\n'))
-        self.assertEqual(result.stdout.count('Next: cowork/cw migrate-layout'), 1)
-        self.assertNotIn('Caps OK.', result.stdout)
-        self.assertEqual(before, legacy.read_bytes())
-        self.assertFalse(current.exists())
-
-    def test_legacy_upgrade_refuses_all_active_assigned_records_without_changes(self):
-        self.kit_cw('init', '--apply')
-        current = self.root / f'cowork/projects/_misc/{test_cw.DAY}/coordinator.md'
-        legacy = self.root / f'cowork/{test_cw.DAY}/coordinator.md'
-        legacy.parent.mkdir()
-        current.rename(legacy)
-        template = legacy.read_text()
-        records = []
-        for kind in ('task', 'step'):
-            for status in ('running', 'blocked'):
-                name = kind + '-' + status
-                # Include both legacy and new folders in the guarded install.
-                record = (legacy.parent / (name + '.md') if kind == 'task'
-                          else current.parent / (test_cw.DAY + '-' + name + '.md'))
-                record.write_text(template.replace('task: coordinator', 'task: ' + name)
-                                  .replace('kind: seat', 'kind: ' + kind)
-                                  .replace('status: running', 'status: ' + status)
-                                  .replace('terminal: -', 'terminal: worker (t2)'))
-                records.append(record)
-        before = self.snapshot()
-        def kit_snapshot():
-            return {p.relative_to(self.kit): p.read_bytes() for p in self.kit.rglob('*') if p.is_file()}
-        before_kit = kit_snapshot()
-        for flags in ((), ('--apply',)):
-            for command, script in ((('upgrade', '--kit', self.kit), self.root / 'cowork/cw'),
-                                    (('init', '--upgrade'), self.kit / 'bin/cw')):
-                result = self.cw(*command, *flags, script=script, code=1)
-                self.assertIn('finish or close', result.stderr)
-                for record in records:
-                    self.assertIn(record.relative_to(self.root).as_posix(), result.stderr)
-                self.assertEqual(before, self.snapshot())
-                self.assertEqual(before_kit, kit_snapshot())
-        # Assigned seats, closed tasks and unassigned running tasks are allowed.
-        legacy.write_text(template.replace('terminal: -', 'terminal: coordinator (t1)'))
-        for record in records:
-            text = record.read_text()
-            record.write_text(text.replace('terminal: worker (t2)', 'terminal: -') if 'running' in record.name
-                              else text.replace('status: blocked', 'status: closed'))
-        result = self.cw('upgrade', '--kit', self.kit, '--apply', script=self.root / 'cowork/cw')
-        self.assertTrue(result.stdout.endswith('Next: cowork/cw migrate-layout\n'))
-
     def test_upgrade_requires_both_install_files_and_skips_lint_after_init_failure(self):
         for flags in ((), ('--apply',)):
             result = self.cw('--root', self.root, 'upgrade', '--kit', self.kit, *flags, code=1)
