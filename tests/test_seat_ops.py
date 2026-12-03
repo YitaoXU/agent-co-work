@@ -8,10 +8,11 @@ import unittest
 from unittest import mock
 
 import test_cw
+from cwlib import cli as cli_module, seats
 
 
 class SeatOpsTests(unittest.TestCase):
-    for name in ('setUp', 'cw', 'install', 'calls', 'clear_calls', 'configure', 'snapshot', 'module'):
+    for name in ('setUp', 'cw', 'install', 'calls', 'clear_calls', 'configure', 'snapshot'):
         locals()[name] = getattr(test_cw.CWTests, name)
 
     def test_set_validates_whole_list_and_reports_inherited_running_records(self):
@@ -35,7 +36,7 @@ class SeatOpsTests(unittest.TestCase):
         self.assertNotIn('/closed1 (', out)
         self.assertIn('dropped args: --beta', out)
         self.assertIn('# keep a', table.read_text())
-        rows = self.module().seats(self.root)
+        rows = seats.seats(self.root)
         self.assertEqual([(row['life'], row['args']) for row in rows.values()], [('short', '--alpha'), ('long', '-')])
         caller = self.root / f'cowork/projects/_misc/{test_cw.DAY}/coordinator.md'
         self.assertEqual(caller.read_text().count('- seat a:'), 1)
@@ -52,7 +53,7 @@ class SeatOpsTests(unittest.TestCase):
         self.assertIn('agy new low short', preview.stdout)
         self.assertEqual(before, self.snapshot())
         self.cw(*args, '--apply')
-        rows = self.module().seats(self.root)
+        rows = seats.seats(self.root)
         self.assertEqual(set(rows), {'a', 'b'})
         self.assertEqual(rows['a']['args'], '--label "two words"')
         self.assertEqual(rows['b']['model'], 'custom')
@@ -60,7 +61,7 @@ class SeatOpsTests(unittest.TestCase):
         self.assertEqual(self.cw(*args, '--apply').stdout, 'No seats match model old; nothing to do.\n')
         self.assertEqual(after, self.snapshot())
         self.cw('seat', 'swap', 'new', 'newer', '--apply')
-        self.assertEqual(self.module().seats(self.root)['a']['args'], '--label "two words"')
+        self.assertEqual(seats.seats(self.root)['a']['args'], '--label "two words"')
 
     def test_machine_seed_registration_and_upgrade_drift(self):
         config = Path(self.env['COWORK_CONFIG_DIR'])
@@ -127,7 +128,7 @@ class SeatOpsTests(unittest.TestCase):
         extra = '--label "two words"'
         out = self.cw(*args, '--args=' + extra, '--apply').stdout
         self.assertEqual(shlex.split(machine.read_text()), ['a', 'agy', 'next', 'high', 'long'])
-        self.assertEqual(self.module().seats(self.root)['a']['args'], extra)
+        self.assertEqual(seats.seats(self.root)['a']['args'], extra)
         sends = [call for call in self.calls() if call[0] == 'send']
         self.assertEqual(len(sends), 1)
         self.assertEqual(sends[0][1], 't2')
@@ -160,19 +161,18 @@ class SeatOpsTests(unittest.TestCase):
                 self.assertIn(command, self.cw(*args, '--apply').stdout)
                 self.assertFalse(any(call[0] == 'send' for call in self.calls()))
 
-        cli = self.module()
-        apply_args = cli.parser().parse_args([*args, '--apply'])
+        apply_args = cli_module.parser().parse_args([*args, '--apply'])
         self.configure(get={'t81': {**valid, 'argv': ['codex'], 'env': {'COWORK_ROOT': str(peer)}}})
         self.clear_calls()
-        inspect = cli.project_seat_change
+        inspect = seats.project_seat_change
 
         def handover(project, *args, **kwargs):
             if project == self.root:
                 address.write_text('* t81 successor\n')
             return inspect(project, *args, **kwargs)
 
-        with mock.patch.object(cli, 'project_seat_change', side_effect=handover), redirect_stdout(StringIO()) as out:
-            self.assertEqual(cli.swap_all(self.root, apply_args), 0)
+        with mock.patch.object(seats, 'project_seat_change', side_effect=handover), redirect_stdout(StringIO()) as out:
+            self.assertEqual(seats.swap_all(self.root, apply_args), 0)
         self.assertIn(f'{peer}: * coordinator t81 review-coordinator (live)', out.getvalue())
         self.assertIn(command, out.getvalue())
         self.assertFalse(any(call[0] == 'send' for call in self.calls()))

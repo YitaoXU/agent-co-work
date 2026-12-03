@@ -2,6 +2,7 @@
 from unittest import TestCase, mock
 
 import test_cw
+from cwlib import records
 
 
 UPDATE = ('  Update available · 0.172.0 → 0.173.0\n\n'
@@ -11,7 +12,7 @@ SKIP_NOTE = '- startup: skipped codex update prompt'
 
 
 class SmallFixTests(TestCase):
-    for name in ('cw', 'configure', 'calls', 'clear_calls', 'install', 'new', 'module'):
+    for name in ('cw', 'configure', 'calls', 'clear_calls', 'install', 'new'):
         locals()[name] = getattr(test_cw.CWTests, name)
 
     def setUp(self):
@@ -20,7 +21,7 @@ class SmallFixTests(TestCase):
         with mock.patch.object(test_cw, 'SCRATCH', scratch):
             test_cw.CWTests.setUp(self)
         self.install()
-        self.cli = self.module()
+
 
     def test_board_uses_latest_non_receipt_in_both_sections(self):
         day = test_cw.DAY
@@ -37,9 +38,9 @@ class SmallFixTests(TestCase):
                                    ('running', 'running', ['older work', '15:40 checked LOCK details']),
                                    ('only-receipts', 'running', [])):
             p = self.new(name, approve=False)
-            text = self.cli.edit_header(p.read_text(), {'status': status})
+            text = records.edit_header(p.read_text(), {'status': status})
             for line in work + receipts:
-                text = self.cli.state_append(text, line)
+                text = records.state_append(text, line)
             p.write_text(text)
         output = self.cw('status').stdout
         self.assertEqual(output.split('Needs coordinator:\n')[0].splitlines(), [
@@ -68,7 +69,7 @@ class SmallFixTests(TestCase):
         self.assertEqual([c[0] for c in calls].count('send'), 1)
         self.assertEqual(calls[-1][:2], ['send', 't42'])
         self.assertIn('You are seat worker-light on task work', calls[-1][2])
-        self.assertEqual(self.cli.section(p.read_text(), 'State').splitlines().count(SKIP_NOTE), 1)
+        self.assertEqual(records.section(p.read_text(), 'State').splitlines().count(SKIP_NOTE), 1)
         self.assertIn('status: running', p.read_text())
 
     def test_codex_start_does_not_answer_unrecognized_update_prompts(self):

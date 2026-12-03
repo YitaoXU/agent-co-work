@@ -100,6 +100,7 @@ class KitVersionTests(unittest.TestCase):
         version = self.root / 'cowork/kit-version'
         version.unlink()
         (self.root / 'cowork/cw').write_text('Old installed CLI.\n')
+        shutil.rmtree(self.root / 'cowork/cwlib')
         (self.root / '.agents/skills/cowork/SKILL.md').write_text('Old installed skill.\n')
         before = self.snapshot()
         for flags in ((), ('--apply',)):
@@ -112,6 +113,9 @@ class KitVersionTests(unittest.TestCase):
         self.assertEqual(before, self.snapshot())
         self.kit_cw('init', '--upgrade', '--apply')
         self.assertEqual(version.read_text(), self.stamp)
+        self.assertIn('cowork/cwlib/__init__.py: create', plan.stdout)
+        self.cw('lint', script=self.root / 'cowork/cw')
+        self.cw('status', script=self.root / 'cowork/cw')
         self.assertIn('Portable, standard-library-only', (self.root / 'cowork/cw').read_text())
         self.assertEqual((self.root / '.agents/skills/cowork/SKILL.md').read_bytes(),
                          (self.kit / 'skills/cowork/SKILL.md').read_bytes())
@@ -218,13 +222,22 @@ class KitVersionTests(unittest.TestCase):
         installed = self.root / 'cowork/cw'
         # Only the new lint knows this marker; exercising the installed subprocess
         # distinguishes it from an in-process call to the old implementation.
-        source = self.source / 'bin/cw'
+        source = self.source / 'bin/cwlib/index.py'
         source.write_text(source.read_text().replace("print('kit: ' +", "print('new lint'); print('kit: ' +"))
-        self.git('add', 'bin/cw', cwd=self.source)
+        (source.parent / 'added.py').write_text('# New release module.\n')
+        self.git('add', 'bin/cwlib', cwd=self.source)
         self.git('-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'New lint', cwd=self.source)
         planned = self.git('rev-parse', 'HEAD', cwd=self.source)
+        package = installed.parent / 'cwlib'
+        (package / 'retired.py').write_text('# Retired module.\n')
+        cache = package / '__pycache__'
+        cache.mkdir()
+        (cache / 'retired.pyc').write_bytes(b'old cache')
         before = self.snapshot()
-        plan = self.cw('upgrade', '--kit', self.kit, script=installed)
+        plan = self.cw('upgrade', '--kit', self.kit, script=installed, env={'PYTHONDONTWRITEBYTECODE': ''})
+        for action in ('added.py: create', 'index.py: replace', 'retired.py: remove', '__pycache__: remove'):
+            self.assertIn('cowork/cwlib/' + action, plan.stdout)
+        self.assertFalse((self.kit / 'bin/cwlib/__pycache__').exists())
         self.assertIn('Upgrade kit: ' + planned, plan.stdout)
         self.assertIn('Confirm the upgrade plan', plan.stdout)
         self.assertNotIn('Confirm the seats,', plan.stdout)
@@ -236,7 +249,14 @@ class KitVersionTests(unittest.TestCase):
         self.assertIn('kit: ' + planned, applied.stdout)
         self.assertEqual(planned, self.git('rev-parse', 'HEAD'))
         after = self.snapshot()
-        for path in before.keys() - {'cowork/cw', 'cowork/kit-version'}:
+        self.assertFalse(cache.exists())
+        self.assertFalse((package / 'retired.py').exists())
+        self.assertEqual((package / 'added.py').read_bytes(), (source.parent / 'added.py').read_bytes())
+        self.assertEqual(installed.stat().st_mode & 0o777, 0o755)
+        for module in package.glob('*.py'):
+            self.assertEqual(module.stat().st_mode & 0o777, 0o644)
+        for path in before.keys() - {'cowork/cwlib/index.py', 'cowork/kit-version',
+                                     'cowork/cwlib/retired.py', 'cowork/cwlib/__pycache__/retired.pyc'}:
             self.assertEqual(before[path], after[path], path)
         self.assertEqual(self.calls(), [])
 
@@ -247,7 +267,8 @@ class KitVersionTests(unittest.TestCase):
         self.copy_assets(invalid)
         nested = self.kit / 'nested'
         self.copy_assets(nested)
-        for kit, expected in ((self.work / 'missing', 'existing release'),
+        missing = self.work / 'missing'
+        for kit, expected in ((missing, f'Release clone is missing {missing / "bin/cw"}.'),
                               (invalid, 'repository root'), (nested, 'repository root')):
             for flags in ((), ('--apply',)):
                 result = self.cw('upgrade', '--kit', kit, *flags, code=1)
@@ -258,7 +279,8 @@ class KitVersionTests(unittest.TestCase):
         original = entry.read_bytes()
         entry.unlink()
         for flags in ((), ('--apply',)):
-            self.assertIn('existing release', self.cw('upgrade', '--kit', self.kit, *flags, code=1).stderr)
+            result = self.cw('upgrade', '--kit', self.kit, *flags, code=1)
+            self.assertIn(f'Release clone is missing {entry}.', result.stderr)
         entry.write_bytes(original)
         entry.chmod(0o755)
         for name in ('cowork', 'tools/publish-kit'):
@@ -285,10 +307,27 @@ class KitVersionTests(unittest.TestCase):
         self.assertIn('pull --ff-only failed', result.stderr)
         self.assertEqual(before, self.snapshot())
 
-    def test_upgrade_requires_both_install_files_and_skips_lint_after_init_failure(self):
+    def test_upgrade_identifies_missing_package_marker_on_either_side(self):
+        self.kit_cw('init', '--apply')
+        installed = self.root / 'cowork/cw'
+        for marker, side, entry in ((self.kit / 'bin/cwlib/__init__.py', 'Release clone', installed),
+                                    (installed.parent / 'cwlib/__init__.py', 'Installed project', self.kit / 'bin/cw')):
+            with self.subTest(side=side):
+                saved = self.work / '__init__.py'
+                marker.rename(saved)
+                try:
+                    before = self.snapshot()
+                    for flags in ((), ('--apply',)):
+                        result = self.cw('upgrade', '--kit', self.kit, *flags, script=entry, code=1)
+                        self.assertEqual((result.stdout, result.stderr), ('', f'cw: {side} is missing {marker}.\n'))
+                        self.assertEqual(before, self.snapshot())
+                finally:
+                    saved.rename(marker)
+
+    def test_upgrade_requires_project_files_and_skips_lint_after_init_failure(self):
         for flags in ((), ('--apply',)):
             result = self.cw('--root', self.root, 'upgrade', '--kit', self.kit, *flags, code=1)
-            self.assertIn('existing install', result.stderr)
+            self.assertIn(f'Installed project is missing {self.root / "cowork/cw"}.', result.stderr)
         self.kit_cw('init', '--apply')
         for name in ('cowork/cw', 'cowork/seats.tsv'):
             path = self.root / name
@@ -296,7 +335,7 @@ class KitVersionTests(unittest.TestCase):
             path.unlink()
             for flags in ((), ('--apply',)):
                 result = self.cw('--root', self.root, 'upgrade', '--kit', self.kit, *flags, code=1)
-                self.assertIn('existing install', result.stderr)
+                self.assertIn(f'Installed project is missing {path}.', result.stderr)
             path.write_bytes(original)
         agents = self.root / 'AGENTS.md'
         agents.write_text('<!-- agent-co-work:begin v1 -->\nMalformed block\n')

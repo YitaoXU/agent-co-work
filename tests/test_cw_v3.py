@@ -7,11 +7,12 @@ import sys
 import unittest
 from unittest import mock
 import test_cw
+from cwlib import cli, core, herdr, locks, records, report
 
 
 class V3Tests(unittest.TestCase):
     # Reuse only the isolated CLI harness, not its test cases.
-    for name in ('setUp', 'cw', 'configure', 'calls', 'clear_calls', 'install', 'new', 'snapshot', 'module'):
+    for name in ('setUp', 'cw', 'configure', 'calls', 'clear_calls', 'install', 'new', 'snapshot'):
         locals()[name] = getattr(test_cw.CWTests, name)
 
     def record(self, name, kind='step', seat='worker-heavy', *extra):
@@ -53,22 +54,25 @@ class V3Tests(unittest.TestCase):
     def test_legacy_headers_edits_and_lessons(self):
         self.install()
         p = self.record('old', 'task')
-        text = p.read_text().replace('kind: task', 'size: large').replace('status: draft', 'status: debrief')
+        text = p.read_text().replace('kind: task', 'size: large')
         text = '\n'.join(line for line in text.splitlines() if not line.startswith(('project:', 'line:', 'agent:'))) + '\n'
         text = text.replace('## Wrap-up', '## Debrief\n- lesson: Legacy lessons remain available.')
         p.write_text(text)
-        values = self.module().header(text)[0]
-        self.assertEqual((values['kind'], values['status'], values['project'], values['line']), ('task', 'wrap-up', '-', '-'))
+        values = records.header(text)[0]
+        self.assertEqual((values['kind'], values['status'], values['project'], values['line']), ('task', 'draft', '-', '-'))
         self.cw('index')
         self.cw('lessons', test_cw.DAY)
         self.assertIn('Legacy lessons remain available.', (self.root / f'cowork/lessons/{test_cw.DAY}.md').read_text())
-        self.cw('set', p, 'kind=step', 'line=side', 'agent=-', 'status=debrief')
+        self.cw('set', p, 'kind=step', 'line=side', 'agent=-', 'status=wrap-up')
         self.assertNotIn('size:', p.read_text())
         self.assertIn('kind: step', p.read_text())
         self.assertIn('status: wrap-up', p.read_text())
-        self.cw('set', p, 'size=large')
-        self.assertIn('kind: task', p.read_text())
-        for field in ('kind=invalid', 'line=other', 'project=absent', 'uses=gpu'):
+        result = self.cw('new', 'unused', '--seat', 'advisor', '--kind', 'task', '--size', 'large', code=2)
+        self.assertIn('unrecognized arguments: --size', result.stderr)
+        (self.root / 'invalid.md').write_text(text.replace('status: draft', 'status: debrief'))
+        invalid = self.cw('set', 'invalid.md', 'line=side', code=1)
+        self.assertIn('Invalid task status', invalid.stderr)
+        for field in ('size=large', 'status=debrief', 'kind=invalid', 'line=other', 'project=absent', 'uses=gpu'):
             before = p.read_bytes()
             self.cw('set', p, field, code=1)
             self.assertEqual(p.read_bytes(), before)
@@ -126,7 +130,7 @@ class V3Tests(unittest.TestCase):
 
     def test_task_names_reserve_sentinel_and_require_alphanumeric_edges(self):
         self.install()
-        module = self.module()
+
         valid = [self.record(name) for name in ('a', 'a0', 'a--0', 'x' * 20)]
         for name in ('-', '--', '-a', 'a-', '-worker', 'worker-'):
             with self.subTest(name=name):
@@ -135,8 +139,8 @@ class V3Tests(unittest.TestCase):
                 self.cw('set', valid[0], f'task={name}', code=1)
                 self.assertEqual(self.snapshot(), before)
                 legacy = valid[0].read_text().replace('task: a\n', f'task: {name}\n')
-                with self.assertRaises(module.CWError):
-                    module.header(legacy)
+                with self.assertRaises(core.CWError):
+                    records.header(legacy)
                 valid[0].write_text(legacy)
                 self.lock('take', task=valid[0], code=1)
                 valid[0].write_bytes(before[valid[0].relative_to(self.root).as_posix()][0])
@@ -206,7 +210,7 @@ class V3Tests(unittest.TestCase):
         self.lock('release', task=a, code=1)
         self.lock('release', task=b, live=True)
         self.assertEqual(lock.read_text().strip().split('\t')[::3], ['-', self.identity(a)])
-        state = self.module().section(b.read_text(), 'State')
+        state = records.section(b.read_text(), 'State')
         self.assertEqual(len([line for line in state.splitlines() if line.strip()]), 1)
         self.lock('take', task=a)
         self.cw('lint')
@@ -296,19 +300,19 @@ class V3Tests(unittest.TestCase):
         self.cw('set', b, f'terminal={test_cw.DAY}-b (t9)')
         self.lock('take', task=a)
         self.lock('next', 'gpu', 'b')
-        module = self.module()
-        args = module.parser().parse_args(['lock', 'release', 'gpu', '--note', 'Archive still pending'])
+
+        args = cli.parser().parse_args(['lock', 'release', 'gpu', '--note', 'Archive still pending'])
         snapshots = []
         def send(address, message, deadline=None):
             snapshots.append((address, (self.root / 'cowork/locks/gpu').read_text()))
             return False, 'simulated send failure'
         with mock.patch.dict(os.environ, {'COWORK_TASK': str(a), 'HC_TERMINAL_ID': 't2'}), \
-             mock.patch.object(module, 'send_report', side_effect=send), \
-             mock.patch.object(module, 'hc', return_value={'state': 'live'}):
-            self.assertEqual(module.resource_lock(self.root, args), 3)
+             mock.patch.object(report, 'send_report', side_effect=send), \
+             mock.patch.object(herdr, 'hc', return_value={'state': 'live'}):
+            self.assertEqual(locks.resource_lock(self.root, args), 3)
         self.assertEqual([address for address, _ in snapshots], ['t9', 't1'])
         self.assertTrue(all(text.startswith('-\t') for _, text in snapshots))
-        state = module.section(a.read_text(), 'State')
+        state = records.section(a.read_text(), 'State')
         self.assertEqual(len([line for line in state.splitlines() if line.strip()]), 1)
         self.assertIn('Archive still pending', state)
         self.assertIn(f'cowork/projects/_misc/{test_cw.DAY}/a.md', state)

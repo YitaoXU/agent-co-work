@@ -136,7 +136,8 @@ git clone https://github.com/YitaoXU/agent-co-work.git ~/.agent-co-work
 │   ├── plans/<project>/                 # 编号计划与长 Brief（含 README 索引）
 │   └── archive/                         # 过时文字稿的带日期汇编
 ├── cowork/                              # Git 忽略：本地协作状态
-│   ├── cw                               # 内嵌独立 CLI
+│   ├── cw                               # CLI 入口
+│   ├── cwlib/                           # Python 模块和内嵌模板
 │   ├── kit-version                      # 已安装 kit 的提交与来源
 │   ├── seats.tsv                        # 席位到 CLI/模型/推理强度配置表
 │   ├── coordinator.addr                 # <project|*> <t-id> <name> 协调员地址表

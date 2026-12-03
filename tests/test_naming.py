@@ -10,11 +10,14 @@ import threading
 import unittest
 from unittest import mock
 
+import shutil
+import urllib.request
 import test_cw
+from cwlib import coords, herdr, records
 
 
 class NamingTests(unittest.TestCase):
-    for name in ('setUp', 'cw', 'configure', 'calls', 'clear_calls', 'install', 'new', 'snapshot', 'module'):
+    for name in ('setUp', 'cw', 'configure', 'calls', 'clear_calls', 'install', 'new', 'snapshot'):
         locals()[name] = getattr(test_cw.CWTests, name)
 
     def app_calls(self):
@@ -26,7 +29,7 @@ class NamingTests(unittest.TestCase):
             {'id': tab, 'name': name, 'terminals': [{'terminal': tid}]}]}]}
 
     def successor(self):
-        p = self.new('successor', seat='coordinator-alt', size='small')
+        p = self.new('successor', seat='coordinator-alt', kind='step')
         self.cw('set', p, 'kind=seat', 'parent=coordinator')
         return p
 
@@ -74,7 +77,6 @@ class NamingTests(unittest.TestCase):
         self.assertEqual((self.root / 'cowork/coordinator.addr').read_text(), f'* t2 {(p.parent.name + "-" + p.stem)}\n')
 
     def test_tab_noops_and_bounded_polling(self):
-        module = self.module()
         with mock.patch.dict(os.environ, HC_TERMINAL_ID='t1'):
             for scene, expected in ((self.tabs(name='named'), 1),
                                     (self.tabs(space='wrong'), 3),
@@ -82,44 +84,42 @@ class NamingTests(unittest.TestCase):
                 with self.subTest(scene=scene):
                     self.clear_calls()
                     self.configure(herdr_app={'polls': [scene]})
-                    module.rename_herdr_tab('t1', 'named', 'space-a')
+                    herdr.rename_herdr_tab('t1', 'named', 'space-a')
                     self.assertEqual(self.app_calls(), [['ls']] * expected)
             self.clear_calls()
             self.configure(herdr_app={'polls': [self.tabs(tab='wrong')]})
-            module.rename_herdr_tab('t1', 'named', 'space-a', 'tab-a')
+            herdr.rename_herdr_tab('t1', 'named', 'space-a', 'tab-a')
             self.assertEqual(self.app_calls(), [['ls']])
 
     def test_tab_invalid_identity_offline_or_missing_binary_is_noop(self):
-        module = self.module()
-        with mock.patch.object(module.subprocess, 'run') as run:
+        with mock.patch.object(subprocess, 'run') as run:
             for caller, tid, name in (('', 't1', 'name'), ('t1', None, 'name'),
                                       ('t1', 'bad/id', 'name'), ('t1', 't1', ''), ('t1', 't1', '-')):
                 with mock.patch.dict(os.environ, HC_TERMINAL_ID=caller):
-                    module.rename_herdr_tab(tid, name)
+                    herdr.rename_herdr_tab(tid, name)
             with mock.patch.dict(os.environ, HC_TERMINAL_ID='t1'), \
-                    mock.patch.object(module.shutil, 'which', return_value=None):
-                module.rename_herdr_tab('t1', 'name')
+                    mock.patch.object(shutil, 'which', return_value=None):
+                herdr.rename_herdr_tab('t1', 'name')
             run.assert_not_called()
 
     def test_tab_failures_are_nonfatal(self):
-        module = self.module()
         with mock.patch.dict(os.environ, HC_TERMINAL_ID='t1'):
             for config in ({'fail': True}, {'bad_json': True}, {'polls': [None]},
                            {'polls': [{'spaces': [{'tabs': [None]}]}]}):
                 with self.subTest(config=config):
                     self.configure(herdr_app=config)
-                    module.rename_herdr_tab('t1', 'name')
+                    herdr.rename_herdr_tab('t1', 'name')
             for error in (OSError('unavailable'), subprocess.TimeoutExpired('herdr-app', 5)):
-                with mock.patch.object(module.subprocess, 'run', side_effect=error):
-                    module.rename_herdr_tab('t1', 'name')
+                with mock.patch.object(subprocess, 'run', side_effect=error):
+                    herdr.rename_herdr_tab('t1', 'name')
             self.configure(herdr_app={'polls': [self.tabs()]})
             original = subprocess.run
             def fail_rename(command, **kwargs):
                 if command[1] == 'do':
                     return subprocess.CompletedProcess(command, 9, '', 'failed')
                 return original(command, **kwargs)
-            with mock.patch.object(module.subprocess, 'run', side_effect=fail_rename):
-                module.rename_herdr_tab('t1', 'name')
+            with mock.patch.object(subprocess, 'run', side_effect=fail_rename):
+                herdr.rename_herdr_tab('t1', 'name')
         self.configure(herdr_app={'fail': True})
         self.cw('init', '--apply', live=True)
         p = self.new()
@@ -187,10 +187,9 @@ class NamingTests(unittest.TestCase):
             self.cw('report', 'ready; evidence', live=True,
                     env={**env, 'COWORK_TASK': str(p), 'HC_TERMINAL_ID': 't3'})
             self.assertEqual(len(requests), 1)
-            module = self.module()
-            with mock.patch.dict(os.environ, {**env, 'COWORK_TASK': str(p), 'HC_TERMINAL_ID': 't2'}):
-                module.own_task(self.root)
-                module.own_task(self.root)
+            with mock.patch.object(coords, '_AGY_SELF_SYNCED', False), mock.patch.dict(os.environ, {**env, 'COWORK_TASK': str(p), 'HC_TERMINAL_ID': 't2'}):
+                coords.own_task(self.root)
+                coords.own_task(self.root)
             self.assertEqual(len(requests), 2)
             self.cw('set', p, 'terminal=t2')
             self.cw('report', 'ready; evidence', live=True,
@@ -199,7 +198,7 @@ class NamingTests(unittest.TestCase):
 
     def test_launch_commands_do_not_rename_callers_conversation(self):
         self.install(live=True)
-        p = self.new(seat='advisor', size='small')
+        p = self.new(seat='advisor', kind='step')
         outgoing = self.root / f'cowork/projects/_misc/{test_cw.DAY}/coordinator.md'
         with self.conversation_server() as (env, requests):
             env.update(COWORK_TASK=str(outgoing))
@@ -217,35 +216,33 @@ class NamingTests(unittest.TestCase):
             self.assertEqual(requests, [])
 
     def test_invalid_addresses_and_incomplete_environment_never_connect(self):
-        module = self.module()
         env = dict(zip(('ANTIGRAVITY_LS_ADDRESS', 'ANTIGRAVITY_CSRF_TOKEN', 'ANTIGRAVITY_CONVERSATION_ID'),
                        ('127.0.0.1:1234', 'fixture-value', 'fixture-conversation')))
         with mock.patch.object(socket.socket, 'connect') as connect, \
-                mock.patch.object(module.urllib.request, 'build_opener') as opener:
+                mock.patch.object(urllib.request, 'build_opener') as opener:
             for address in ('example.invalid:80', '192.0.2.1:80', 'http://127.0.0.1:80',
                             'localhost:80/path', 'user@localhost:80', 'localhost:0', 'localhost:65536',
                             'localhost:1\n', 'localhost', '[::1]:abc', '127.1:80', 'localhost:80?x=1'):
                 with self.subTest(address=address), mock.patch.dict(os.environ, {**env, 'ANTIGRAVITY_LS_ADDRESS': address}):
-                    module.rename_agy_conversation('name')
+                    herdr.rename_agy_conversation('name')
             for missing in env:
                 with mock.patch.dict(os.environ, {**env, missing: ''}):
-                    module.rename_agy_conversation('name')
+                    herdr.rename_agy_conversation('name')
             with mock.patch.dict(os.environ, env):
                 for name in ('', '-', None):
-                    module.rename_agy_conversation(name)
+                    herdr.rename_agy_conversation(name)
             opener.assert_not_called()
             connect.assert_not_called()
 
     def test_all_allowed_loopback_forms_and_timeout(self):
-        module = self.module()
         for address, host in (('localhost:1', 'localhost:1'), ('127.0.0.1:65535', '127.0.0.1:65535'),
                               ('::1:1234', '[::1]:1234'), ('[::1]:1234', '[::1]:1234')):
             env = dict(zip(('ANTIGRAVITY_LS_ADDRESS', 'ANTIGRAVITY_CSRF_TOKEN', 'ANTIGRAVITY_CONVERSATION_ID'),
                            (address, 'fixture-value', 'fixture-conversation')))
             with self.subTest(address=address), mock.patch.dict(os.environ, env), \
-                    mock.patch.object(module.urllib.request, 'build_opener') as build:
+                    mock.patch.object(urllib.request, 'build_opener') as build:
                 build.return_value.open.return_value.__enter__.return_value.status = 200
-                module.rename_agy_conversation('name')
+                herdr.rename_agy_conversation('name')
                 call = build.return_value.open.call_args
                 self.assertEqual(call.args[0].full_url, f'http://{host}/product.v1.ConversationService/UpdateConversation')
                 self.assertEqual(call.kwargs, {'timeout': 2})
@@ -280,9 +277,9 @@ class NamingTests(unittest.TestCase):
                 env={'COWORK_TASK': str(p), 'HC_TERMINAL_ID': 't2'})
         self.assertEqual((self.root / 'cowork/coordinator.addr').read_text(), '* t2 caller\nalpha t2 caller\n')
         self.assertFalse(any(c[0] == 'send' for c in self.calls()))
-        receipts = self.module().section(p.read_text(), 'Receipts')
+        receipts = records.section(p.read_text(), 'Receipts')
         self.assertIn(f'HANDOVER acceptance to t1 (skipped): Coordinator handover accepted; {p} [no-notify]', receipts)
-        self.assertNotIn('HANDOVER', self.module().section(p.read_text(), 'State'))
+        self.assertNotIn('HANDOVER', records.section(p.read_text(), 'State'))
         self.assertIn('status: running', p.read_text())
 
     def test_no_notify_without_accept_refuses_before_changes(self):
@@ -307,7 +304,7 @@ class NamingTests(unittest.TestCase):
             launch = next(call for call in self.calls() if call[0] == 'run')
             name = launch[launch.index('--name') + 1]
             p = self.root / f'cowork/projects/alpha/{name[:8]}/{name[9:]}.md'
-            self.assertEqual(self.module().header(p.read_text())[0]['seat'], 'coordinator-alt')
+            self.assertEqual(records.header(p.read_text())[0]['seat'], 'coordinator-alt')
             self.assertIn('agy', launch)
             self.assertFalse(any(c[0] == 'keys' for c in self.calls()))
 

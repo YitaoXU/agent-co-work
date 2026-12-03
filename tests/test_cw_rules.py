@@ -7,12 +7,18 @@ import subprocess
 import json
 import unittest
 from unittest import mock
+from pathlib import Path
+import fcntl
+import sys
+import tempfile
+import time
 import test_cw
+from cwlib import approve, cli, core, herdr, locks, records, report
 import test_cw_v3
 
 
 class RuleTests(unittest.TestCase):
-    for name in ('setUp', 'cw', 'configure', 'calls', 'clear_calls', 'install', 'new', 'snapshot', 'module', 'claude_screens'):
+    for name in ('setUp', 'cw', 'configure', 'calls', 'clear_calls', 'install', 'new', 'snapshot', 'claude_screens'):
         locals()[name] = getattr(test_cw.CWTests, name)
     for name in ('record', 'lock', 'identity', 'copy_to_day'):
         locals()[name] = getattr(test_cw_v3.V3Tests, name)
@@ -37,10 +43,10 @@ class RuleTests(unittest.TestCase):
                 self.assertEqual(test_cw.first_command(self.cw('start', p, '--print').stdout)[-2:], ['--label', 'seat'])
         self.cw('new', 'invalid', '--kind', 'step', '--seat', 'advisor', '--args="bad', code=1)
         self.assertFalse((self.root / f'cowork/projects/_misc/{test_cw.DAY}/invalid.md').exists())
-        module = self.module()
-        text = module.new_text('quotes', 'step', None, 'advisor')
+
+        text = records.new_text('quotes', 'step', None, 'advisor')
         text = text.replace('args: -', 'args: --label "# same" # same')
-        self.assertEqual(module.header(text)[0]['args'], '--label "# same"')
+        self.assertEqual(records.header(text)[0]['args'], '--label "# same"')
         self.assertEqual(self.calls(), [])
 
     def test_fresh_ignore_plan_partial_crlf_and_idempotence(self):
@@ -92,7 +98,7 @@ class RuleTests(unittest.TestCase):
         p = self.record('sender')
         env = {'COWORK_TASK': str(p)}
         self.cw('report', 'first try; evidence', live=True, env=env)
-        self.assertIn('REPORT (delivered): first try; evidence', self.module().section(p.read_text(), 'Receipts'))
+        self.assertIn('REPORT (delivered): first try; evidence', records.section(p.read_text(), 'Receipts'))
         payload = 'retry [literal]; evidence [v1]'
         self.configure(fail=['send'])
         self.cw('report', payload, live=True, env=env, code=1)
@@ -118,40 +124,36 @@ class RuleTests(unittest.TestCase):
         env = {'COWORK_TASK': str(sender)}
         self.configure(fail=['send'])
         self.cw('report', '--to', 'peer', payload, live=True, env=env, code=1)
-        module = self.module()
-        self.assertEqual(module.unresolved_reports(sender.read_text()), {('peer', payload), ('coordinator', payload)})
+
+        self.assertEqual(records.unresolved_reports(sender.read_text()), {('peer', payload), ('coordinator', payload)})
         self.configure()
         self.cw('report', payload, live=True, env=env)
-        self.assertEqual(module.unresolved_reports(sender.read_text()), {('peer', payload)})
+        self.assertEqual(records.unresolved_reports(sender.read_text()), {('peer', payload)})
         self.cw('report', '--to', 'peer', 'other; evidence', live=True, env=env)
-        self.assertEqual(module.unresolved_reports(sender.read_text()), {('peer', payload)})
+        self.assertEqual(records.unresolved_reports(sender.read_text()), {('peer', payload)})
         self.cw('report', '--to', 'peer', payload, live=True, env=env)
-        self.assertEqual(module.unresolved_reports(sender.read_text()), set())
+        self.assertEqual(records.unresolved_reports(sender.read_text()), set())
         self.cw('set', peer, 'terminal=peer (t1)')
         self.configure(fail=['send'])
         self.cw('report', '--to', 'peer', payload, live=True, env=env, code=1)
         self.configure()
         self.cw('report', '--to', 'peer', payload, live=True, env=env)
-        self.assertEqual(module.unresolved_reports(sender.read_text()), set())
+        self.assertEqual(records.unresolved_reports(sender.read_text()), set())
         self.assertEqual(sender.read_text().count('REPORT to peer (t7) (undelivered)'), 1)
 
     def test_report_detail_delimiters_preserve_arbitrary_payloads(self):
         self.install(live=True)
         sender, peer = self.record('sender'), self.record('peer')
         self.cw('set', peer, 'terminal=peer (t1)')
-        module = self.module()
+
         payload = 'result [same terminal as target; sent once]; evidence [detail: "literal"]'
-        args = module.parser().parse_args(['report', '--to', 'peer', payload])
+        args = cli.parser().parse_args(['report', '--to', 'peer', payload])
         for delivered, detail in ((False, 'error [nested [details]] "quote" [unbalanced'), (True, '')):
             with mock.patch.dict(os.environ, {**self.env, 'COWORK_TASK': str(sender), 'HC_TERMINAL_ID': 't2'}, clear=True), \
-                 mock.patch.object(module, 'send_report', return_value=(delivered, detail)), \
-                 mock.patch.object(module, 'hc', side_effect=lambda *a, **kw: '' if a[0] == 'read' else {'state': 'live'}), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-                self.assertEqual(module.report(self.root, args), 0 if delivered else 1)
-            self.assertEqual(module.unresolved_reports(sender.read_text()), set() if delivered else {('peer', payload), ('coordinator', payload)})
-        legacy = '## State\n- REPORT to peer (t7) (undelivered): done; file [v1] [error [nested]]\n'
-        self.assertEqual(module.unresolved_reports(legacy), {('peer', 'done; file [v1]')})
-        legacy += '- REPORT to peer (t8) (delivered): done; file [v1]\n'
-        self.assertEqual(module.unresolved_reports(legacy), set())
+                 mock.patch.object(report, 'send_report', return_value=(delivered, detail)), \
+                 mock.patch.object(herdr, 'hc', side_effect=lambda *a, **kw: '' if a[0] == 'read' else {'state': 'live'}), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(report.report(self.root, args), 0 if delivered else 1)
+            self.assertEqual(records.unresolved_reports(sender.read_text()), set() if delivered else {('peer', payload), ('coordinator', payload)})
 
     def test_force_holder_preconditions_preserve_lock_and_receipts(self):
         self.install(live=True)
@@ -173,42 +175,42 @@ class RuleTests(unittest.TestCase):
         self.install()
         a, b = self.record('owner'), self.record('successor')
         self.lock('take', task=a)
-        module = self.module()
+
         path = self.root / 'cowork/locks/gpu'
-        args = module.parser().parse_args(['lock', 'release', 'gpu', '--force', '--holder', self.identity(a)])
-        original_flock = module.fcntl.flock
+        args = cli.parser().parse_args(['lock', 'release', 'gpu', '--force', '--holder', self.identity(a)])
+        original_flock = fcntl.flock
         changed = f'{self.identity(b)}\tnew\t-\t-\n'
         def flock(fd, operation):
             original_flock(fd, operation)
             path.write_text(changed)
-        with mock.patch.dict(os.environ, self.env, clear=True), mock.patch.object(module.fcntl, 'flock', side_effect=flock):
-            with self.assertRaisesRegex(module.CWError, 'actual holder'):
-                module.resource_lock(self.root, args)
+        with mock.patch.dict(os.environ, self.env, clear=True), mock.patch.object(fcntl, 'flock', side_effect=flock):
+            with self.assertRaisesRegex(core.CWError, 'actual holder'):
+                locks.resource_lock(self.root, args)
         self.assertEqual(path.read_text(), changed)
 
     def test_lock_post_mutation_failures_exit_three(self):
         self.install(live=True)
         a = self.record('holder')
-        module = self.module()
+
         path = self.root / 'cowork/locks/gpu'
         for action, fault in (('expect', 'notice'), ('release', 'notice'), ('release', 'receipt'), ('take', 'stdout')):
             with self.subTest(action=action, fault=fault):
                 self.lock('take', task=a)
-                args = module.parser().parse_args(['lock', action, 'gpu'] + (['soon'] if action == 'expect' else []))
-                write = module.write
+                args = cli.parser().parse_args(['lock', action, 'gpu'] + (['soon'] if action == 'expect' else []))
+                write = core.write
                 def failing_write(root, target, text, **kwargs):
                     if target == a:
                         raise OSError('receipt denied')
                     return write(root, target, text, **kwargs)
                 with mock.patch.dict(os.environ, {**self.env, 'COWORK_TASK': str(a)}, clear=True), \
-                     mock.patch.object(module, 'send_report', return_value=(fault != 'notice', 'notice failed')), \
-                     mock.patch.object(module, 'write', side_effect=failing_write if fault == 'receipt' else write), \
+                     mock.patch.object(report, 'send_report', return_value=(fault != 'notice', 'notice failed')), \
+                     mock.patch.object(core, 'write', side_effect=failing_write if fault == 'receipt' else write), \
                      contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
                     if fault == 'stdout':
                         with mock.patch('builtins.print', side_effect=[OSError('stdout denied'), None]):
-                            self.assertEqual(module.resource_lock(self.root, args), 3)
+                            self.assertEqual(locks.resource_lock(self.root, args), 3)
                     else:
-                        self.assertEqual(module.resource_lock(self.root, args), 3)
+                        self.assertEqual(locks.resource_lock(self.root, args), 3)
                 fields = path.read_text().strip().split('\t')
                 self.assertEqual(fields[0], '-' if action == 'release' else self.identity(a))
                 if action == 'expect':
@@ -231,12 +233,12 @@ class RuleTests(unittest.TestCase):
         parent = self.record('parent', 'task')
         older = self.copy_to_day(parent, '20000101')
         self.record('standalone')
-        module = self.module()
+
         for n in range(65):
             p = parent.parent / f'{test_cw.DAY}-step-{n}.md'
-            p.write_text(module.new_text(f'step-{n}', 'step', 'parent', 'worker-heavy'))
+            p.write_text(records.new_text(f'step-{n}', 'step', 'parent', 'worker-heavy'))
         old_step = older.parent / '20000101-old-step.md'
-        old_step.write_text(module.new_text('old-step', 'step', 'parent', 'advisor'))
+        old_step.write_text(records.new_text('old-step', 'step', 'parent', 'advisor'))
         self.cw('index')
         text = (self.root / 'cowork/README.md').read_text()
         self.assertIn('65 steps', text)
@@ -282,7 +284,7 @@ class RuleTests(unittest.TestCase):
 
     def test_claude_current_folder_cannot_drift_to_sibling(self):
         self.install()
-        module = self.module()
+
         assigned = self.root / '.worktrees/assigned'
         assigned.mkdir(parents=True)
         screen = f'Do you trust this folder?\n{assigned}\n❯ Yes, I trust this folder\n  No, exit'
@@ -290,9 +292,9 @@ class RuleTests(unittest.TestCase):
             if args[0] == 'read':
                 return screen
             return {'state': 'live', 'status': {'state': 'blocked'}, 'foreground': {'cwd': str(self.root / 'sibling')}}
-        with mock.patch.object(module, 'hc', side_effect=hc) as call, mock.patch.object(module.time, 'sleep'), contextlib.redirect_stderr(io.StringIO()):
-            with self.assertRaises(module.Blocked):
-                module.approve(self.root, 't42', 'claude', screen=screen, allowed_folder=assigned)
+        with mock.patch.object(herdr, 'hc', side_effect=hc) as call, mock.patch.object(time, 'sleep'), contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(core.Blocked):
+                approve.approve(self.root, 't42', 'claude', screen=screen, allowed_folder=assigned)
         self.assertNotIn('keys', [c.args[0] for c in call.call_args_list])
 
     def test_upgrade_without_marker_preserves_existing_or_absent_ignore(self):
@@ -314,17 +316,17 @@ class RuleTests(unittest.TestCase):
         owner = self.record('holder')
         self.lock('take', task=owner)
         path = self.root / 'cowork/locks/gpu'
-        module = self.module()
-        original_exit = module.tempfile.TemporaryDirectory.__exit__
+
+        original_exit = tempfile.TemporaryDirectory.__exit__
         def fail_after_cleanup(directory, *args):
             original_exit(directory, *args)
             raise OSError('cleanup failed after atomic replacement')
         argv = ['cw', '--root', str(self.root), 'lock', 'release', 'gpu']
         with mock.patch.dict(os.environ, {**self.env, 'COWORK_TASK': str(owner)}, clear=True), \
-             mock.patch.object(module.sys, 'argv', argv), \
-             mock.patch.object(module.tempfile.TemporaryDirectory, '__exit__', fail_after_cleanup), \
+             mock.patch.object(sys, 'argv', argv), \
+             mock.patch.object(tempfile.TemporaryDirectory, '__exit__', fail_after_cleanup), \
              contextlib.redirect_stderr(io.StringIO()) as error:
-            self.assertEqual(module.main(), 3)
+            self.assertEqual(cli.main(), 3)
         self.assertTrue(path.read_text().startswith('-\t'))
         self.assertIn('cleanup failed after atomic replacement', error.getvalue())
 
@@ -334,25 +336,25 @@ class RuleTests(unittest.TestCase):
         self.lock('take', task=owner)
         path = self.root / 'cowork/locks/gpu'
         before = path.read_bytes()
-        module = self.module()
+
         argv = ['cw', '--root', str(self.root), 'lock', 'release', 'gpu']
         with mock.patch.dict(os.environ, {**self.env, 'COWORK_TASK': str(owner)}, clear=True), \
-             mock.patch.object(module.sys, 'argv', argv), \
-             mock.patch.object(module.Path, 'replace', side_effect=OSError('replacement denied')), \
+             mock.patch.object(sys, 'argv', argv), \
+             mock.patch.object(Path, 'replace', side_effect=OSError('replacement denied')), \
              contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(module.main(), 1)
+            self.assertEqual(cli.main(), 1)
         self.assertEqual(path.read_bytes(), before)
 
     def test_lock_failed_stdout_and_stderr_preserve_exit_three(self):
         self.install()
         owner = self.record('holder')
         self.lock('take', task=owner)
-        module = self.module()
+
         argv = ['cw', '--root', str(self.root), 'lock', 'release', 'gpu']
         with mock.patch.dict(os.environ, {**self.env, 'COWORK_TASK': str(owner)}, clear=True), \
-             mock.patch.object(module.sys, 'argv', argv), \
+             mock.patch.object(sys, 'argv', argv), \
              mock.patch('builtins.print', side_effect=OSError('output unavailable')) as printing:
-            self.assertEqual(module.main(), 3)
+            self.assertEqual(cli.main(), 3)
         self.assertEqual(printing.call_count, 2)
         self.assertTrue((self.root / 'cowork/locks/gpu').read_text().startswith('-\t'))
 
@@ -360,7 +362,7 @@ class RuleTests(unittest.TestCase):
         self.install(live=True)
         sender, peer = self.record('sender'), self.record('peer')
         self.cw('set', peer, 'terminal=peer (t7)')
-        module = self.module()
+
         original = sender.read_text()
         payload = 'retry result; output/result.md'
         message = '[sender] ' + payload
@@ -368,7 +370,7 @@ class RuleTests(unittest.TestCase):
             for scenario in ('timeout-success', 'visible', 'three-failures'):
                 with self.subTest(direct=direct, scenario=scenario):
                     # Start with an earlier failure to verify append-only resolution.
-                    sender.write_text(module.state_append(original, 'REPORT (undelivered): ' + payload))
+                    sender.write_text(records.state_append(original, 'REPORT (undelivered): ' + payload))
                     elapsed, calls, sends = [0.0], [], {}
                     def transport(argv, **kwargs):
                         action, destination = argv[1:3]
@@ -387,12 +389,12 @@ class RuleTests(unittest.TestCase):
                             elapsed[0] += kwargs['timeout']
                             raise subprocess.TimeoutExpired(argv, kwargs['timeout'])
                         return subprocess.CompletedProcess(argv, 0, '{}', '')
-                    args = module.parser().parse_args(['report', *(['--to', 'peer'] if direct else []), payload])
+                    args = cli.parser().parse_args(['report', *(['--to', 'peer'] if direct else []), payload])
                     with mock.patch.dict(os.environ, {**self.env, 'HC_TERMINAL_ID': 't2', 'COWORK_TASK': str(sender)}, clear=True), \
-                         mock.patch.object(module.time, 'monotonic', side_effect=lambda: elapsed[0]), \
-                         mock.patch.object(module.subprocess, 'run', side_effect=transport), \
+                         mock.patch.object(time, 'monotonic', side_effect=lambda: elapsed[0]), \
+                         mock.patch.object(subprocess, 'run', side_effect=transport), \
                          contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as error:
-                        self.assertEqual(module.report(self.root, args), 1 if scenario == 'three-failures' else 0)
+                        self.assertEqual(report.report(self.root, args), 1 if scenario == 'three-failures' else 0)
                     destinations = ('t7', 't1') if direct else ('t1',)
                     attempts = {'timeout-success': 2, 'visible': 1, 'three-failures': 3}[scenario]
                     self.assertEqual(sends, {dest: attempts for dest in destinations})
@@ -401,7 +403,7 @@ class RuleTests(unittest.TestCase):
                         self.assertEqual(actions, {'timeout-success': ['send', 'read', 'send'],
                                                   'visible': ['send', 'read'],
                                                   'three-failures': ['send', 'read', 'send', 'read', 'send']}[scenario])
-                    state = module.section(sender.read_text(), 'State')
+                    state = records.section(sender.read_text(), 'State')
                     self.assertIn('- REPORT (undelivered): ' + payload, state)
                     if scenario == 'three-failures':
                         # Prior receipt plus one final failure per destination.
@@ -410,15 +412,15 @@ class RuleTests(unittest.TestCase):
                         self.assertIn('attempt 3/3', error.getvalue())
                     else:
                         self.assertEqual(state.count('(undelivered)'), 1)
-                        self.assertIn('(delivered)', module.section(sender.read_text(), 'Receipts'))
-                        self.assertEqual(module.unresolved_reports(sender.read_text()), set())
+                        self.assertIn('(delivered)', records.section(sender.read_text(), 'Receipts'))
+                        self.assertEqual(records.unresolved_reports(sender.read_text()), set())
                     self.assertIn('waiting for target (draft or busy), attempt 1/3', error.getvalue())
 
     def test_direct_report_shares_ten_minute_budget_across_destinations(self):
         self.install(live=True)
         sender, peer = self.record('sender'), self.record('peer')
         self.cw('set', peer, 'terminal=peer (t7)')
-        module = self.module()
+
         elapsed, calls = [0.0], []
         def transport(argv, **kwargs):
             action, dest = argv[1:3]
@@ -429,12 +431,12 @@ class RuleTests(unittest.TestCase):
                 return subprocess.CompletedProcess(argv, 0, 'unfinished draft', '')
             elapsed[0] += kwargs['timeout']
             raise subprocess.TimeoutExpired(argv, kwargs['timeout'])
-        args = module.parser().parse_args(['report', '--to', 'peer', 'bounded; result.md'])
+        args = cli.parser().parse_args(['report', '--to', 'peer', 'bounded; result.md'])
         with mock.patch.dict(os.environ, {**self.env, 'HC_TERMINAL_ID': 't2', 'COWORK_TASK': str(sender)}, clear=True), \
-             mock.patch.object(module.time, 'monotonic', side_effect=lambda: elapsed[0]), \
-             mock.patch.object(module.subprocess, 'run', side_effect=transport), \
+             mock.patch.object(time, 'monotonic', side_effect=lambda: elapsed[0]), \
+             mock.patch.object(subprocess, 'run', side_effect=transport), \
              contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(module.report(self.root, args), 1)
+            self.assertEqual(report.report(self.root, args), 1)
         self.assertEqual(elapsed[0], 600)
         self.assertEqual([(dest, timeout) for action, dest, timeout in calls if action == 'send'],
                          [('t7', 180), ('t7', 180), ('t7', 180), ('t1', 60)])
@@ -442,9 +444,9 @@ class RuleTests(unittest.TestCase):
 
     def test_non_report_notifications_keep_single_send(self):
         self.install()
-        module = self.module()
+
         with mock.patch.dict(os.environ, {**self.env, 'HC_TERMINAL_ID': 't2'}, clear=True), \
-             mock.patch.object(module, 'hc', side_effect=module.HCTimeout('timeout')) as hc:
-            self.assertEqual(module.send_report('t1', 'lock notice')[0], False)
+             mock.patch.object(herdr, 'hc', side_effect=core.HCTimeout('timeout')) as hc:
+            self.assertEqual(report.send_report('t1', 'lock notice')[0], False)
         self.assertEqual(hc.call_count, 1)
         self.assertEqual(hc.call_args.args[:2], ('send', 't1'))

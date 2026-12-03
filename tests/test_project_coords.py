@@ -5,20 +5,20 @@ import unittest
 from unittest import mock
 
 import test_cw
+from cwlib import coords, core, records
 
 
 class ProjectCoordinatorTests(unittest.TestCase):
-    for name in ('setUp', 'cw', 'configure', 'calls', 'clear_calls', 'install', 'new', 'snapshot', 'module'):
+    for name in ('setUp', 'cw', 'configure', 'calls', 'clear_calls', 'install', 'new', 'snapshot'):
         locals()[name] = getattr(test_cw.CWTests, name)
 
     def address(self, text):
         (self.root / 'cowork/coordinator.addr').write_text(text)
 
     def record(self, name, project='-', seat='advisor', kind='step', parent='-'):
-        module = self.module()
         path = self.root / f'cowork/projects/{project if project != "-" else "_misc"}/{test_cw.DAY}/{name}.md'
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(module.new_text(name, kind, parent, seat, project))
+        path.write_text(records.new_text(name, kind, parent, seat, project))
         return path
 
     def test_fresh_first_project_not_gated_and_copies_default(self):
@@ -31,7 +31,7 @@ class ProjectCoordinatorTests(unittest.TestCase):
         self.cw('handover', 'context', live=True)
         successor = self.root / f'cowork/projects/alpha/{test_cw.DAY}/coordinator-2.md'
         self.assertTrue(successor.is_file())
-        self.assertEqual(self.module().header(successor.read_text())[0]['project'], 'alpha')
+        self.assertEqual(records.header(successor.read_text())[0]['project'], 'alpha')
 
     def test_report_routing_project_fallback_misc_and_parent(self):
         self.install(live=True)
@@ -53,13 +53,13 @@ class ProjectCoordinatorTests(unittest.TestCase):
         coordinator = self.record('alpha-coord', 'alpha', 'coordinator', 'seat')
         self.cw('set', coordinator, 'terminal=alpha (t2)', 'status=running')
         self.address('* t1 default\nalpha t2 alpha\nbeta t2 alpha\n')
-        module = self.module()
+
         with mock.patch.dict(os.environ, {'HC_TERMINAL_ID': 't2'}, clear=True):
-            module.guard_coordinator_identity(self.root)
-            self.assertEqual(module.own_task(self.root), coordinator)
+            coords.guard_coordinator_identity(self.root)
+            self.assertEqual(coords.own_task(self.root), coordinator)
         with mock.patch.dict(os.environ, {'HC_TERMINAL_ID': 't99'}, clear=True):
-            with self.assertRaises(module.CWError):
-                module.guard_coordinator_identity(self.root)
+            with self.assertRaises(core.CWError):
+                coords.guard_coordinator_identity(self.root)
         self.cw('index')
         overview = (self.root / 'cowork/README.md').read_text()
         for row in ('* t1 default', 'alpha t2 alpha', 'beta t2 alpha'):
@@ -92,12 +92,12 @@ class ProjectCoordinatorTests(unittest.TestCase):
         self.cw('project', 'new', 'alpha')
         self.cw('project', 'new', 'beta')
         successor = self.record('successor', 'alpha', 'coordinator', 'seat', 'coordinator')
-        module = self.module()
+
         for reason, expected in (
                 ('context', '* t2 caller\nalpha t2 caller\nbeta t8 other\n'),
                 ('project alpha', '* t1 original\nalpha t2 caller\nbeta t8 other\n')):
             self.address('* t1 original\nalpha t1 original\nbeta t8 other\n')
-            successor.write_text(module.replace_section(successor.read_text(), 'Handover', f'- Reason: {reason}\n'))
+            successor.write_text(records.replace_section(successor.read_text(), 'Handover', f'- Reason: {reason}\n'))
             self.clear_calls()
             self.cw('handover', '--accept', live=True,
                     env={'COWORK_TASK': str(successor), 'HC_TERMINAL_ID': 't2'})
@@ -116,9 +116,9 @@ class ProjectCoordinatorTests(unittest.TestCase):
         self.cw('handover', 'project', 'alpha', live=True)
         successor = self.root / f'cowork/projects/alpha/{test_cw.DAY}/coordinator-2.md'
         self.assertIn('- Reason: project alpha', successor.read_text())
-        self.assertEqual(self.module().coordinator_rows(self.root)['*'][0], 't1')
-        self.assertEqual(self.module().coordinator_rows(self.root)['beta'][0], 't1')
-        self.assertEqual(self.module().coordinator_rows(self.root)['alpha'][0], 't42')
+        self.assertEqual(coords.coordinator_rows(self.root)['*'][0], 't1')
+        self.assertEqual(coords.coordinator_rows(self.root)['beta'][0], 't1')
+        self.assertEqual(coords.coordinator_rows(self.root)['alpha'][0], 't42')
         self.address('* t1 caller\nalpha t1 caller\nbeta t1 caller\n')
         self.cw('handover', 'tokens', live=True)
         self.assertTrue((self.root / f'cowork/projects/_misc/{test_cw.DAY}/coordinator-3.md').is_file())
@@ -174,8 +174,8 @@ class ProjectCoordinatorTests(unittest.TestCase):
         self.cw('set', parent, 'terminal=beta (t2)', 'status=running')
         first = self.record('first', 'alpha', 'coordinator', 'seat', 'coordinator')
         second = self.record('second', 'beta', 'coordinator', 'seat', 'beta-coord')
-        module = self.module()
-        first.write_text(module.replace_section(first.read_text(), 'Handover', '- Reason: project alpha\n'))
+
+        first.write_text(records.replace_section(first.read_text(), 'Handover', '- Reason: project alpha\n'))
         self.address('* t1 default\nalpha t1 default\nbeta t2 beta\n')
         def accept(item):
             record, tid = item
@@ -184,7 +184,7 @@ class ProjectCoordinatorTests(unittest.TestCase):
                                 'FAKE_LOG': str(self.work / (tid + '.log'))})
         with ThreadPoolExecutor(max_workers=2) as pool:
             list(pool.map(accept, ((first, 't3'), (second, 't4'))))
-        rows = module.coordinator_rows(self.root)
+        rows = coords.coordinator_rows(self.root)
         self.assertEqual({key: value[0] for key, value in rows.items()},
                          {'*': 't1', 'alpha': 't3', 'beta': 't4'})
 

@@ -7,11 +7,13 @@ import subprocess
 import sys
 import unittest
 from unittest import mock, skipUnless
+import shlex
 import test_cw
+from cwlib import core, init, records
 
 
 class TaskLayoutTests(unittest.TestCase):
-    for name in ('setUp', 'cw', 'configure', 'calls', 'clear_calls', 'install', 'new', 'snapshot', 'module'):
+    for name in ('setUp', 'cw', 'configure', 'calls', 'clear_calls', 'install', 'new', 'snapshot'):
         locals()[name] = getattr(test_cw.CWTests, name)
 
     def record(self, name, *args):
@@ -23,11 +25,11 @@ class TaskLayoutTests(unittest.TestCase):
         for project in ('alpha', 'beta'):
             self.cw('project', 'new', project)
         task = self.record('work', '--project', 'alpha')
-        module = self.module()
-        task.write_text(module.edit_header(task.read_text(), {'task': 'renamed'}))
-        self.assertEqual(module.task_identity(self.root, task), f'{test_cw.DAY}/work')
-        self.assertEqual(module.resolve_task(self.root, task, f'{test_cw.DAY}/work'), task)
-        self.assertEqual(module.resolve_task(self.root, task, task.relative_to(self.root).as_posix()), task)
+
+        task.write_text(records.edit_header(task.read_text(), {'task': 'renamed'}))
+        self.assertEqual(records.task_identity(self.root, task), f'{test_cw.DAY}/work')
+        self.assertEqual(records.resolve_task(self.root, task, f'{test_cw.DAY}/work'), task)
+        self.assertEqual(records.resolve_task(self.root, task, task.relative_to(self.root).as_posix()), task)
         before = self.snapshot()
         self.cw('new', 'work', '--kind', 'task', '--seat', 'advisor', '--project', 'beta', code=1)
         for project in ('alpha', 'beta', '-'):
@@ -44,12 +46,12 @@ class TaskLayoutTests(unittest.TestCase):
         older.write_bytes(parent.read_bytes())
         child = self.record('child', '--parent', 'parent')
         self.assertEqual(child.parent, parent.parent)
-        module = self.module()
+
         sender = self.root / f'cowork/projects/_misc/{test_cw.DAY}/sender.md'
-        self.assertEqual(module.resolve_task(self.root, sender, 'parent'), parent)
+        self.assertEqual(records.resolve_task(self.root, sender, 'parent'), parent)
         self.cw('new', 'conflict', '--kind', 'step', '--seat', 'advisor', '--parent', 'parent', '--project', 'alpha', code=1)
         parent.unlink()
-        self.assertEqual(module.resolve_task(self.root, sender, 'parent'), older)
+        self.assertEqual(records.resolve_task(self.root, sender, 'parent'), older)
         next_child = self.record('next-child', '--parent', 'parent')
         self.assertEqual(next_child.parent.parent, older.parent.parent)
 
@@ -130,9 +132,10 @@ class TaskLayoutTests(unittest.TestCase):
     def test_upgrade_pull_retries_once_and_prints_exact_read_only_fallback(self):
         self.install()
         kit = self.work / 'release clone'
-        (kit / 'bin').mkdir(parents=True)
+        (kit / 'bin/cwlib').mkdir(parents=True)
+        (kit / 'bin/cwlib/__init__.py').write_text('')
         (kit / 'bin/cw').write_text('fixture')
-        module = self.module()
+
         args = argparse.Namespace(kit=str(kit), apply=False)
         for succeeds in (True, False):
             calls = []
@@ -149,13 +152,13 @@ class TaskLayoutTests(unittest.TestCase):
                         return subprocess.CompletedProcess(command, 0 if succeeds and count == 2 else 1, '', 'offline')
                     return subprocess.CompletedProcess(command, 0, 'a' * 40 + '\n', '')
                 return subprocess.CompletedProcess(command, 0)
-            with mock.patch.object(module.subprocess, 'run', side_effect=run), contextlib.redirect_stdout(io.StringIO()):
+            with mock.patch.object(subprocess, 'run', side_effect=run), contextlib.redirect_stdout(io.StringIO()):
                 if succeeds:
-                    self.assertEqual(module.upgrade(self.root, args), 0)
+                    self.assertEqual(init.upgrade(self.root, args), 0)
                 else:
-                    with self.assertRaises(module.CWError) as caught:
-                        module.upgrade(self.root, args)
-                    expected = module.shlex.join([sys.executable, str(kit / 'bin/cw'), '--root', str(self.root), 'init', '--upgrade'])
+                    with self.assertRaises(core.CWError) as caught:
+                        init.upgrade(self.root, args)
+                    expected = shlex.join([sys.executable, str(kit / 'bin/cw'), '--root', str(self.root), 'init', '--upgrade'])
                     self.assertIn(expected + ';', str(caught.exception))
                     self.assertIn(expected + ' --apply', str(caught.exception))
             self.assertEqual(sum(c[-2:] == ['pull', '--ff-only'] for c in calls), 2)

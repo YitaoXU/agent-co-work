@@ -137,7 +137,8 @@ Installing agent-co-work adds collaboration records, outputs, and optional plan 
 │   ├── plans/<project>/                 # numbered plans and long Briefs (README index)
 │   └── archive/                         # dated rollups of superseded prose
 ├── cowork/                              # ignored local coordination state
-│   ├── cw                               # vendored standalone CLI
+│   ├── cw                               # CLI entry point
+│   ├── cwlib/                           # Python modules and bundled templates
 │   ├── kit-version                      # installed kit commit and origin
 │   ├── seats.tsv                        # seat-to-CLI/model/effort table
 │   ├── coordinator.addr                 # <project|*> <t-id> <name> address table

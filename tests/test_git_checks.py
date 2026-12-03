@@ -1,6 +1,4 @@
 """Read-only hygiene integration tests against disposable local Git repositories."""
-import importlib.machinery
-import importlib.util
 import os
 from pathlib import Path
 import shutil
@@ -13,10 +11,8 @@ from unittest import mock, skipUnless
 
 REPO = Path(__file__).resolve().parents[1]
 CW = REPO / 'bin/cw'
-loader = importlib.machinery.SourceFileLoader('cw_git_checks', str(CW))
-spec = importlib.util.spec_from_loader(loader.name, loader)
-cw_module = importlib.util.module_from_spec(spec)
-loader.exec_module(cw_module)
+sys.path.insert(0, str(CW.parent))
+from cwlib import core, git, records
 
 
 @skipUnless(shutil.which('git'), 'Git fixtures require git')
@@ -31,6 +27,7 @@ class GitChecks(unittest.TestCase):
         self.env.update(GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull,
                         GIT_AUTHOR_NAME='Test', GIT_AUTHOR_EMAIL='fixture@localhost',
                         GIT_COMMITTER_NAME='Test', GIT_COMMITTER_EMAIL='fixture@localhost',
+                        HC_SESSION='cw-test-' + self.root.parent.name, COWORK_NO_WATCH='1',
                         PYTHONDONTWRITEBYTECODE='1', COWORK_CONFIG_DIR=str(self.root.parent / 'machine config'))
         self.cw('init', '--apply')
 
@@ -52,7 +49,7 @@ class GitChecks(unittest.TestCase):
 
     def record(self, name, status='running', worktree=None):
         self.cw('new', name, '--kind', 'step', '--seat', 'worker-heavy')
-        path = self.root / 'cowork/projects/_misc' / cw_module.today() / (name + '.md')
+        path = self.root / 'cowork/projects/_misc' / core.today() / (name + '.md')
         self.cw('set', path, f'status={status}', f'worktree={worktree or ".worktrees/" + name}')
         return path
 
@@ -129,7 +126,7 @@ class GitChecks(unittest.TestCase):
         record = self.record('reused')
         older = self.root / 'cowork/projects/_misc/20000101/reused.md'
         older.parent.mkdir(exist_ok=True)
-        older.write_text(cw_module.edit_header(record.read_text(), {'status': 'closed'}, older))
+        older.write_text(records.edit_header(record.read_text(), {'status': 'closed'}, older))
         self.assertEqual(self.git_lines(self.cw('lint')), [])
         self.cw('set', record, 'status=closed')
         line, = self.git_lines(self.cw('lint'))
@@ -189,8 +186,8 @@ class GitChecks(unittest.TestCase):
         def observed(argv, **kwargs):
             calls.append(argv)
             return run(argv, **kwargs)
-        with mock.patch.object(cw_module.subprocess, 'run', side_effect=observed):
-            cw_module.git_hygiene(self.root)
+        with mock.patch.object(subprocess, 'run', side_effect=observed):
+            git.git_hygiene(self.root)
         self.assertTrue(calls)
         for argv in calls:
             self.assertEqual(argv[:4], ['git', '--no-optional-locks', '-C', str(self.root)])
@@ -198,8 +195,8 @@ class GitChecks(unittest.TestCase):
             if argv[4] == 'worktree':
                 self.assertEqual(argv[5:], ['list', '--porcelain', '-z'])
         calls.clear()
-        with mock.patch.object(cw_module.subprocess, 'run', side_effect=observed):
-            cw_module.git_hygiene(self.root, dirty=True)
+        with mock.patch.object(subprocess, 'run', side_effect=observed):
+            git.git_hygiene(self.root, dirty=True)
         self.assertTrue(any(argv[3] == str(other) and argv[4] == 'status' for argv in calls))
         self.assertTrue(all(argv[1] == '--no-optional-locks' for argv in calls))
 
@@ -221,7 +218,7 @@ class GitChecks(unittest.TestCase):
         output = self.cw('set', record, 'status=closed')
         self.assertIn('Warning: closing task with remaining worktree/branch', output)
         self.assertIn('custom-kept', output)
-        self.assertEqual(cw_module.header(record.read_text())[0]['status'], 'closed')
+        self.assertEqual(records.header(record.read_text())[0]['status'], 'closed')
         self.git('worktree', 'remove', path)
         # The standard branch name remains detectable without registration.
         self.git('branch', 'kept')

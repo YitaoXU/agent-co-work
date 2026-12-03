@@ -4,10 +4,11 @@ import unittest
 from unittest import mock
 
 import test_cw
+from cwlib import records
 
 
 class OpsTests(unittest.TestCase):
-    for name in ('setUp', 'cw', 'configure', 'calls', 'clear_calls', 'install', 'new', 'snapshot', 'module'):
+    for name in ('setUp', 'cw', 'configure', 'calls', 'clear_calls', 'install', 'new', 'snapshot'):
         locals()[name] = getattr(test_cw.CWTests, name)
 
     def coordinator(self):
@@ -16,11 +17,11 @@ class OpsTests(unittest.TestCase):
     def test_handover_requires_summary_without_mutating_files(self):
         self.install(live=True)
         p = self.coordinator()
-        module = self.module()
-        p.write_text(module.replace_section(p.read_text(), 'State', ''))
+
+        p.write_text(records.replace_section(p.read_text(), 'State', ''))
         for body in ('', '- Read outgoing coordinator record: previous.md\n- Reason: context\n',
                      '- Launch prompt: automated instructions\n'):
-            p.write_text(module.replace_section(p.read_text(), 'Handover', body))
+            p.write_text(records.replace_section(p.read_text(), 'Handover', body))
             for reason in ('context', 'tokens'):
                 with self.subTest(body=body, reason=reason):
                     before = self.snapshot()
@@ -42,11 +43,11 @@ class OpsTests(unittest.TestCase):
         self.assertIn('without re-deriving', prompt)
         name = launch[launch.index('--name') + 1]
         successor = self.root / f'cowork/projects/_misc/{name[:8]}/{name[9:]}.md'
-        self.assertIn('- Launch prompt: ' + prompt + '\n', self.module().section(successor.read_text(), 'Handover'))
+        self.assertIn('- Launch prompt: ' + prompt + '\n', records.section(successor.read_text(), 'Handover'))
 
     def test_close_worker_live_terminal_and_wrap_up(self):
         self.install(live=True)
-        p = self.new(size='small')
+        p = self.new(kind='step')
         self.cw('set', p, 'terminal=worker (t7)', 'status=wrap-up', live=True)
         self.assertEqual(self.calls(), [])
         result = self.cw('set', p, 'status=closed', live=True)
@@ -59,7 +60,7 @@ class OpsTests(unittest.TestCase):
 
     def test_close_removed_terminal_without_action_or_receipt(self):
         self.install(live=True)
-        p = self.new(size='small')
+        p = self.new(kind='step')
         self.cw('set', p, 'terminal=worker (t7)')
         original = p.read_text()
         error = {'kind': 'not_found', 'message': 'terminal does not exist'}
@@ -71,11 +72,11 @@ class OpsTests(unittest.TestCase):
                 result = self.cw('set', p, 'status=closed', live=True)
                 self.assertEqual(result.stdout + result.stderr, '')
                 self.assertEqual(self.calls(), [['get', 't7', '--json']])
-                self.assertEqual(p.read_text(), self.module().edit_header(original, {'status': 'closed'}, p))
+                self.assertEqual(p.read_text(), records.edit_header(original, {'status': 'closed'}, p))
 
     def test_close_other_terminal_lookup_errors_preserve_record(self):
         self.install(live=True)
-        p = self.new(size='small')
+        p = self.new(kind='step')
         self.cw('set', p, 'terminal=worker (t7)')
         for kind in ('unavailable', 'permission_denied'):
             self.configure(errors={'get': [{'kind': kind, 'message': 'cannot inspect terminal'}]})
@@ -87,16 +88,16 @@ class OpsTests(unittest.TestCase):
 
     def test_close_refuses_working_or_unread_without_changes(self):
         self.install(live=True)
-        p = self.new(size='small')
+        p = self.new(kind='step')
         self.cw('set', p, 'terminal=worker (t7)')
         original = p.read_text()
-        module = self.module()
+
         for outcome in ('working', 'undelivered', 'delivered'):
             with self.subTest(outcome=outcome):
                 p.write_text(original)
                 self.configure(get={'t7': {'status': {'state': outcome if outcome == 'working' else 'idle'}}})
                 if outcome != 'working':
-                    p.write_text(module.receipt_append(p.read_text(), f'REPORT ({outcome}): result; evidence', outcome))
+                    p.write_text(records.receipt_append(p.read_text(), f'REPORT ({outcome}): result; evidence', outcome))
                 before = self.snapshot()
                 self.clear_calls()
                 self.cw('set', p, 'status=closed', live=True, code=1)
@@ -107,7 +108,7 @@ class OpsTests(unittest.TestCase):
 
     def test_keep_terminal_skips_close_checks_and_coordinator_needs_consent(self):
         self.install(live=True)
-        p = self.new(size='small')
+        p = self.new(kind='step')
         self.cw('set', p, 'terminal=worker (t7)')
         self.cw('report', 'pending; evidence', env={'COWORK_TASK': str(p)}, code=1)
         self.clear_calls()
@@ -128,7 +129,7 @@ class OpsTests(unittest.TestCase):
 
     def test_close_failure_records_partial_outcome_and_preserves_header(self):
         self.install(live=True)
-        p = self.new(size='small')
+        p = self.new(kind='step')
         self.cw('set', p, 'terminal=worker (t7)')
         self.configure(fail=['rm'])
         result = self.cw('set', p, 'status=closed', live=True, code=1)
@@ -139,11 +140,11 @@ class OpsTests(unittest.TestCase):
 
     def test_status_closed_live_and_precise_blockers(self):
         self.install(live=True)
-        p = self.new(size='small')
+        p = self.new(kind='step')
         self.cw('set', p, 'terminal=worker (t7)', 'status=closed', '--keep-terminal')
         self.assertIn('! closed, live terminal', self.cw('status', live=True).stdout)
         self.cw('set', p, 'status=running')
-        module = self.module()
+
         for state, blocked in (
                 ('- quoted worker BLOCKED: old\n', False),
                 ('- Note: BLOCKED: quoted\n', False),
@@ -152,23 +153,23 @@ class OpsTests(unittest.TestCase):
                 ('- BLOCKED: old\n- UNBLOCKED: resolved\n', False),
                 ('- BLOCKED: old\n- 2026-11-30: UNBLOCKED: resolved\n', False),
                 ('- UNBLOCKED: resolved\n- BLOCKED: again\n', True)):
-            p.write_text(module.replace_section(p.read_text(), 'State', state))
+            p.write_text(records.replace_section(p.read_text(), 'State', state))
             self.assertEqual('BLOCKED: in State' in self.cw('status', live=True).stdout, blocked, state)
-        p.write_text(module.replace_section(p.read_text(), 'State', ''))
+        p.write_text(records.replace_section(p.read_text(), 'State', ''))
         self.cw('set', p, 'status=blocked', 'terminal=-')
         self.assertIn('BLOCKED:', self.cw('status').stdout)
 
     def test_closed_status_ignores_unread_and_removed_terminals_but_keeps_failures(self):
         self.install(live=True)
-        p = self.new(size='small')
+        p = self.new(kind='step')
         self.cw('set', p, 'terminal=worker (t7)', 'status=closed', '--keep-terminal')
-        module = self.module()
-        original = module.state_append(p.read_text(), 'BLOCKED: historical stop')
+
+        original = records.state_append(p.read_text(), 'BLOCKED: historical stop')
         for legacy in (True, False):
             for outcome in ('delivered', 'undelivered'):
                 line = f'REPORT ({outcome}): historical result; evidence'
-                text = (module.state_append(original, line) if legacy
-                        else module.receipt_append(original, line, outcome))
+                text = (records.state_append(original, line) if legacy
+                        else records.receipt_append(original, line, outcome))
                 p.write_text(text)
                 for terminal in ('live', 'finished', 'removed'):
                     with self.subTest(legacy=legacy, outcome=outcome, terminal=terminal):
@@ -193,7 +194,7 @@ class OpsTests(unittest.TestCase):
                         self.assertEqual(p.read_text(), text)
         # Suppression is presentation-only: close still refuses unread reports,
         # and non-closed records still expose them.
-        p.write_text(module.state_append(original, 'REPORT (delivered): historical result; evidence'))
+        p.write_text(records.state_append(original, 'REPORT (delivered): historical result; evidence'))
         self.configure()
         before = p.read_bytes()
         self.cw('set', p, 'status=closed', live=True, code=1)
@@ -203,7 +204,7 @@ class OpsTests(unittest.TestCase):
 
     def test_coordinator_direct_report_omits_copy_and_has_one_stdout_line(self):
         self.install(live=True)
-        peer = self.new('peer', size='small')
+        peer = self.new('peer', kind='step')
         self.cw('set', peer, 'terminal=peer (t7)')
         self.configure(send_errors=[{'kind': 'busy', 'message': 'busy'}, None])
         result = self.cw('report', '--to', 'peer', 'ready; evidence', live=True,
@@ -212,19 +213,19 @@ class OpsTests(unittest.TestCase):
         self.assertEqual(len(result.stdout.splitlines()), 1)
         self.assertIn('attempt 2/3', result.stderr)
         self.assertNotIn('attempt', result.stdout)
-        receipts = self.module().section(self.coordinator().read_text(), 'Receipts')
+        receipts = records.section(self.coordinator().read_text(), 'Receipts')
         self.assertIn('REPORT to peer (t7) (delivered)', receipts)
         self.assertIn('sender is current coordinator', receipts)
 
     def test_receipts_order_legacy_retries_ack_and_lint(self):
         self.install(live=True)
-        p = self.new(size='small')
-        module = self.module()
-        text = module.state_append(p.read_text(), 'REPORT (undelivered): legacy; evidence')
-        text = module.state_append(text, 'REPORT (delivered): legacy; evidence')
+        p = self.new(kind='step')
+
+        text = records.state_append(p.read_text(), 'REPORT (undelivered): legacy; evidence')
+        text = records.state_append(text, 'REPORT (delivered): legacy; evidence')
         p.write_text(text)
-        self.assertEqual(module.unresolved_reports(text), set())
-        self.assertEqual(module.unresolved_reports(text, unread=True), {('coordinator', 'legacy; evidence')})
+        self.assertEqual(records.unresolved_reports(text), set())
+        self.assertEqual(records.unresolved_reports(text, unread=True), {('coordinator', 'legacy; evidence')})
         self.cw('ack', p)
         self.assertIn('nothing pending', self.cw('ack', p).stdout)
         env = {'COWORK_TASK': str(p)}
@@ -235,11 +236,11 @@ class OpsTests(unittest.TestCase):
         self.assertLess(text.index('## State'), text.index('## Receipts'))
         self.assertLess(text.index('## Receipts'), text.index('## Wrap-up'))
         self.cw('report', 'result 0; evidence', env=env, code=1)
-        self.assertIn(('coordinator', 'result 0; evidence'), module.unresolved_reports(p.read_text()))
+        self.assertIn(('coordinator', 'result 0; evidence'), records.unresolved_reports(p.read_text()))
         self.cw('report', 'result 0; evidence', live=True, env=env)
-        self.assertEqual(module.unresolved_reports(p.read_text()), set())
+        self.assertEqual(records.unresolved_reports(p.read_text()), set())
         self.cw('ack', p)
-        self.assertEqual(module.unresolved_reports(p.read_text(), unread=True), set())
+        self.assertEqual(records.unresolved_reports(p.read_text(), unread=True), set())
 
     def test_new_refuses_noncoordinator_before_worktree_or_file_writes(self):
         self.install()

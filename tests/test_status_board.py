@@ -3,10 +3,11 @@ import datetime as dt
 from unittest import TestCase, mock
 
 import test_cw
+from cwlib import records
 
 
 class StatusBoardTests(TestCase):
-    for name in ('cw', 'configure', 'calls', 'clear_calls', 'install', 'module'):
+    for name in ('cw', 'configure', 'calls', 'clear_calls', 'install'):
         locals()[name] = getattr(test_cw.CWTests, name)
 
     def setUp(self):
@@ -15,17 +16,17 @@ class StatusBoardTests(TestCase):
         with mock.patch.object(test_cw, 'SCRATCH', scratch):
             test_cw.CWTests.setUp(self)
         self.install()
-        self.cli = self.module()
+
         self.folder = self.root / 'cowork/projects/_misc'
 
     def record(self, name, kind='task', status='draft', parent='-', day=test_cw.DAY,
                state=(), terminal='-'):
         path = self.folder / day / (name + '.md')
         path.parent.mkdir(parents=True, exist_ok=True)
-        text = self.cli.new_text(name, kind, parent, 'advisor')
-        text = self.cli.edit_header(text, {'status': status, 'terminal': terminal})
+        text = records.new_text(name, kind, parent, 'advisor')
+        text = records.edit_header(text, {'status': status, 'terminal': terminal})
         for line in state:
-            text = self.cli.state_append(text, line)
+            text = records.state_append(text, line)
         path.write_text(text)
         return path
 
@@ -42,7 +43,7 @@ class StatusBoardTests(TestCase):
         self.record('stopped', status='blocked', state=['awaiting input'])
         self.record('past', status='closed', state=['BLOCKED: old'])
         report = self.record('report', status='approved')
-        report.write_text(self.cli.receipt_append(report.read_text(), 'REPORT (delivered): ready', 'delivered'))
+        report.write_text(records.receipt_append(report.read_text(), 'REPORT (delivered): ready', 'delivered'))
 
         expected = [
             'Needs you:',
@@ -103,7 +104,7 @@ class StatusBoardTests(TestCase):
         self.record('standalone', 'step')
         self.cw('index')
         index = (self.folder / 'INDEX.md').read_text()
-        active = self.cli.section(index, 'Active')
+        active = records.section(index, 'Active')
         dated = index.split('### ' + day + '\n')[1].split('### 20000101')[0]
         work = f'- [work]({day}/work.md) | task | advisor | draft | -'
         child = f'  - [child]({day}/child.md) | step | advisor | draft | - | parent: work'
@@ -133,8 +134,8 @@ class StatusBoardTests(TestCase):
         self.record('second', status='closed')
         self.cw('index')
         text = overview.read_text()
-        self.assertIn('[active]', self.cli.section(text, 'Active tasks'))
-        recent = self.cli.section(text, 'Other tasks of the last 7 days')
+        self.assertIn('[active]', records.section(text, 'Active tasks'))
+        recent = records.section(text, 'Other tasks of the last 7 days')
         rows = [line for line in recent.splitlines() if line.startswith('- ')]
         self.assertEqual([line.split(']')[0][3:] for line in rows[:-1]],
                          ['first', 'second'] + [f'older-{i}' for i in range(8)])

@@ -2,8 +2,6 @@
 import datetime as dt
 import hashlib
 import json
-import importlib.machinery
-import importlib.util
 import os
 from pathlib import Path
 import re
@@ -13,11 +11,14 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
 REPO = Path(__file__).resolve().parents[1]
 CW = REPO / 'bin/cw'
+sys.path.insert(0, str(CW.parent))
+from cwlib import approve, core as cw_core, handover, herdr, launch as launcher, records, seats as seat_table
 SCRATCH = REPO / '.tmp'
 SCREENS = REPO / 'tests/fixtures/screens'
 DAY = dt.date.today().strftime('%Y%m%d')
@@ -182,7 +183,7 @@ class CWTests(unittest.TestCase):
         self.config.write_text('{}')
         self.env = {k: v for k, v in os.environ.items() if not k.startswith(('HC_', 'COWORK_', 'ANTIGRAVITY_', 'HERDR_APP_'))}
         self.env.update(PATH=str(fake_dir) + os.pathsep + os.environ.get('PATH', ''),
-                        COWORK_NO_WATCH='1', COWORK_CONFIG_DIR=str(self.work / 'machine config'),
+                        HC_SESSION='cw-test-' + self.work.name, COWORK_NO_WATCH='1', COWORK_CONFIG_DIR=str(self.work / 'machine config'),
                         FAKE_LOG=str(self.log), FAKE_CONFIG=str(self.config), FAKE_PROJECT=str(self.root),
                         TMPDIR=str(SCRATCH), PYTHONDONTWRITEBYTECODE='1',
                         GIT_CEILING_DIRECTORIES=str(self.work))
@@ -212,7 +213,6 @@ class CWTests(unittest.TestCase):
         return [screen, screen, screen, selected]
 
     def run_recheck_trust(self, accepted_on=1, redraw=False, deadline=120):
-        module = self.module()
         before = (SCREENS / 'claude-trust-recheck2.txt').read_text()
         folder = next(line.strip() for line in before.splitlines() if line.strip().startswith('/'))
         before = before.replace(folder, str(self.root))
@@ -233,12 +233,12 @@ class CWTests(unittest.TestCase):
         def sleep(seconds):
             elapsed[0] += seconds
         result, error = None, None
-        with mock.patch.object(module, 'hc', side_effect=fake_hc), \
-                mock.patch.object(module.time, 'monotonic', side_effect=lambda: elapsed[0]), \
-                mock.patch.object(module.time, 'sleep', side_effect=sleep), mock.patch.object(module.sys, 'stderr'):
+        with mock.patch.object(herdr, 'hc', side_effect=fake_hc), \
+                mock.patch.object(time, 'monotonic', side_effect=lambda: elapsed[0]), \
+                mock.patch.object(time, 'sleep', side_effect=sleep), mock.patch.object(sys, 'stderr'):
             try:
-                result = module.approve(self.root, 't45', 'claude', set(), screen=before, deadline=deadline)
-            except module.CWError as exc:
+                result = approve.approve(self.root, 't45', 'claude', set(), screen=before, deadline=deadline)
+            except cw_core.CWError as exc:
                 error = exc
         return result, error, elapsed[0], calls
 
@@ -248,7 +248,7 @@ class CWTests(unittest.TestCase):
         before = before.replace(folder, str(self.root))
         initial = before if initial is None else initial
         after = self.claude_screens(before)[-1] if after is None else after
-        module, elapsed, navigation, calls = self.module(), [0], [False], []
+        elapsed, navigation, calls = [0], [False], []
         def fake_hc(*args, **kwargs):
             calls.append(args)
             if args[0] == 'read':
@@ -260,13 +260,13 @@ class CWTests(unittest.TestCase):
         def sleep(seconds):
             elapsed[0] += seconds
         result, error = None, None
-        with mock.patch.object(module, 'hc', side_effect=fake_hc), \
-                mock.patch.object(module.time, 'monotonic', side_effect=lambda: elapsed[0]), \
-                mock.patch.object(module.time, 'sleep', side_effect=sleep), mock.patch.object(module.sys, 'stderr'):
+        with mock.patch.object(herdr, 'hc', side_effect=fake_hc), \
+                mock.patch.object(time, 'monotonic', side_effect=lambda: elapsed[0]), \
+                mock.patch.object(time, 'sleep', side_effect=sleep), mock.patch.object(sys, 'stderr'):
             try:
-                result = module.approve(self.root, name, 'claude', seen if seen is not None else set(),
+                result = approve.approve(self.root, name, 'claude', seen if seen is not None else set(),
                                         screen=initial, deadline=120)
-            except module.CWError as exc:
+            except cw_core.CWError as exc:
                 error = exc
         return result, error, [list(args[2:-1]) for args in calls if args[0] == 'keys']
 
@@ -284,23 +284,16 @@ class CWTests(unittest.TestCase):
                                '## Handover\n- Session: fixture prepared; next: test the operation.\n'))
         self.clear_calls()
 
-    def new(self, task='work', seat='worker-heavy', size='large', approve=True):
-        self.cw('new', task, '--seat', seat, '--size', size)
+    def new(self, task='work', seat='worker-heavy', kind='task', approve=True):
+        self.cw('new', task, '--seat', seat, '--kind', kind)
         p = self.root / f'cowork/projects/_misc/{DAY}/{task}.md'
-        if approve and size == 'large':
+        if approve and kind == 'task':
             self.cw('set', p, 'status=approved', f'approved=user, {dt.date.today()}')
         return p
 
     def snapshot(self):
         return {p.relative_to(self.root).as_posix(): (p.read_bytes(), p.stat().st_mtime_ns, p.stat().st_mode)
                 for p in self.root.rglob('*') if p.is_file()}
-
-    def module(self):
-        loader = importlib.machinery.SourceFileLoader('cw_test', str(CW))
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        module = importlib.util.module_from_spec(spec)
-        loader.exec_module(module)
-        return module
 
     def test_help_lists_commands(self):
         output = self.cw('--help').stdout
@@ -516,6 +509,7 @@ class CWTests(unittest.TestCase):
         isolated.mkdir()
         script = isolated / 'cw'
         shutil.copyfile(self.root / 'cowork/cw', script)
+        shutil.copytree(self.root / 'cowork/cwlib', isolated / 'cwlib')
         fresh = self.work / 'fresh'
         fresh.mkdir()
         (fresh / 'templates').mkdir()
@@ -528,7 +522,7 @@ class CWTests(unittest.TestCase):
         for base in ('.agents/skills', '.claude/skills'):
             self.assertEqual((fresh / base / 'cowork-away/SKILL.md').read_bytes(),
                              (REPO / 'skills/cowork-away/SKILL.md').read_bytes())
-        self.cw('new', 'portable', '--seat', 'advisor', '--size', 'small', script=fresh / 'cowork/cw', cwd=fresh)
+        self.cw('new', 'portable', '--seat', 'advisor', '--kind', 'step', script=fresh / 'cowork/cw', cwd=fresh)
         self.cw('start', f'cowork/projects/_misc/{DAY}/portable.md', script=fresh / 'cowork/cw', cwd=fresh)
         self.assertEqual(self.calls(), [])
 
@@ -542,7 +536,7 @@ class CWTests(unittest.TestCase):
         self.assertIn('worker-text\tagy\tgemini-4-neon-xhigh\txhigh\tlong\n', fresh)
         self.assertIn('auditor\tcodex\tgpt-6.2-astra\txhigh\tlong\n', fresh)
         self.assertIn('discussion\tclaude', fresh)
-        self.assertEqual(tuple(self.module().seat_rows(fresh)),
+        self.assertEqual(tuple(seat_table.seat_rows(fresh)),
                          ('coordinator', 'coordinator-alt', 'advisor', 'worker-heavy', 'worker-light',
                           'worker-text', 'auditor', 'discussion'))
         legacy = '\n'.join(line for line in fresh.splitlines()
@@ -604,7 +598,7 @@ class CWTests(unittest.TestCase):
         self.assertEqual(address.read_text(), '* t1 User opened terminal\n')
         record = self.root / f'cowork/projects/_misc/{DAY}/coordinator.md'
         self.assertIn('terminal: User opened terminal (t1)', record.read_text())
-        successor = self.new('successor', seat='coordinator', size='small')
+        successor = self.new('successor', seat='coordinator', kind='step')
         self.cw('set', successor, 'kind=seat', 'parent=coordinator')
         for title in ('Another title', None):
             address.write_text('* t1 User opened terminal\n')
@@ -644,14 +638,14 @@ class CWTests(unittest.TestCase):
                 env=own, script=self.root / 'cowork/cw')
         self.assertEqual(sum(a != b for a, b in zip(before, table.read_text().splitlines())), 1)
         self.assertIn('# personal comment', table.read_text())
-        self.assertEqual(self.module().get_seat(self.root, 'worker-light')['args'], extra)
+        self.assertEqual(seat_table.get_seat(self.root, 'worker-light')['args'], extra)
         result = self.cw('seat', 'set', 'worker-light', 'agy', 'other', 'xhigh', env=own)
         self.assertIn('dropped args', result.stdout)
         self.assertIn(extra, result.stdout)
-        self.assertEqual(self.module().get_seat(self.root, 'worker-light')['args'], '-')
+        self.assertEqual(seat_table.get_seat(self.root, 'worker-light')['args'], '-')
         self.assertIn('args=', task.read_text())
         self.cw('seat', 'set', 'worker-light', 'agy', 'other', 'xhigh', '--args=-', env=own)
-        self.assertEqual(self.module().get_seat(self.root, 'worker-light')['args'], '-')
+        self.assertEqual(seat_table.get_seat(self.root, 'worker-light')['args'], '-')
         self.assertIn('# personal comment', table.read_text())
         self.assertEqual(coordinator.read_bytes(), coordinator_before)
         self.assertEqual(self.calls(), [])
@@ -663,7 +657,7 @@ class CWTests(unittest.TestCase):
         for agent in ('codex', 'agy', 'claude'):
             with self.subTest(agent=agent):
                 self.cw('seat', 'set', 'worker-light', agent, 'model', 'high', f'--args={extra}')
-                p = self.new(agent, seat='worker-light', size='small')
+                p = self.new(agent, seat='worker-light', kind='step')
                 before = self.snapshot()
                 preview = self.cw('start', p, '--print').stdout
                 self.assertEqual(first_command(preview)[-len(expected):], expected)
@@ -678,7 +672,7 @@ class CWTests(unittest.TestCase):
         self.install()
         self.cw('seat', 'set', 'worker-light', 'codex', 'model', 'max', '--args=--sandbox workspace-write')
         table = (self.root / 'cowork/seats.tsv').read_bytes()
-        p = self.new(seat='worker-light', size='small')
+        p = self.new(seat='worker-light', kind='step')
         self.cw('set', p, 'args=--tag "two words"')
         for agent in ('agy', 'claude', 'codex'):
             with self.subTest(agent=agent):
@@ -724,11 +718,10 @@ class CWTests(unittest.TestCase):
                 self.assertEqual(self.calls(), [])
 
     def test_legacy_and_dash_seat_args_mean_no_extra_arguments(self):
-        module = self.module()
         for suffix in ('', ' -', ' ""'):
             with self.subTest(suffix=suffix):
-                row = module.seat_rows('worker-light codex model high long' + suffix)['worker-light']
-                self.assertEqual(module.extra_argv(row['args']), [])
+                row = seat_table.seat_rows('worker-light codex model high long' + suffix)['worker-light']
+                self.assertEqual(records.extra_argv(row['args']), [])
 
     def test_new_and_set_preserve_body_and_validate_names(self):
         self.install()
@@ -737,15 +730,15 @@ class CWTests(unittest.TestCase):
         before = p.read_text().split('## Goal', 1)[1]
         self.cw('set', p, 'status=approved', f'approved=user, {dt.date.today()}')
         self.assertEqual(before, p.read_text().split('## Goal', 1)[1])
-        self.cw('new', 'work', '--seat', 'advisor', '--size', 'small', code=1)
+        self.cw('new', 'work', '--seat', 'advisor', '--kind', 'step', code=1)
         for name in ('../bad', 'x' * 21, 'Uppercase', ''):
-            self.cw('new', name, '--seat', 'advisor', '--size', 'small', code=1)
+            self.cw('new', name, '--seat', 'advisor', '--kind', 'step', code=1)
         self.cw('set', p, 'unknown=value', code=1)
 
     def test_task_agent_override_preserves_seat_and_can_be_reset(self):
         self.install()
         table = (self.root / 'cowork/seats.tsv').read_bytes()
-        self.cw('new', 'custom', '--seat', 'worker-heavy', '--size', 'small',
+        self.cw('new', 'custom', '--seat', 'worker-heavy', '--kind', 'step',
                 '--agent', 'agy:user-model:xhigh:short')
         p = self.root / f'cowork/projects/_misc/{DAY}/custom.md'
         self.assertIn('agent: agy:user-model:xhigh:short', p.read_text())
@@ -771,7 +764,7 @@ class CWTests(unittest.TestCase):
 
     def test_task_agent_override_inherits_short_life_and_supports_old_records(self):
         self.install()
-        p = self.new(seat='advisor', size='small')
+        p = self.new(seat='advisor', kind='step')
         self.assertIn('agent: -', p.read_text())
         p.write_text(p.read_text().replace('agent: -\n', ''))
         self.assertIn('agy --model', self.cw('start', p, '--print').stdout)
@@ -784,7 +777,7 @@ class CWTests(unittest.TestCase):
 
     def test_task_agent_override_rejects_bad_values_before_changes_or_launches(self):
         self.install()
-        p = self.new(size='small')
+        p = self.new(kind='step')
         original = p.read_text()
         for value in ('', 'codex', 'codex:model', 'codex::high', 'codex:model:',
                       'codex:model:high:', 'codex:model:high:forever', 'codex:model:high:long:extra',
@@ -792,7 +785,7 @@ class CWTests(unittest.TestCase):
                       'codex:model:high\nstatus: closed'):
             with self.subTest(value=value):
                 before = self.snapshot()
-                self.cw('new', 'invalid', '--seat', 'advisor', '--size', 'small', '--agent', value, code=1)
+                self.cw('new', 'invalid', '--seat', 'advisor', '--kind', 'step', '--agent', value, code=1)
                 self.cw('set', p, 'agent=' + value, code=1)
                 self.assertEqual(before, self.snapshot())
                 self.assertEqual(self.calls(), [])
@@ -801,7 +794,7 @@ class CWTests(unittest.TestCase):
             self.cw('start', p, *flags, live=True, code=1)
         self.assertEqual(self.calls(), [])
 
-    def test_large_approval_gate(self):
+    def test_task_approval_gate(self):
         self.install()
         p = self.new(approve=False)
         self.cw('start', p, live=True, code=1)
@@ -816,7 +809,7 @@ class CWTests(unittest.TestCase):
         self.install()
         p = self.new(approve=False)
         before = self.snapshot()
-        for key, invalid in (('size', ('Large', 'urgent', '')), ('status', ('Approved', 'unknown', ''))):
+        for key, invalid in (('kind', ('Task', 'urgent', '')), ('status', ('Approved', 'unknown', ''))):
             for value in invalid:
                 with self.subTest(key=key, value=value):
                     result = self.cw('set', p, f'{key}={value}', code=1)
@@ -858,15 +851,6 @@ class CWTests(unittest.TestCase):
                     self.assertIn(str(p), result.stderr)
                     self.assertEqual(self.snapshot(), before)
                 self.assertEqual(self.calls(), [])
-
-    def test_seat_text_adds_agent_field_to_legacy_template(self):
-        module = self.module()
-        legacy = (REPO / 'templates/task.md').read_text().replace('agent: -\n', '')
-        legacy = legacy.replace('kind: {kind}', 'size: {size}').format(task='successor', size='seat', project='-', line='-', parent='coordinator', seat='coordinator')
-        with mock.patch.object(module, 'render', return_value=legacy):
-            text = module.new_text('successor', 'seat', 'coordinator', 'coordinator')
-        self.assertEqual(module.header(text)[0]['agent'], '-')
-        self.assertIn('## Handover\n', text)
 
     def test_coordinator_identity_refuses_before_side_effects(self):
         self.install(live=True)
@@ -913,7 +897,7 @@ class CWTests(unittest.TestCase):
         self.cw('lock', 'release', 'gpu', '--force', '--holder', f'{DAY}/coordinator', code=3)  # release succeeds; report is offline
         self.cw('report', 'identity exemption; result.md', env=coord_env)
         self.assertTrue(any(c[:2] == ['send', 't1'] for c in self.calls()))
-        successor = self.new('successor', seat='coordinator', size='small')
+        successor = self.new('successor', seat='coordinator', kind='step')
         self.cw('set', successor, 'kind=seat', 'parent=coordinator')
         self.cw('handover', '--accept', env={'HC_TERMINAL_ID': 't99', 'COWORK_TASK': str(successor)})
         self.assertTrue((self.root / 'cowork/coordinator.addr').read_text().startswith('* t99 '))
@@ -1038,16 +1022,15 @@ class CWTests(unittest.TestCase):
                 self.assertEqual(self.calls(), expected)
 
     def test_approve_ansi_wrapped_trust_and_folder(self):
-        module = self.module()
         for agent, option in (('codex', 'Trust and continue'),
                               ('claude', 'Yes, I trust this folder'), ('agy', 'Trust folder')):
             with self.subTest(agent=agent):
                 screen = f'Do you trust this folder?\n{self.root}\n❯ 1. {option}\n  2. No, exit'
                 styled = re.sub(r'\b(trust|folder)\b', lambda m: '\x1b[32m' + m[0] + '\x1b[0m',
                                 screen, flags=re.I)
-                self.assertEqual(module.approval_menu(styled, agent), module.approval_menu(screen, agent))
-                self.assertEqual(module.approval_keys(self.root, styled, agent), ['enter'])
-                self.assertIsNone(module.approval_keys(self.root, styled.replace(str(self.root), str(self.work)), agent))
+                self.assertEqual(approve.approval_menu(styled, agent), approve.approval_menu(screen, agent))
+                self.assertEqual(approve.approval_keys(self.root, styled, agent), ['enter'])
+                self.assertIsNone(approve.approval_keys(self.root, styled.replace(str(self.root), str(self.work)), agent))
 
     def test_approve_sanitized_captured_screens(self):
         self.install()
@@ -1215,16 +1198,15 @@ class CWTests(unittest.TestCase):
         self.assertEqual(len([c for c in calls if c[0] == 'read']), 5)
 
     def test_unmatched_blocked_screen_stops_after_three_identical_reads(self):
-        module = self.module()
         for screens in (['Signing in...'] * 3,
                         ['Trust this folder? A', 'Trust this folder? A', 'Trust this folder? B'] + ['Trust this folder? B'] * 2):
             with self.subTest(screens=screens):
                 unread = iter(screens)
                 def fake_hc(*args, **kwargs):
                     return next(unread) if args[0] == 'read' else {'status': 'blocked'}
-                with mock.patch.object(module, 'hc', side_effect=fake_hc) as calls, mock.patch.object(module.time, 'sleep'), mock.patch.object(module.sys, 'stderr'):
-                    with self.assertRaises(module.Blocked):
-                        module.wait_ready('t42', self.root, 'codex')
+                with mock.patch.object(herdr, 'hc', side_effect=fake_hc) as calls, mock.patch.object(time, 'sleep'), mock.patch.object(sys, 'stderr'):
+                    with self.assertRaises(cw_core.Blocked):
+                        launcher.wait_ready('t42', self.root, 'codex')
                 self.assertEqual(sum(call.args[0] == 'read' for call in calls.call_args_list), len(screens))
                 self.assertFalse(any(call.args[0] == 'keys' for call in calls.call_args_list))
 
@@ -1270,7 +1252,6 @@ class CWTests(unittest.TestCase):
         self.assertEqual(len([c for c in self.calls() if c[0] == 'keys']), 1)
 
     def test_claude_traced_trust_separates_navigation_and_confirmation(self):
-        module = self.module()
         before = (SCREENS / 'claude-trust-run2-before.txt').read_text()
         selected = (SCREENS / 'claude-trust-run2-selected.txt').read_text()
         root = Path(next(line.strip() for line in before.splitlines() if line.strip().startswith('/')))
@@ -1287,10 +1268,10 @@ class CWTests(unittest.TestCase):
                             'foreground': {'cwd': str(root)}}
                 def sleep(seconds):
                     elapsed[0] += seconds
-                with mock.patch.object(module, 'hc', side_effect=fake_hc), \
-                        mock.patch.object(module.time, 'monotonic', side_effect=lambda: elapsed[0]), \
-                        mock.patch.object(module.time, 'sleep', side_effect=sleep):
-                    self.assertTrue(module.approve(root, 't42', 'claude', set(), screen=screen))
+                with mock.patch.object(herdr, 'hc', side_effect=fake_hc), \
+                        mock.patch.object(time, 'monotonic', side_effect=lambda: elapsed[0]), \
+                        mock.patch.object(time, 'sleep', side_effect=sleep):
+                    self.assertTrue(approve.approve(root, 't42', 'claude', set(), screen=screen))
                 keys = [(when, args[2:-1]) for when, args in calls if args[0] == 'keys']
                 self.assertEqual([args for _, args in keys], expected_keys)
                 self.assertGreaterEqual(keys[0][0], 2)
@@ -1300,7 +1281,6 @@ class CWTests(unittest.TestCase):
                 self.assertEqual([args[0] for _, args in calls][-3:], ['read', 'get', 'keys'])
 
     def test_claude_traced_trust_revalidates_before_enter(self):
-        module = self.module()
         before = (SCREENS / 'claude-trust-run2-before.txt').read_text()
         selected = (SCREENS / 'claude-trust-run2-selected.txt').read_text()
         root = Path(next(line.strip() for line in before.splitlines() if line.strip().startswith('/')))
@@ -1316,44 +1296,41 @@ class CWTests(unittest.TestCase):
                         'state': 'live', 'status': {'state': 'blocked'}, 'foreground': {'cwd': str(root)}}
                 def sleep(seconds):
                     elapsed[0] += seconds
-                with mock.patch.object(module, 'hc', side_effect=fake_hc) as calls, \
-                        mock.patch.object(module.time, 'monotonic', side_effect=lambda: elapsed[0]), \
-                        mock.patch.object(module.time, 'sleep', side_effect=sleep), mock.patch.object(module.sys, 'stderr'):
-                    with self.assertRaisesRegex(module.Blocked, 'approval keys were already pressed'):
-                        module.approve(root, 't42', 'claude', set(), screen=before)
+                with mock.patch.object(herdr, 'hc', side_effect=fake_hc) as calls, \
+                        mock.patch.object(time, 'monotonic', side_effect=lambda: elapsed[0]), \
+                        mock.patch.object(time, 'sleep', side_effect=sleep), mock.patch.object(sys, 'stderr'):
+                    with self.assertRaisesRegex(cw_core.Blocked, 'approval keys were already pressed'):
+                        approve.approve(root, 't42', 'claude', set(), screen=before)
                 self.assertEqual([call.args[2:-1] for call in calls.call_args_list if call.args[0] == 'keys'],
                                  [('down',)] * (3 if after == before else 1))
                 if after == before:
                     self.assertLessEqual(elapsed[0], 5)
 
     def test_claude_traced_trust_pathless_confirmation_rechecks_foreground(self):
-        module = self.module()
         screen = (SCREENS / 'claude-trust.txt').read_text().replace('❯ No, exit', '  No, exit').replace(
             '  Yes, I trust this folder', '❯ Yes, I trust this folder')
         contexts = iter([str(self.root), str(self.work)])
         def fake_hc(*args, **kwargs):
             return screen if args[0] == 'read' else {
                 'state': 'live', 'status': {'state': 'blocked'}, 'foreground': {'cwd': next(contexts)}}
-        with mock.patch.object(module, 'hc', side_effect=fake_hc) as calls, \
-                mock.patch.object(module.time, 'sleep'), mock.patch.object(module.sys, 'stderr'):
-            with self.assertRaisesRegex(module.Blocked, 'no keys were pressed'):
-                module.approve(self.root, 't42', 'claude', set(), screen=screen)
+        with mock.patch.object(herdr, 'hc', side_effect=fake_hc) as calls, \
+                mock.patch.object(time, 'sleep'), mock.patch.object(sys, 'stderr'):
+            with self.assertRaisesRegex(cw_core.Blocked, 'no keys were pressed'):
+                approve.approve(self.root, 't42', 'claude', set(), screen=screen)
         self.assertFalse(any(call.args[0] == 'keys' for call in calls.call_args_list))
 
     def test_claude_traced_trust_never_navigates_after_prompt_finishes(self):
-        module = self.module()
         screen = (SCREENS / 'claude-trust.txt').read_text()
         for status in ('working', 'idle', 'done'):
             with self.subTest(status=status), \
-                    mock.patch.object(module, 'hc', return_value={'state': 'live',
+                    mock.patch.object(herdr, 'hc', return_value={'state': 'live',
                                       'foreground': {'cwd': str(self.root)}, 'status': {'state': status}}) as calls, \
-                    mock.patch.object(module.sys, 'stderr'):
-                with self.assertRaisesRegex(module.Blocked, 'no keys were pressed'):
-                    module.approve(self.root, 't42', 'claude', screen=screen)
+                    mock.patch.object(sys, 'stderr'):
+                with self.assertRaisesRegex(cw_core.Blocked, 'no keys were pressed'):
+                    approve.approve(self.root, 't42', 'claude', screen=screen)
                 self.assertEqual([call.args[0] for call in calls.call_args_list], ['get'])
 
     def test_claude_traced_trust_skips_enter_when_prompt_finishes_during_pause(self):
-        module = self.module()
         screens = self.claude_screens((SCREENS / 'claude-trust.txt').read_text())
         before, selected = screens[0], screens[-1]
         for status in ('working', 'idle', 'done'):
@@ -1364,22 +1341,21 @@ class CWTests(unittest.TestCase):
                         return selected
                     return {'state': 'live', 'foreground': {'cwd': str(self.root)},
                             'status': {'state': next(contexts)}} if args[0] == 'get' else {}
-                with mock.patch.object(module, 'hc', side_effect=fake_hc) as calls, \
-                        mock.patch.object(module.time, 'sleep'):
-                    self.assertTrue(module.approve(self.root, 't42', 'claude', set(), screen=before))
+                with mock.patch.object(herdr, 'hc', side_effect=fake_hc) as calls, \
+                        mock.patch.object(time, 'sleep'):
+                    self.assertTrue(approve.approve(self.root, 't42', 'claude', set(), screen=before))
                 self.assertFalse(any(call.args[0] == 'keys' for call in calls.call_args_list))
 
     def test_traced_trust_blocked_messages_distinguish_prior_keys(self):
-        module = self.module()
         screen = f'Trust this folder?\n{self.root}\n> 1. Trust and continue\n  2. Quit'
         seen = set()
-        with mock.patch.object(module, 'hc') as calls, mock.patch.object(module.sys, 'stderr'):
-            with self.assertRaisesRegex(module.Blocked, 'no keys were pressed'):
-                module.approve(self.root, 't42', 'codex', seen, screen='Unknown prompt')
+        with mock.patch.object(herdr, 'hc') as calls, mock.patch.object(sys, 'stderr'):
+            with self.assertRaisesRegex(cw_core.Blocked, 'no keys were pressed'):
+                approve.approve(self.root, 't42', 'codex', seen, screen='Unknown prompt')
             calls.assert_not_called()
-            self.assertTrue(module.approve(self.root, 't42', 'codex', seen, screen=screen))
-            with self.assertRaisesRegex(module.Blocked, 'approval keys were already pressed'):
-                module.approve(self.root, 't42', 'codex', seen, screen=screen)
+            self.assertTrue(approve.approve(self.root, 't42', 'codex', seen, screen=screen))
+            with self.assertRaisesRegex(cw_core.Blocked, 'approval keys were already pressed'):
+                approve.approve(self.root, 't42', 'codex', seen, screen=screen)
             calls.assert_called_once_with('keys', 't42', 'enter', '--json', deadline=mock.ANY)
 
     def test_claude_recheck_trust_retries_dropped_navigation(self):
@@ -1467,32 +1443,30 @@ class CWTests(unittest.TestCase):
         self.assertNotIn('status: running', p.read_text())
 
     def test_startup_retry_has_sixty_second_deadline(self):
-        module = self.module()
         elapsed = [0]
         calls = []
         def fake_hc(*args, **kwargs):
             calls.append(args[0])
             if args[0] == 'send':
-                raise module.HCError('startup', {'kind': 'unavailable', 'message': 'still starting'})
+                raise cw_core.HCError('startup', {'kind': 'unavailable', 'message': 'still starting'})
             return 'screen'
         def sleep(seconds):
             elapsed[0] += seconds
-        with mock.patch.object(module, 'hc', side_effect=fake_hc), mock.patch.object(module.time, 'monotonic', side_effect=lambda: elapsed[0]), mock.patch.object(module.time, 'sleep', side_effect=sleep):
-            with self.assertRaises(module.HCError):
-                module.send_ready('t42', 'task')
+        with mock.patch.object(herdr, 'hc', side_effect=fake_hc), mock.patch.object(time, 'monotonic', side_effect=lambda: elapsed[0]), mock.patch.object(time, 'sleep', side_effect=sleep):
+            with self.assertRaises(cw_core.HCError):
+                herdr.send_ready('t42', 'task')
         self.assertEqual(elapsed[0], 60)
         self.assertEqual(calls, ['send', 'read'] * (len(calls) // 2))
 
     def test_hc_timeout_uses_remaining_budget_or_fixed_default(self):
-        module = self.module()
         result = subprocess.CompletedProcess(['hc'], 0, '{}', '')
-        with mock.patch.object(module.time, 'monotonic', return_value=100), mock.patch.object(module.subprocess, 'run', return_value=result) as run:
-            module.hc('get', 't42', '--json')
+        with mock.patch.object(time, 'monotonic', return_value=100), mock.patch.object(subprocess, 'run', return_value=result) as run:
+            herdr.hc('get', 't42', '--json')
             self.assertEqual(run.call_args.kwargs['timeout'], 60)
-            module.hc('get', 't42', '--json', deadline=100.25)
+            herdr.hc('get', 't42', '--json', deadline=100.25)
             self.assertEqual(run.call_args.kwargs['timeout'], .25)
-            with self.assertRaisesRegex(module.HCTimeout, 'deadline expired.*inspection required'):
-                module.hc('send', 't42', 'task', deadline=100)
+            with self.assertRaisesRegex(cw_core.HCTimeout, 'deadline expired.*inspection required'):
+                herdr.hc('send', 't42', 'task', deadline=100)
             self.assertEqual(run.call_count, 2)
 
     def test_opt_in_trace_records_launch_and_approval_outside_project(self):
@@ -1539,22 +1513,21 @@ class CWTests(unittest.TestCase):
             self.assertIsInstance(entry['pid'], int)
 
     def test_trace_distinguishes_unmatched_and_repeated_approval_decisions(self):
-        module = self.module()
         trace_path = self.work / 'decisions.jsonl'
         screen = f'Trust this folder?\n{self.root}\n> 1. Trust and continue\n  2. Quit'
         with mock.patch.dict(os.environ, COWORK_TRACE=str(trace_path)), \
-                mock.patch.object(module.subprocess, 'run',
+                mock.patch.object(subprocess, 'run',
                                   return_value=subprocess.CompletedProcess(['hc'], 0, '{}', '')) as run, \
-                mock.patch.object(module.sys, 'stderr'):
-            self.assertFalse(module.approve(self.root, 't42', 'codex', screen='Drawing...',
+                mock.patch.object(sys, 'stderr'):
+            self.assertFalse(approve.approve(self.root, 't42', 'codex', screen='Drawing...',
                                             required=False, repeats=2))
-            with self.assertRaises(module.Blocked):
-                module.approve(self.root, 't42', 'codex', screen='Drawing...', repeats=3)
+            with self.assertRaises(cw_core.Blocked):
+                approve.approve(self.root, 't42', 'codex', screen='Drawing...', repeats=3)
             seen = set()
-            self.assertTrue(module.approve(self.root, 't42', 'codex', seen, screen=screen,
+            self.assertTrue(approve.approve(self.root, 't42', 'codex', seen, screen=screen,
                                            required=False, repeats=1))
-            with self.assertRaises(module.Blocked):
-                module.approve(self.root, 't42', 'codex', seen, screen=screen,
+            with self.assertRaises(cw_core.Blocked):
+                approve.approve(self.root, 't42', 'codex', seen, screen=screen,
                                required=False, repeats=1)
         self.assertEqual(run.call_count, 1)
         entries = [json.loads(line) for line in trace_path.read_text().splitlines()]
@@ -1565,23 +1538,22 @@ class CWTests(unittest.TestCase):
                           ('keys', False, False, 1, False), ('blocked', False, True, 1, False)])
 
     def test_trace_records_hc_errors_and_timeouts_without_retry(self):
-        module = self.module()
         trace_path = self.work / 'errors.jsonl'
         error = {'kind': 'unavailable', 'message': 'still starting'}
         with mock.patch.dict(os.environ, COWORK_TRACE=str(trace_path)), \
-                mock.patch.object(module.time, 'monotonic', return_value=100), \
-                mock.patch.object(module.subprocess, 'run') as run:
+                mock.patch.object(time, 'monotonic', return_value=100), \
+                mock.patch.object(subprocess, 'run') as run:
             run.return_value = subprocess.CompletedProcess(['hc'], 1, '', json.dumps({'error': error}))
-            with self.assertRaises(module.HCError):
-                module.hc('get', 't42', '--json')
+            with self.assertRaises(cw_core.HCError):
+                herdr.hc('get', 't42', '--json')
             run.return_value = subprocess.CompletedProcess(['hc'], 0, json.dumps({'error': error}), '')
-            with self.assertRaises(module.HCError):
-                module.hc('wait', 't42', '--json')
+            with self.assertRaises(cw_core.HCError):
+                herdr.hc('wait', 't42', '--json')
             run.side_effect = subprocess.TimeoutExpired(['hc', 'keys'], 1)
-            with self.assertRaises(module.HCTimeout):
-                module.hc('keys', 't42', 'down', 'enter', '--json', deadline=101)
-            with self.assertRaisesRegex(module.HCTimeout, 'deadline expired'):
-                module.hc('send', 't42', 'task', '--json', deadline=100)
+            with self.assertRaises(cw_core.HCTimeout):
+                herdr.hc('keys', 't42', 'down', 'enter', '--json', deadline=101)
+            with self.assertRaisesRegex(cw_core.HCTimeout, 'deadline expired'):
+                herdr.hc('send', 't42', 'task', '--json', deadline=100)
             self.assertEqual(run.call_count, 3)
         entries = [json.loads(line) for line in trace_path.read_text().splitlines()]
         self.assertEqual([entry['event'] for entry in entries], ['hc.call', 'hc.error'] * 4)
@@ -1593,31 +1565,30 @@ class CWTests(unittest.TestCase):
         self.assertIn('deadline expired', errors[3]['message'])
 
     def test_trace_disabled_leaves_hc_io_unchanged(self):
-        module = self.module()
         with mock.patch.dict(os.environ, COWORK_TRACE=''), \
-                mock.patch.object(module.Path, 'open') as opened, \
-                mock.patch.object(module.subprocess, 'run',
+                mock.patch.object(Path, 'open') as opened, \
+                mock.patch.object(subprocess, 'run',
                                   return_value=subprocess.CompletedProcess(['hc'], 0, '{}', '')) as run:
-            self.assertEqual(module.hc('get', 't42', '--json'), {})
+            self.assertEqual(herdr.hc('get', 't42', '--json'), {})
         opened.assert_not_called()
         run.assert_called_once()
 
     def test_trace_rejects_relative_path_before_hc_call(self):
-        module = self.module()
         with mock.patch.dict(os.environ, COWORK_TRACE='relative.jsonl'), \
-                mock.patch.object(module.subprocess, 'run') as run:
-            with self.assertRaisesRegex(module.CWError, 'COWORK_TRACE must be an absolute file path'):
-                module.hc('run', '--bg', '--json')
+                mock.patch.object(subprocess, 'run') as run:
+            with self.assertRaisesRegex(cw_core.CWError, 'COWORK_TRACE must be an absolute file path'):
+                herdr.hc('run', '--bg', '--json')
         run.assert_not_called()
 
     def test_sleeping_hc_is_bounded_throughout_start_handover_and_approve(self):
         self.install(live=True)
         p = self.new()
         runner = '''import pathlib, sys
-namespace = {'__name__': 'cw_timeout_test', '__file__': sys.argv.pop(1)}
-exec(compile(pathlib.Path(namespace['__file__']).read_text(), namespace['__file__'], 'exec'), namespace)
-namespace['STARTUP_TIMEOUT'] = 2.6
-sys.exit(namespace['main']())
+entry = pathlib.Path(sys.argv.pop(1))
+sys.path.insert(0, str(entry.parent))
+from cwlib import cli, core
+core.STARTUP_TIMEOUT = 2.6
+sys.exit(cli.main(entry=entry))
 '''
         cases = [(('start', str(p)), command) for command in ('ls', 'get', 'run', 'wait', 'read', 'keys', 'send')]
         cases += [(('handover', 'context'), command) for command in ('get', 'ls', 'run', 'wait')]
@@ -1664,7 +1635,6 @@ sys.exit(namespace['main']())
                 self.assertLessEqual(sum(call[0] == 'send' for call in calls), 1)
 
     def test_wait_retries_stop_at_total_deadline(self):
-        module = self.module()
         for status, reason in ((None, 'timeout'), ('blocked', 'status'), ('working', 'timeout')):
             with self.subTest(status=status):
                 elapsed, calls = [0], []
@@ -1676,18 +1646,18 @@ sys.exit(namespace['main']())
                     return f'Signing in... {elapsed[0]}'
                 def sleep(seconds):
                     elapsed[0] += seconds
-                with mock.patch.object(module, 'hc', side_effect=fake_hc), mock.patch.object(module.time, 'monotonic', side_effect=lambda: elapsed[0]), mock.patch.object(module.time, 'sleep', side_effect=sleep):
-                    with self.assertRaisesRegex(module.CWError, 't42 startup timed out after 120 seconds.*hc read t42'):
-                        module.wait_ready('t42', self.root, 'agy')
+                with mock.patch.object(herdr, 'hc', side_effect=fake_hc), mock.patch.object(time, 'monotonic', side_effect=lambda: elapsed[0]), mock.patch.object(time, 'sleep', side_effect=sleep):
+                    with self.assertRaisesRegex(cw_core.CWError, 't42 startup timed out after 120 seconds.*hc read t42'):
+                        launcher.wait_ready('t42', self.root, 'agy')
                 self.assertEqual(elapsed[0], 120)
                 self.assertEqual(len([c for c in calls if c[0] == 'read']), len([c for c in calls if c[0] == 'wait']))
 
     def test_launch_waits_share_one_deadline(self):
         self.install()
         p = self.new()
-        module = self.module()
-        values = module.header(p.read_text())[0]
-        commands = module.launch_plan(self.root, p, values, module.get_seat(self.root, values['seat']), 'name', 'task', {'labels': {'herdr.space': 'test'}})
+
+        values = records.header(p.read_text())[0]
+        commands = launcher.launch_plan(self.root, p, values, seat_table.get_seat(self.root, values['seat']), 'name', 'task', {'labels': {'herdr.space': 'test'}})
         elapsed, calls, waits = [0], [], [0]
         def fake_hc(*args, **kwargs):
             calls.append(args)
@@ -1701,11 +1671,11 @@ sys.exit(namespace['main']())
             return 'Starting...' if args[0] == 'read' else {}
         def sleep(seconds):
             elapsed[0] += seconds
-        with mock.patch.object(module, 'hc', side_effect=fake_hc), \
-                mock.patch.object(module.time, 'monotonic', side_effect=lambda: elapsed[0]), \
-                mock.patch.object(module.time, 'sleep', side_effect=sleep):
-            with self.assertRaisesRegex(module.CWError, 'timed out after 120 seconds'):
-                module.execute_launch(commands, self.root, 'codex')
+        with mock.patch.object(herdr, 'hc', side_effect=fake_hc), \
+                mock.patch.object(time, 'monotonic', side_effect=lambda: elapsed[0]), \
+                mock.patch.object(time, 'sleep', side_effect=sleep):
+            with self.assertRaisesRegex(cw_core.CWError, 'timed out after 120 seconds'):
+                launcher.execute_launch(commands, self.root, 'codex')
         self.assertEqual(elapsed[0], 120)
         self.assertEqual([c for c in calls if c[0] == 'send'], [])
         self.assertEqual([list(c) for c in calls if c[0] == 'keys'],
@@ -1714,14 +1684,14 @@ sys.exit(namespace['main']())
     def test_handover_final_wait_shares_launch_deadline(self):
         self.install(live=True)
         p = self.root / f'cowork/projects/_misc/{DAY}/coordinator.md'
-        module = self.module()
+
         elapsed, calls = [0], []
         def fake_hc(*args, **kwargs):
             calls.append(args)
             if args[0] == 'get':
                 if args[1] == 't42':
                     successor = self.root / f'cowork/projects/_misc/{DAY}/coordinator-2.md'
-                    values = module.header(successor.read_text())[0]
+                    values = records.header(successor.read_text())[0]
                     self.assertEqual(values['terminal'], f'{DAY}-coordinator-2 (t42)')
                     self.assertEqual(values['status'], 'running')
                 return {'name': 'caller', 'cwd': str(self.root), 'labels': {'herdr.space': 'test'},
@@ -1735,25 +1705,24 @@ sys.exit(namespace['main']())
         def sleep(seconds):
             elapsed[0] += seconds
         args = type('Args', (), {'accept': False, 'reason': 'context'})()
-        with mock.patch.dict(os.environ, HC_TERMINAL_ID='t1', COWORK_TASK=str(p)), mock.patch.object(module, 'hc', side_effect=fake_hc), mock.patch.object(module.time, 'monotonic', side_effect=lambda: elapsed[0]), mock.patch.object(module.time, 'sleep', side_effect=sleep):
-            with self.assertRaisesRegex(module.CWError, 'has not accepted'):
-                module.handover(self.root, args)
+        with mock.patch.dict(os.environ, HC_TERMINAL_ID='t1', COWORK_TASK=str(p)), mock.patch.object(herdr, 'hc', side_effect=fake_hc), mock.patch.object(time, 'monotonic', side_effect=lambda: elapsed[0]), mock.patch.object(time, 'sleep', side_effect=sleep):
+            with self.assertRaisesRegex(cw_core.CWError, 'has not accepted'):
+                handover.handover(self.root, args)
         self.assertEqual(elapsed[0], 120)
         self.assertEqual([c for c in calls if c[0] == 'wait'], [])
         self.assertEqual((self.root / 'cowork/coordinator.addr').read_text(), '* t1 caller\n')
 
     def test_send_retry_respects_remaining_launch_deadline(self):
-        module = self.module()
         elapsed = [110]
         def fake_hc(*args, **kwargs):
             if args[0] == 'send':
-                raise module.HCError('startup', {'kind': 'unavailable', 'message': 'still starting'})
+                raise cw_core.HCError('startup', {'kind': 'unavailable', 'message': 'still starting'})
             return 'Starting...'
         def sleep(seconds):
             elapsed[0] += seconds
-        with mock.patch.object(module, 'hc', side_effect=fake_hc), mock.patch.object(module.time, 'monotonic', side_effect=lambda: elapsed[0]), mock.patch.object(module.time, 'sleep', side_effect=sleep):
-            with self.assertRaisesRegex(module.CWError, 'timed out after 120 seconds'):
-                module.send_ready('t42', 'task', deadline=120)
+        with mock.patch.object(herdr, 'hc', side_effect=fake_hc), mock.patch.object(time, 'monotonic', side_effect=lambda: elapsed[0]), mock.patch.object(time, 'sleep', side_effect=sleep):
+            with self.assertRaisesRegex(cw_core.CWError, 'timed out after 120 seconds'):
+                herdr.send_ready('t42', 'task', deadline=120)
         self.assertEqual(elapsed[0], 120)
 
     def test_wait_message_and_timeout_keep_waiting(self):
@@ -1766,7 +1735,6 @@ sys.exit(namespace['main']())
         self.assertEqual(len([c for c in self.calls() if c[0] == 'wait']), 4)
 
     def test_fast_claude_delivered_launch_returns_on_live_ready_status(self):
-        module = self.module()
         commands = [['hc', 'run', '--json'], ['hc', 'wait', 'name', '--timeout', '20', '--json']]
         # Run 1 returned a live terminal with no first_message receipt, then
         # working/message. A delivered Claude task already runs from argv.
@@ -1776,15 +1744,15 @@ sys.exit(namespace['main']())
                 with self.subTest(receipt=receipt, status=status, reason=reason):
                     responses = iter([{'address': 't41', 'state': 'live', 'first_message': receipt},
                                       {'status': status, 'reason': reason}])
-                    with mock.patch.object(module, 'hc', side_effect=lambda *args, **kwargs: next(responses)) as calls:
-                        self.assertEqual(module.execute_launch(commands, self.root, 'claude'), 't41')
+                    with mock.patch.object(herdr, 'hc', side_effect=lambda *args, **kwargs: next(responses)) as calls:
+                        self.assertEqual(launcher.execute_launch(commands, self.root, 'claude'), 't41')
                     self.assertEqual([call.args[0] for call in calls.call_args_list], ['run', 'wait'])
 
     def test_fast_claude_start_records_delivery_before_wait_and_preserves_progress(self):
         self.install()
         self.cw('seat', 'set', 'worker-light', 'claude', 'model', 'high')
         p = self.new(seat='worker-light')
-        module = self.module()
+
         def fake_hc(*args, **kwargs):
             if args[0] == 'ls':
                 return []
@@ -1794,15 +1762,15 @@ sys.exit(namespace['main']())
                 self.assertNotIn('status: running', p.read_text())
                 return {'address': 't41', 'state': 'live'}
             self.assertEqual(args[0], 'wait')
-            values = module.header(p.read_text())[0]
+            values = records.header(p.read_text())[0]
             self.assertEqual(values['terminal'], f'{DAY}-work (t41)')
             self.assertEqual(values['status'], 'running')
-            p.write_text(module.edit_header(p.read_text(), {'status': 'wrap-up'}, p))
+            p.write_text(records.edit_header(p.read_text(), {'status': 'wrap-up'}, p))
             return {'status': 'done', 'reason': 'status'}
         with mock.patch.dict(os.environ, HC_TERMINAL_ID='t1'), \
-                mock.patch.object(module, 'hc', side_effect=fake_hc), mock.patch.object(module.sys, 'stdout'):
-            module.start(self.root, type('Args', (), {'taskfile': str(p), 'print': False})())
-        self.assertEqual(module.header(p.read_text())[0]['status'], 'wrap-up')
+                mock.patch.object(herdr, 'hc', side_effect=fake_hc), mock.patch.object(sys, 'stdout'):
+            launcher.start(self.root, type('Args', (), {'taskfile': str(p), 'print': False})())
+        self.assertEqual(records.header(p.read_text())[0]['status'], 'wrap-up')
 
     def test_fast_claude_blocked_start_keeps_terminal_and_marks_blocked(self):
         self.install()
@@ -1811,7 +1779,7 @@ sys.exit(namespace['main']())
         self.configure(waits=[{'status': 'blocked'}], screen='Unknown permission request',
                        get={'t42': {'status': {'state': 'blocked'}}})
         result = self.cw('start', p, live=True, code=2)
-        values = self.module().header(p.read_text())[0]
+        values = records.header(p.read_text())[0]
         self.assertEqual(values['terminal'], f'{DAY}-work (t42)')
         self.assertEqual(values['status'], 'blocked')
         self.assertIn('no keys were pressed', result.stderr)
@@ -1836,13 +1804,12 @@ sys.exit(namespace['main']())
                        get={'t42': {'status': {'state': 'blocked'}}})
         self.cw('handover', 'context', live=True, code=2)
         successor = self.root / f'cowork/projects/_misc/{DAY}/coordinator-2.md'
-        values = self.module().header(successor.read_text())[0]
+        values = records.header(successor.read_text())[0]
         self.assertEqual(values['terminal'], f'{DAY}-coordinator-2 (t42)')
         self.assertEqual(values['status'], 'blocked')
         self.assertEqual((self.root / 'cowork/coordinator.addr').read_text(), '* t1 caller\n')
 
     def test_fast_claude_undelivered_task_waits_before_recovery_send(self):
-        module = self.module()
         commands = [['hc', 'run', '--json', 'task'], ['hc', 'wait', 'name', '--timeout', '20', '--json']]
         waits = iter([{'status': 'working', 'reason': 'message'}, {'status': 'idle', 'reason': 'status'},
                       {'status': 'working', 'reason': 'message'}])
@@ -1852,19 +1819,18 @@ sys.exit(namespace['main']())
             if args[0] == 'wait':
                 return next(waits)
             return 'Starting...' if args[0] == 'read' else {'status': 'working'}
-        with mock.patch.object(module, 'hc', side_effect=fake_hc) as calls:
-            self.assertEqual(module.execute_launch(commands, self.root, 'claude', prompt='task'), 't41')
+        with mock.patch.object(herdr, 'hc', side_effect=fake_hc) as calls:
+            self.assertEqual(launcher.execute_launch(commands, self.root, 'claude', prompt='task'), 't41')
         self.assertEqual([call.args[0] for call in calls.call_args_list],
                          ['run', 'read', 'wait', 'wait', 'send', 'wait'])
 
     def test_hc_wait_transport_grace_stays_inside_launch_deadline(self):
-        module = self.module()
         result = subprocess.CompletedProcess(['hc'], 0, '{"status":"idle","reason":"status"}', '')
         for remaining in (120, 20, 2):
             with self.subTest(remaining=remaining), \
-                    mock.patch.object(module.time, 'monotonic', return_value=100), \
-                    mock.patch.object(module.subprocess, 'run', return_value=result) as run:
-                module.wait_ready('t42', self.root, 'codex', deadline=100 + remaining)
+                    mock.patch.object(time, 'monotonic', return_value=100), \
+                    mock.patch.object(subprocess, 'run', return_value=result) as run:
+                launcher.wait_ready('t42', self.root, 'codex', deadline=100 + remaining)
                 args = run.call_args.args[0]
                 wait_seconds = int(args[args.index('--timeout') + 1])
                 budget = run.call_args.kwargs['timeout']
@@ -1957,7 +1923,7 @@ sys.exit(namespace['main']())
 
     def test_agy_exit_before_task_send_relaunches_once(self):
         self.install()
-        p = self.new(seat='advisor', size='small')
+        p = self.new(seat='advisor', kind='step')
         self.configure(waits=[{'reason': 'exit', 'status': None}, {'status': 'idle'}])
         self.cw('start', p, live=True)
         sends = [c[2] for c in self.calls() if c[0] == 'send']
@@ -2036,9 +2002,9 @@ sys.exit(namespace['main']())
     def test_early_exit_retry_keeps_original_launch_deadline(self):
         self.install()
         p = self.new()
-        module = self.module()
-        values = module.header(p.read_text())[0]
-        commands = module.launch_plan(self.root, p, values, module.get_seat(self.root, values['seat']),
+
+        values = records.header(p.read_text())[0]
+        commands = launcher.launch_plan(self.root, p, values, seat_table.get_seat(self.root, values['seat']),
                                       'name', 'task', {'labels': {'herdr.space': 'test'}})
         elapsed, calls = [0], []
         def fake_hc(*args, **kwargs):
@@ -2051,12 +2017,12 @@ sys.exit(namespace['main']())
             return 'startup failed' if args[0] == 'read' else {}
         def sleep(seconds):
             elapsed[0] += seconds
-        with mock.patch.object(module, 'hc', side_effect=fake_hc), \
-                mock.patch.object(module.time, 'monotonic', side_effect=lambda: elapsed[0]), \
-                mock.patch.object(module.time, 'sleep', side_effect=sleep), \
-                mock.patch.object(module.sys, 'stderr'):
-            with self.assertRaisesRegex(module.CWError, 'startup timed out after 120 seconds'):
-                module.execute_launch(commands, self.root, 'codex', retry_early_exit=True)
+        with mock.patch.object(herdr, 'hc', side_effect=fake_hc), \
+                mock.patch.object(time, 'monotonic', side_effect=lambda: elapsed[0]), \
+                mock.patch.object(time, 'sleep', side_effect=sleep), \
+                mock.patch.object(sys, 'stderr'):
+            with self.assertRaisesRegex(cw_core.CWError, 'startup timed out after 120 seconds'):
+                launcher.execute_launch(commands, self.root, 'codex', retry_early_exit=True)
         self.assertEqual(elapsed[0], 120)
         self.assertEqual({deadline for _, deadline in calls}, {120})
         self.assertEqual(sum(args[0] == 'run' for args, _ in calls), 2)
@@ -2091,7 +2057,7 @@ sys.exit(namespace['main']())
 
     def test_ack_resolves_reports_keeps_history_and_later_receipts(self):
         self.install(live=True)
-        p = self.new(size='small')
+        p = self.new(kind='step')
         self.cw('set', p, 'status=closed')
         env = {'COWORK_TASK': str(p)}
         payload = 'read from State; evidence [v1]'
@@ -2099,68 +2065,65 @@ sys.exit(namespace['main']())
         for text in (payload, delivered):
             self.cw('report', text, env=env, code=1)
         self.cw('report', delivered, live=True, env=env)
-        module = self.module()
+
         before = p.read_text()
-        self.assertEqual(module.unresolved_reports(before), {('coordinator', payload)})
+        self.assertEqual(records.unresolved_reports(before), {('coordinator', payload)})
         self.assertIn('undelivered report', self.cw('status').stdout)
         self.clear_calls()
         result = self.cw('ack', p, live=True, script=self.root / 'cowork/cw')
         self.assertIn(f'REPORT (read): {payload}\n', result.stdout)
         self.assertIn(f'REPORT (read): {delivered}\n', result.stdout)
-        self.assertTrue(module.section(p.read_text(), 'State').startswith(module.section(before, 'State').rstrip() + '\n'))
+        self.assertTrue(records.section(p.read_text(), 'State').startswith(records.section(before, 'State').rstrip() + '\n'))
         self.assertEqual(p.read_text().count('REPORT (undelivered):'), 2)
         self.assertIn(f'REPORT (delivered): {delivered}', p.read_text())
-        self.assertEqual(module.unresolved_reports(p.read_text()), set())
+        self.assertEqual(records.unresolved_reports(p.read_text()), set())
         self.assertNotIn('undelivered report', self.cw('status').stdout)
         self.assertEqual(self.calls(), [])
         self.cw('report', payload, live=True, env=env)
-        self.assertEqual(module.unresolved_reports(p.read_text()), set())
+        self.assertEqual(records.unresolved_reports(p.read_text()), set())
         self.cw('report', payload, env=env, code=1)
-        self.assertEqual(module.unresolved_reports(p.read_text()), {('coordinator', payload)})
+        self.assertEqual(records.unresolved_reports(p.read_text()), {('coordinator', payload)})
         self.assertIn('undelivered report', self.cw('status').stdout)
         self.cw('ack', p)
         self.assertEqual(p.read_text().count(f'REPORT (read): {payload}'), 2)
-        self.assertEqual(module.unresolved_reports(p.read_text()), set())
+        self.assertEqual(records.unresolved_reports(p.read_text()), set())
 
-    def test_ack_direct_destinations_and_legacy_details_preserve_payloads(self):
+    def test_ack_direct_destinations_preserve_payloads(self):
         self.install(live=True)
-        sender = self.new(size='small')
-        peer = self.new('peer', size='small')
+        sender = self.new(kind='step')
+        peer = self.new('peer', kind='step')
         self.cw('set', peer, 'terminal=peer (t7)')
         payload = 'result [same terminal as target; sent once]; evidence [detail: "literal"]'
         self.configure(fail=['send'])
         self.cw('report', '--to', 'peer', payload, live=True, env={'COWORK_TASK': str(sender)}, code=1)
-        module = self.module()
-        legacy = 'REPORT to old-peer (t8) (undelivered): done; file [v1] [error [nested]]'
-        sender.write_text(module.state_append(sender.read_text(), legacy))
-        before = module.section(sender.read_text(), 'State').rstrip()
-        self.assertEqual(module.unresolved_reports(sender.read_text()),
-                         {('peer', payload), ('coordinator', payload), ('old-peer', 'done; file [v1]')})
+
+        before = records.section(sender.read_text(), 'State').rstrip()
+        self.assertEqual(records.unresolved_reports(sender.read_text()),
+                         {('peer', payload), ('coordinator', payload)})
         self.clear_calls()
         coordinator = self.root / f'cowork/projects/_misc/{DAY}/coordinator.md'
         result = self.cw('ack', sender, live=True, env={'COWORK_TASK': str(coordinator)})
         self.assertIn(f'REPORT (read): {payload}', result.stdout)
         self.assertIn(f'REPORT to peer (read): {payload} [detail: ""]', result.stdout)
-        self.assertIn('REPORT to old-peer (read): done; file [v1] [detail: ""]', result.stdout)
-        self.assertTrue(module.section(sender.read_text(), 'State').startswith(before + '\n'))
-        self.assertEqual(module.unresolved_reports(sender.read_text()), set())
+        self.assertTrue(records.section(sender.read_text(), 'State').startswith(before + '\n'))
+        self.assertEqual(records.unresolved_reports(sender.read_text()), set())
         self.assertNotIn('undelivered report', self.cw('status').stdout)
         self.assertEqual(self.calls(), [])
         self.configure()
         self.cw('report', '--to', 'peer', payload, live=True, env={'COWORK_TASK': str(sender)})
-        self.assertEqual(module.unresolved_reports(sender.read_text()), set())
+        self.assertEqual(records.unresolved_reports(sender.read_text()), set())
 
     def test_ack_says_nothing_pending_and_is_read_only(self):
         self.install()
-        p = self.new(size='small')
+        p = self.new(kind='step')
         coordinator = self.root / f'cowork/projects/_misc/{DAY}/coordinator.md'
         self.cw('set', coordinator, 'seat=coordinator-alt')
         env = {'COWORK_TASK': str(coordinator)}
         for receipt in ('', '- REPORT (undelivered): done; evidence\n- REPORT (read): done; evidence\n',
                         '- REPORT to peer (skipped): done; evidence [detail: "offline"]\n'):
             with self.subTest(receipt=receipt):
-                module = self.module()
-                p.write_text(module.replace_section(p.read_text(), 'State', receipt + '\n'))
+
+                p.write_text(records.replace_section(p.read_text(), 'State', receipt + '\n'))
                 before = self.snapshot()
                 result = self.cw('ack', p, env=env)
                 self.assertEqual((result.stdout, result.stderr), ('nothing pending\n', ''))
@@ -2169,7 +2132,7 @@ sys.exit(namespace['main']())
 
     def test_ack_refuses_non_coordinator_and_outside_paths_before_writes(self):
         self.install(live=True)
-        p = self.new(size='small')
+        p = self.new(kind='step')
         self.cw('report', 'pending; evidence', env={'COWORK_TASK': str(p)}, code=1)
         before = self.snapshot()
         for live in (False, True):
@@ -2188,7 +2151,7 @@ sys.exit(namespace['main']())
     def test_report_to_prefers_sender_day_then_newest_record(self):
         self.install(live=True)
         sender = self.new()
-        peer = self.new('peer', size='small')
+        peer = self.new('peer', kind='step')
         self.cw('set', peer, 'terminal=peer (t7)')
         for day, tid in (('20000101', 't8'), ('29990101', 't9')):
             older = self.root / f'cowork/projects/_misc/{day}/peer.md'
@@ -2211,7 +2174,7 @@ sys.exit(namespace['main']())
     def test_report_to_unavailable_target_only_sends_coordinator(self):
         self.install(live=True)
         sender = self.new()
-        peer = self.new('peer', size='small')
+        peer = self.new('peer', kind='step')
         for target, terminal, config, expected in (
                 ('missing', '-', {}, 'task record not found'),
                 ('peer', '-', {}, 'no terminal assigned'),
@@ -2234,7 +2197,7 @@ sys.exit(namespace['main']())
     def test_report_to_records_partial_failures_and_offline(self):
         self.install(live=True)
         sender = self.new()
-        peer = self.new('peer', size='small')
+        peer = self.new('peer', kind='step')
         self.cw('set', peer, 'terminal=peer (t7)')
         error = {'kind': 'unavailable', 'message': 'transport failed'}
         for errors, target_result, coordinator_result in (([error, error, error, None], 'undelivered', 'delivered'),
@@ -2308,7 +2271,7 @@ sys.exit(namespace['main']())
 
     def test_handover_accept_and_authority(self):
         self.install(live=True)
-        p = self.new('successor', seat='coordinator', size='small')
+        p = self.new('successor', seat='coordinator', kind='step')
         self.cw('set', p, 'kind=seat', 'parent=coordinator')
         self.cw('handover', '--accept', live=True, env={'HC_TERMINAL_ID': 't2', 'COWORK_TASK': str(p)})
         self.assertEqual((self.root / 'cowork/coordinator.addr').read_text(), '* t2 caller\n')
@@ -2323,8 +2286,8 @@ sys.exit(namespace['main']())
         self.install(live=True)
         outgoing = self.root / f'cowork/projects/_misc/{DAY}/coordinator.md'
         previous = outgoing.read_bytes()
-        successor = self.new('successor', seat='coordinator-alt', size='small')
-        self.cw('set', successor, 'size=seat', 'parent=coordinator')
+        successor = self.new('successor', seat='coordinator-alt', kind='step')
+        self.cw('set', successor, 'kind=seat', 'parent=coordinator')
         env = {'HC_TERMINAL_ID': 't2', 'COWORK_TASK': str(successor)}
         self.cw('handover', '--accept', live=True, env=env)
         self.assertEqual([call for call in self.calls() if call[0] not in ('get', 'read')],
@@ -2340,8 +2303,8 @@ sys.exit(namespace['main']())
 
     def test_handover_accept_failed_notification_is_recorded_without_resend(self):
         self.install(live=True)
-        successor = self.new('successor', seat='coordinator', size='small')
-        self.cw('set', successor, 'size=seat', 'parent=coordinator')
+        successor = self.new('successor', seat='coordinator', kind='step')
+        self.cw('set', successor, 'kind=seat', 'parent=coordinator')
         self.configure(fail=['send'])
         result = self.cw('handover', '--accept', live=True,
                          env={'HC_TERMINAL_ID': 't2', 'COWORK_TASK': str(successor)}, code=1)
@@ -2352,7 +2315,7 @@ sys.exit(namespace['main']())
 
     def test_handover_must_confirm_address_change(self):
         self.install(live=True)
-        module = self.module()
+
         elapsed = [0]
         address = self.root / 'cowork/coordinator.addr'
         def fake_hc(*args, **kwargs):
@@ -2365,16 +2328,16 @@ sys.exit(namespace['main']())
         def sleep(seconds):
             elapsed[0] += seconds
         args = type('Args', (), {'accept': False, 'reason': 'context'})()
-        with mock.patch.dict(os.environ, HC_TERMINAL_ID='t1', COWORK_TASK=f'cowork/projects/_misc/{DAY}/coordinator.md'), mock.patch.object(module, 'hc', side_effect=fake_hc), mock.patch.object(module.time, 'monotonic', side_effect=lambda: elapsed[0]), mock.patch.object(module.time, 'sleep', side_effect=sleep):
-            with self.assertRaisesRegex(module.CWError, r"has not accepted; coordinator.addr is still '\* t99 wrong successor'"):
-                module.handover(self.root, args)
+        with mock.patch.dict(os.environ, HC_TERMINAL_ID='t1', COWORK_TASK=f'cowork/projects/_misc/{DAY}/coordinator.md'), mock.patch.object(herdr, 'hc', side_effect=fake_hc), mock.patch.object(time, 'monotonic', side_effect=lambda: elapsed[0]), mock.patch.object(time, 'sleep', side_effect=sleep):
+            with self.assertRaisesRegex(cw_core.CWError, r"has not accepted; coordinator.addr is still '\* t99 wrong successor'"):
+                handover.handover(self.root, args)
         self.assertEqual(elapsed[0], 120)
 
     def test_handover_accepts_address_while_successor_stays_working(self):
         self.install(live=True)
         self.configure(herdr_app={'polls': [{'spaces': [{'id': 'test', 'tabs': [
             {'id': 'new-tab', 'name': '2', 'terminals': [{'terminal': 't42'}]}]}]}]})
-        module = self.module()
+
         p = self.root / f'cowork/projects/_misc/{DAY}/coordinator.md'
         address = self.root / 'cowork/coordinator.addr'
         for reason in ('context', 'tokens'):
@@ -2394,8 +2357,8 @@ sys.exit(namespace['main']())
                     elapsed[0] += seconds
                     address.write_text('* t42 successor\n' if elapsed[0] >= 2 else '* t99 wrong successor\n')
                 args = type('Args', (), {'accept': False, 'reason': reason})()
-                with mock.patch.dict(os.environ, HC_TERMINAL_ID='t1', COWORK_TASK=str(p)), mock.patch.object(module, 'hc', side_effect=fake_hc), mock.patch.object(module.time, 'monotonic', side_effect=lambda: elapsed[0]), mock.patch.object(module.time, 'sleep', side_effect=sleep), mock.patch.object(module.sys, 'stdout'):
-                    module.handover(self.root, args)
+                with mock.patch.dict(os.environ, HC_TERMINAL_ID='t1', COWORK_TASK=str(p)), mock.patch.object(herdr, 'hc', side_effect=fake_hc), mock.patch.object(time, 'monotonic', side_effect=lambda: elapsed[0]), mock.patch.object(time, 'sleep', side_effect=sleep), mock.patch.object(sys, 'stdout'):
+                    handover.handover(self.root, args)
                 self.assertEqual(elapsed[0], 2)
                 self.assertEqual(sum(c[0] == 'wait' for c in calls), 0 if reason == 'context' else 1)
 
@@ -2475,7 +2438,7 @@ sys.exit(99)
     def test_new_worktree_records_branch_and_launch_directory(self):
         self.install()
         self.fake_git()
-        self.cw('new', 'isolated', '--seat', 'worker-heavy', '--size', 'small', '--worktree')
+        self.cw('new', 'isolated', '--seat', 'worker-heavy', '--kind', 'step', '--worktree')
         p = self.root / f'cowork/projects/_misc/{DAY}/isolated.md'
         worktree = self.root / '.worktrees/isolated'
         self.assertIn('worktree: .worktrees/isolated', p.read_text())
@@ -2497,7 +2460,7 @@ sys.exit(99)
         for repository, fail_add in ((False, False), (True, True)):
             self.fake_git(repository=repository, fail_add=fail_add)
             before = self.snapshot()
-            self.cw('new', 'isolated', '--seat', 'worker-heavy', '--size', 'small', '--worktree', code=1)
+            self.cw('new', 'isolated', '--seat', 'worker-heavy', '--kind', 'step', '--worktree', code=1)
             self.assertEqual(before, self.snapshot())
 
     def test_index_recent_window_and_overflow_writes_with_warning(self):

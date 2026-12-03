@@ -4,10 +4,11 @@ import unittest
 from unittest import mock
 
 import test_cw
+from cwlib import records
 
 
 class HandoverSlimTests(unittest.TestCase):
-    for name in ('cw', 'configure', 'calls', 'clear_calls', 'install', 'new', 'module'):
+    for name in ('cw', 'configure', 'calls', 'clear_calls', 'install', 'new'):
         locals()[name] = getattr(test_cw.CWTests, name)
 
     def setUp(self):
@@ -23,7 +24,7 @@ class HandoverSlimTests(unittest.TestCase):
         self.cw('handover', 'context', live=True)
         launched = self.old.with_name('coordinator-2.md')
         before = launched.read_bytes()
-        handover = self.module().section(before.decode(), 'Handover').splitlines()
+        handover = records.section(before.decode(), 'Handover').splitlines()
         self.assertEqual(handover[:2], [f'- Read outgoing coordinator record: {self.old.relative_to(self.root)}',
                                        '- Reason: context'])
         self.assertTrue(handover[2].startswith('- Launch prompt: '))
@@ -37,9 +38,9 @@ class HandoverSlimTests(unittest.TestCase):
                 '\t- Read outgoing coordinator record: example\n- Reason: project alpha pending review\n'
                 '- Reason: project -invalid\n- Reason: tokens \n- Next step\n')
         generated = ''.join(f'- Reason: {value}\n' for value in ('tokens', 'adopt', 'context', 'project ab-1'))
-        cli = self.module()
-        text = cli.replace_section(self.old.read_text(), 'State', '- Reason: context\n')
-        self.old.write_text(cli.replace_section(text, 'Handover', generated + kept))
+
+        text = records.replace_section(self.old.read_text(), 'State', '- Reason: context\n')
+        self.old.write_text(records.replace_section(text, 'Handover', generated + kept))
         before = self.old.read_bytes()
         pack = self.cw('handover', 'pack').stdout
         self.assertIn('## State\n- Reason: context\n', pack)
@@ -49,7 +50,7 @@ class HandoverSlimTests(unittest.TestCase):
     def test_accept_adopt_and_read_only_screen_limits(self):
         screen = [f'predecessor screen line {n:02}' for n in range(1, 41)]
         self.configure(screen='\n'.join(screen))
-        successor = self.new('successor', seat='coordinator', size='small')
+        successor = self.new('successor', seat='coordinator', kind='step')
         self.cw('set', successor, 'kind=seat', 'parent=coordinator')
         pack = self.cw('handover', 'pack', live=True)
         accept = self.cw('handover', '--accept', env={'HC_TERMINAL_ID': 't2', 'COWORK_TASK': str(successor)})

@@ -7,7 +7,7 @@ import test_cw
 
 
 class ProjectDirectoryTests(unittest.TestCase):
-    for name in ('setUp', 'cw', 'configure', 'calls', 'clear_calls', 'install', 'new', 'snapshot', 'module'):
+    for name in ('setUp', 'cw', 'configure', 'calls', 'clear_calls', 'install', 'new', 'snapshot'):
         locals()[name] = getattr(test_cw.CWTests, name)
 
     def prompt(self, task, **kwargs):
@@ -26,7 +26,7 @@ class ProjectDirectoryTests(unittest.TestCase):
         parent = self.root / self.cw('new', 'parent', '--seat', 'worker-heavy', '--kind', 'task', '--project', 'campaign').stdout.strip()
         self.cw('set', parent, 'status=approved', f'approved=user, {test_cw.dt.date.today()}')
         child = self.root / self.cw('new', 'child', '--seat', 'worker-heavy', '--kind', 'step', '--parent', 'parent').stdout.strip()
-        standalone = self.new('standalone', size='small')
+        standalone = self.new('standalone', kind='step')
         for task, project in ((parent, 'campaign'), (child, 'campaign'), (standalone, '_misc')):
             with self.subTest(task=task.stem):
                 self.assert_output(task, f'output/{project}/{test_cw.DAY}/{task.stem}')
@@ -39,7 +39,7 @@ class ProjectDirectoryTests(unittest.TestCase):
         self.install()
         agents = self.root / 'AGENTS.md'
         agents.write_text(agents.read_text() + '\ncowork-outputs: output/{yyyymmdd}/{task}/\n')
-        task = self.new('discussion', seat='discussion', size='small')
+        task = self.new('discussion', seat='discussion', kind='step')
         self.assert_output(task, f'output/{test_cw.DAY}/discussion')
         agents.write_text(agents.read_text().replace('output/{yyyymmdd}/{task}/', 'results/{project}/{task}/{yyyymmdd}/'))
         self.assert_output(task, f'results/_misc/discussion/{test_cw.DAY}')
@@ -47,7 +47,7 @@ class ProjectDirectoryTests(unittest.TestCase):
 
     def test_layout_ignores_marked_block_and_rejects_invalid_templates(self):
         self.install()
-        task = self.new('layout', size='small')
+        task = self.new('layout', kind='step')
         agents = self.root / 'AGENTS.md'
         original = agents.read_text()
         agents.write_text(original.replace('<!-- agent-co-work:end -->',
@@ -61,7 +61,7 @@ class ProjectDirectoryTests(unittest.TestCase):
 
     def test_worktree_prompt_uses_main_checkout_and_layout(self):
         self.install()
-        task = self.new('isolated', size='small')
+        task = self.new('isolated', kind='step')
         worktree = self.root / '.worktrees/isolated'
         worktree.mkdir(parents=True)
         self.cw('set', task, 'worktree=.worktrees/isolated')

@@ -11,10 +11,11 @@ import unittest
 from unittest import mock
 
 import test_cw
+from cwlib import cli, core, herdr, launch as launcher, records, watch
 
 
 class WatchTests(unittest.IsolatedAsyncioTestCase):
-    for helper in ('cw', 'configure', 'calls', 'clear_calls', 'install', 'new', 'module'):
+    for helper in ('cw', 'configure', 'calls', 'clear_calls', 'install', 'new'):
         locals()[helper] = getattr(test_cw.CWTests, helper)
 
     def setUp(self):
@@ -23,13 +24,13 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
         with mock.patch.object(test_cw, 'SCRATCH', scratch):
             test_cw.CWTests.setUp(self)
         self.install()
-        self.cli = self.module()
+
         self.path = self.new()
         self.identity = f'{test_cw.DAY}/work'
         self.change(terminal='sample (t8)', status='running')
         self.address = self.root / 'cowork/coordinator.addr'
         self.address.write_text('* t1 coordinator\n')
-        self.watcher = self.cli.WatchEvents(self.root, False)
+        self.watcher = watch.WatchEvents(self.root, False)
         self.screen = (test_cw.SCREENS / 'agy-cw-permission.txt').read_text()
         self.after_navigation = self.screen.replace('> 1.', '  1.').replace('  2.', '> 2.')
         self.command = self.screen.split('Requesting permission for:\n')[1].splitlines()[0].strip()
@@ -40,7 +41,7 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
         self.send = None
 
     def change(self, **values):
-        self.path.write_text(self.module().edit_header(self.path.read_text(), values, self.path))
+        self.path.write_text(records.edit_header(self.path.read_text(), values, self.path))
 
     async def call(self, verb, tid, *args, **kwargs):
         self.requests.append((verb, tid, *args))
@@ -67,12 +68,12 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
 
     async def asyncSetUp(self):
         self.real_sleep = asyncio.sleep
-        patch = mock.patch.object(self.cli, 'watch_hc', side_effect=self.call)
+        patch = mock.patch.object(watch, 'watch_hc', side_effect=self.call)
         patch.start()
         self.addCleanup(patch.stop)
         async def fast_sleep(delay):
             await self.real_sleep(0)
-        patch = mock.patch.object(self.cli.asyncio, 'sleep', side_effect=fast_sleep)
+        patch = mock.patch.object(asyncio, 'sleep', side_effect=fast_sleep)
         patch.start()
         self.addCleanup(patch.stop)
 
@@ -91,7 +92,7 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
         await self.tick()
         self.assertEqual(len(self.verbs('send')), 1)
         self.assertIn(self.identity, self.verbs('send')[0][2])
-        with mock.patch.object(self.cli, 'task_paths', side_effect=AssertionError):
+        with mock.patch.object(records, 'task_paths', side_effect=AssertionError):
             for _ in range(80):
                 self.event('title', title='spinner')
             self.watcher.receive(dict(method='heartbeat', params={}))
@@ -113,7 +114,7 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
         self.event('status', status=dict(state='working'))
         await self.tick()
         self.assertFalse(self.requests)
-        with self.cli.watch_lease(self.cli.startup_marker(self.root, 'sample'), 'busy'):
+        with watch.watch_lease(watch.startup_marker(self.root, 'sample'), 'busy'):
             self.event('status', status=self.status)
             await self.tick()
             self.assertFalse(self.requests)
@@ -156,7 +157,7 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
             if verb == 'read' and len(self.verbs('read')) == 2:
                 self.live['status'] = {**self.status, 'msg': 'Approve Bash: date'}
             return result
-        with mock.patch.object(self.cli, 'watch_hc', side_effect=replace_status):
+        with mock.patch.object(watch, 'watch_hc', side_effect=replace_status):
             self.snapshot()
             await self.tick()
         self.assertEqual(self.verbs('keys'), [('keys', 't8', 'down', '--json')])
@@ -170,7 +171,7 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
                 self.live['status'] = dict(state='working')
             return result
 
-        with mock.patch.object(self.cli, 'watch_hc', side_effect=dismiss):
+        with mock.patch.object(watch, 'watch_hc', side_effect=dismiss):
             self.snapshot()
             await self.tick()
         self.assertEqual(self.verbs('keys'), [('keys', 't8', 'down', '--json')])
@@ -182,7 +183,7 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
             if verb == 'read':
                 self.live['status'] = dict(state='working', app='antigravity')
             return result
-        with mock.patch.object(self.cli, 'watch_hc', side_effect=change_at_read):
+        with mock.patch.object(watch, 'watch_hc', side_effect=change_at_read):
             self.snapshot()
             await self.tick()
         self.assertFalse(self.verbs('keys') or self.verbs('send'))
@@ -194,7 +195,7 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
                 self.live['status'] = {**self.status, 'msg': 'Approve Bash: date'}
             return result
 
-        with mock.patch.object(self.cli, 'watch_hc', side_effect=replace_prompt):
+        with mock.patch.object(watch, 'watch_hc', side_effect=replace_prompt):
             self.snapshot()
             await self.tick()
         self.assertFalse(self.verbs('keys'))
@@ -235,14 +236,14 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.verbs('send')), 3)
 
     def test_reject_partial_menu_or_shell_expression(self):
-        self.assertTrue(self.cli.runtime_cw_keys(self.root, self.screen, self.status))
+        self.assertTrue(watch.runtime_cw_keys(self.root, self.screen, self.status))
         for value in ['cowork/cw status | cat', 'cowork/cw status; pwd', 'cowork/cw status $(pwd)',
                       'cowork/cw status &', 'cowork/cw status\nsecond', 'cowork/cw status # text']:
             with self.subTest(value=value):
                 changed = self.screen.replace(self.command, value)
-                self.assertIsNone(self.cli.runtime_cw_keys(self.root, changed, dict(msg='Approve Bash: ' + value)))
-        self.assertIsNone(self.cli.runtime_cw_keys(self.root, self.screen, dict(msg='Approve Bash: date')))
-        self.assertIsNone(self.cli.runtime_cw_keys(self.root, self.screen.replace('No, cancel', 'Confirm'), self.status))
+                self.assertIsNone(watch.runtime_cw_keys(self.root, changed, dict(msg='Approve Bash: ' + value)))
+        self.assertIsNone(watch.runtime_cw_keys(self.root, self.screen, dict(msg='Approve Bash: date')))
+        self.assertIsNone(watch.runtime_cw_keys(self.root, self.screen.replace('No, cancel', 'Confirm'), self.status))
 
     async def test_exit_race_unread_report_crash_and_error(self):
         self.snapshot()
@@ -251,7 +252,7 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.requests)
         original = self.path.read_text()
         self.live.update(state='finished', status=None, reason='exited')
-        self.path.write_text(self.cli.state_append(original, 'REPORT (delivered): ready; evidence'))
+        self.path.write_text(records.state_append(original, 'REPORT (delivered): ready; evidence'))
         self.snapshot()
         await self.tick()
         self.assertFalse(self.verbs('send'))
@@ -304,7 +305,7 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
         async def delivery():
             if len(self.verbs('send')) == 1:
                 self.address.write_text('* t2 successor\n')
-                raise self.cli.CWError('hc send failed (9): blocked')
+                raise core.CWError('hc send failed (9): blocked')
             await held.wait()
         self.send = delivery
         await self.tick()
@@ -321,7 +322,7 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('watcher:', self.cw('status').stdout)
         self.assertFalse(self.calls())
         launch_calls = []
-        argv = self.cli.watcher_command(self.root, False)
+        argv = watch.watcher_command(self.root, False)
         name = test_cw.DAY + '-cowork-watch-2'
         info = dict(tid='t22', managed='nonce', name=name, created_ms=22, argv=argv)
         def hc(verb, *args, **kwargs):
@@ -340,10 +341,10 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
                 guard2.__exit__(None,None,None)
             return {}
         label = ['wrong']
-        guard2 = self.cli.watch_lease(path, 'busy')
-        with mock.patch.dict(os.environ, HC_TERMINAL_ID='t1'), mock.patch.object(self.cli, 'hc', side_effect=hc):
-            self.cli.manage_watch(self.root,'start',caller_info={'labels':{'herdr.space':'space-a'}})
-            self.cli.manage_watch(self.root,'start')
+        guard2 = watch.watch_lease(path, 'busy')
+        with mock.patch.dict(os.environ, HC_TERMINAL_ID='t1'), mock.patch.object(herdr, 'hc', side_effect=hc):
+            watch.manage_watch(self.root,'start',caller_info={'labels':{'herdr.space':'space-a'}})
+            watch.manage_watch(self.root,'start')
             launched = [c for c in launch_calls if c[0]=='run']
             self.assertEqual(len(launched),1)
             self.assertIn(name, launched[0])
@@ -351,18 +352,18 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn('herdr.space=space-a', launched[0])
             self.assertNotIn('--keep', launched[0])
             self.assertIn('watcher: running', self.cw('status').stdout)
-            with self.assertRaisesRegex(self.cli.CWError, 'already holds'):
-                asyncio.run(self.cli.watch_foreground(self.root, True))
-            with self.assertRaisesRegex(self.cli.CWError, 'identity changed'):
-                self.cli.manage_watch(self.root,'stop')
+            with self.assertRaisesRegex(core.CWError, 'already holds'):
+                asyncio.run(watch.watch_foreground(self.root, True))
+            with self.assertRaisesRegex(core.CWError, 'identity changed'):
+                watch.manage_watch(self.root,'stop')
             self.assertFalse([c for c in launch_calls if c[0]=='kill'])
             label[0]='nonce'
-            self.cli.manage_watch(self.root,'stop')
+            watch.manage_watch(self.root,'stop')
         self.assertEqual([c[0] for c in launch_calls[-2:]], ['kill','rm'])
         self.assertFalse(path.exists())
         path.write_text('{}')
         self.assertIn('watcher: stopped', self.cw('status').stdout)
-        self.cli.manage_watch(self.root,'stop')
+        watch.manage_watch(self.root,'stop')
         self.assertFalse(path.exists())
 
     def test_foreground_lock_refuses_linked_files(self):
@@ -409,18 +410,18 @@ if len(calls.read_text().splitlines()) > 1:
 
     def test_auto_start_only_after_successful_live_start(self):
         with mock.patch.dict(os.environ, HC_TERMINAL_ID='t1', COWORK_NO_WATCH='0'), \
-                mock.patch.object(self.cli,'manage_watch') as start_watch, \
-                mock.patch.object(self.cli,'launch_task',return_value='t8') as launch:
-            args = self.cli.parser().parse_args(['start', str(self.path)])
-            self.cli.start(self.root,args)
+                mock.patch.object(watch,'manage_watch') as start_watch, \
+                mock.patch.object(launcher,'launch_task',return_value='t8') as launch:
+            args = cli.parser().parse_args(['start', str(self.path)])
+            launcher.start(self.root,args)
             start_watch.assert_called_once()
             start_watch.reset_mock()
             args.print=True
-            self.cli.start(self.root,args)
+            launcher.start(self.root,args)
             args.print=False
-            launch.side_effect=self.cli.CWError('launch failed')
-            with self.assertRaisesRegex(self.cli.CWError,'launch failed'):
-                self.cli.start(self.root,args)
+            launch.side_effect=core.CWError('launch failed')
+            with self.assertRaisesRegex(core.CWError,'launch failed'):
+                launcher.start(self.root,args)
             with mock.patch.dict(os.environ, HC_TERMINAL_ID=''):
-                self.cli.start(self.root,args)
+                launcher.start(self.root,args)
             start_watch.assert_not_called()

@@ -1,0 +1,287 @@
+"""Coordinator handover, adoption, and context packs."""
+
+import os
+import re
+import sys
+import time
+
+from . import coords, core, git, herdr, launch, records, report, seats, status, watch
+
+
+def held_rows(rows, tid, project=None):
+    return {key: row for key, row in rows.items()
+            if tid != '-' and row[0] == tid and (project is None or project == key)}
+
+
+def outgoing_record(root, rows, caller, reference):
+    paths = records.task_paths(root)
+    if reference:
+        probe = root / f'cowork/projects/_misc/{core.today()}/coordinator.md'
+        path = records.resolve_task(root, probe, reference, paths)
+        paths = [path] if path else []
+    candidates = []
+    for path in paths:
+        record = records.load_task(root, path)
+        values = record[2]
+        if (records.is_coordinator_seat(values)
+                and values['status'] != 'closed' and held_rows(rows, records.task_terminal(values))):
+            candidates.append(record)
+    if not reference and held_rows(rows, caller):
+        candidates = [record for record in candidates if records.task_terminal(record[2]) == caller]
+    if len(candidates) != 1:
+        if candidates:
+            names = ', '.join(str(record[0].relative_to(root)) for record in candidates)
+            raise core.CWError(f'Ambiguous outgoing coordinator. Choose --from RECORD: {names}')
+        raise core.CWError('No non-closed coordinator seat holding rows matches ' + (reference or 'the address table') + '.')
+    return candidates[0]
+
+
+def handover_pack(root, outgoing, rows, screen_lines=40):
+    path, text, values = outgoing
+    print('Rows:')
+    print(coords.coordinator_text(rows), end='')
+    print(f'\nOutgoing: {path.relative_to(root)}')
+    # Match the entire sections, including blank lines and Markdown indentation.
+    for heading in ('State', 'Handover'):
+        match = re.search(rf'^## {heading}[ \t]*\r?\n.*?(?=^## |\Z)', text, re.M | re.S)
+        contents = match[0] if match else f'## {heading}\n'
+        if heading == 'Handover':
+            contents = re.sub(r'^- (?:(?:Read outgoing coordinator record|Launch prompt):[^\n]*|'
+                              rf'Reason: (?:context|tokens|adopt|project {core.TASK_RE.pattern}))(?:\r?\n|\Z)',
+                              '', contents, flags=re.M)
+        print(contents, end='')
+    print('\nBoard:')
+    try:
+        board = status.collect_status(root, for_handover=True)
+    except (core.CWError, OSError) as exc:
+        print(f'Board unavailable: {exc}')
+    else:
+        for title, lines in board.items():
+            print(f'{title}:', *(lines or ['-']), sep='\n')
+    print('\nProjects:')
+    for project in rows:
+        if project == '*':
+            continue
+        readme = records.project_path(root, project)
+        print(project)
+        if not readme.is_file():
+            print('Project README unavailable.')
+            continue
+        body = core.read(readme)
+        print('Direction:', records.section(body, 'Direction').rstrip() or '-', sep='\n')
+        decisions = [line for line in records.section(body, 'Decisions').splitlines() if line.strip()]
+        print('Decisions:', *(decisions[-5:] or ['-']), sep='\n')
+    print('\nGit:')
+    git.print_handover_git(root)
+    tid = records.task_terminal(values)
+    print(f'\nScreen: {tid}')
+    if not os.environ.get('HC_TERMINAL_ID'):
+        print('Herdr unavailable.')
+        return
+    try:
+        info = herdr.terminal(herdr.hc('get', tid, '--json'))
+        if info.get('state') == 'live':
+            screen = herdr.hc('read', '--lines', str(screen_lines), tid, raw=True)
+            print('\n'.join(screen.splitlines()[-screen_lines:]))
+        else:
+            print(f'Terminal state: {info.get("state", "unknown")}.')
+    except core.CWError as exc:
+        print(f'Screen unavailable: {exc}')
+
+
+def successor_record(root, outgoing, held, target, reason, live):
+    path, _, values = outgoing
+    projects = [key for key in held if key != '*']
+    destination = projects[0] if len(projects) == 1 else '-'
+    name = coords.choose_name(root, 'coordinator', live, reserve_file=True)
+    task = name[9:]
+    successor = records.new_task_path(root, task, project=destination, kind='seat')
+    new = records.new_text(task, 'seat', values['task'], target, destination)
+    body = f'- Read outgoing coordinator record: {path.relative_to(root)}\n- Reason: {reason}\n'
+    return successor, records.replace_section(new, 'Handover', body), name
+
+
+def check_adopt_source(previous, deadline):
+    try:
+        old = herdr.terminal(herdr.hc('get', previous, '--json', deadline=deadline))
+    except core.HCError as exc:
+        if exc.error.get('kind') == 'not_found':
+            return
+        raise
+    if old.get('state') == 'live' and (old.get('status') or {}).get('state') == 'working':
+        raise core.CWError('The outgoing coordinator is working; ask the user to stop it first.')
+
+
+def accept_handover(root, args, caller, outgoing, scope, successor=None):
+    """Pin the source before locking. Check ownership, reserve the record and transfer together."""
+    previous = records.task_terminal(outgoing[2])
+    adopting = successor is None
+    skipped = adopting or getattr(args, 'no_notify', False)
+    deadline = time.monotonic() + core.STARTUP_TIMEOUT
+    with coords.coordinator_table_lock(root) as rows:
+        held = held_rows(rows, previous, scope)
+        if adopting:
+            if held_rows(rows, caller):
+                raise core.CWError('Adopt needs a fresh terminal that does not already hold coordinator rows.')
+            if not held:
+                raise core.CWError('Parent no longer holds the requested coordinator rows.')
+            for record in records.task_paths(root):
+                values = records.load_task(root, record)[2]
+                if values['status'] != 'closed' and records.task_terminal(values) == caller:
+                    raise core.CWError(f'Adopt needs a fresh terminal. The caller is assigned to {record.relative_to(root)}.')
+            check_adopt_source(previous, deadline)
+            live = herdr.terminals(herdr.hc('ls', '--json', deadline=deadline))
+            seat = args.seat or outgoing[2]['seat']
+            path, text, _ = successor_record(root, outgoing, held, seat, 'adopt', live)
+        else:
+            path, text, values = records.load_task(root, successor)
+            # Re-reading an accepted cold seat must never take residual rows from its parent.
+            cold_seat = '- Reason: adopt' in records.section(text, 'Handover').splitlines()
+            if cold_seat or not held:
+                handover_rows = held_rows(rows, caller, scope)
+                if not handover_rows or records.task_terminal(values) != caller:
+                    raise core.CWError('Parent no longer holds the requested coordinator rows.')
+                held = {}
+        if held:
+            info = herdr.terminal(herdr.hc('get', caller, '--json', deadline=deadline))
+            name = info.get('name') or info.get('title') or records.task_identity(root, path).replace('/', '-')
+            updated = records.edit_header(text, {'terminal': f'{name} ({caller})', 'status': 'running'}, path)
+            conclusion = f'Coordinator handover accepted; {path}'
+            if skipped:
+                line = f'HANDOVER acceptance to {previous} (skipped): {conclusion} [no-notify]'
+                updated = records.receipt_append(updated, line, 'skipped')
+            handover_rows = dict.fromkeys(held, (caller, name))
+            rows.update(handover_rows)
+            core.write(root, path, updated)
+            try:
+                core.write(root, 'cowork/coordinator.addr', coords.coordinator_text(rows))
+            except (core.CWError, OSError):
+                # Atomic file replacements leave the original address table intact on failure.
+                if adopting:
+                    path.unlink()
+                else:
+                    core.write(root, path, text)
+                raise
+
+    delivered = True
+    if held:
+        print(f'Accepted coordinator rows {", ".join(held)}: {caller} {name}')
+        labels = info.get('labels') or {}
+        herdr.rename_herdr_tab(caller, name, labels.get('herdr.space'), labels.get('herdr.tab'))
+        if herdr.caller_is_agy(info):
+            herdr.rename_agy_conversation(name)
+        if not skipped:
+            message = f'[{path.stem}] {conclusion}'
+            delivered, detail = report.send_report(previous, message, deadline=deadline)
+            outcome = 'delivered' if delivered else 'undelivered'
+            line = f'HANDOVER acceptance to {previous} ({outcome}): {conclusion}'
+            if detail:
+                line += f' [{" ".join(detail.split())}]'
+            core.write(root, path, records.receipt_append(core.read(path), line, outcome))
+            if not delivered:
+                print(f'Relay to previous coordinator: {message}')
+    if adopting:
+        print("Closing the old coordinator terminal requires the user's consent.")
+    try:
+        handover_pack(root, outgoing, handover_rows, screen_lines=40 if adopting else 10)
+    except (core.CWError, OSError) as exc:
+        print(f'Accepted coordinator rows; handover pack incomplete: {exc}', file=sys.stderr)
+    return 0 if delivered else 1
+
+
+def handover(root, args):
+    reason = args.reason
+    project = getattr(args, 'project', None)
+    reference = getattr(args, 'outgoing', None)
+    scope = getattr(args, 'adopt_project', None)
+    if getattr(args, 'no_notify', False) and not args.accept:
+        raise core.CWError('--no-notify requires --accept.')
+    if args.accept and (reason or project):
+        raise core.CWError('Use either a handover reason or --accept.')
+    if reference and reason not in ('pack', 'adopt'):
+        raise core.CWError('--from requires handover pack or adopt.')
+    if (scope or getattr(args, 'seat', None)) and reason != 'adopt':
+        raise core.CWError('--project and --seat require handover adopt.')
+    if (reason == 'project') != bool(project):
+        raise core.CWError('Only handover project takes a positional project name.')
+    caller = os.environ.get('HC_TERMINAL_ID')
+    rows = coords.coordinator_rows(root)
+    if reason == 'pack':
+        outgoing = outgoing_record(root, rows, caller, reference)
+        handover_pack(root, outgoing, held_rows(rows, records.task_terminal(outgoing[2])))
+        return 0
+    if not caller:
+        raise core.CWError('Handover needs HC_TERMINAL_ID; use the current Herdr coordinator.')
+    if reason == 'adopt':
+        if not re.fullmatch(core.TID_RE, caller) or held_rows(rows, caller) or os.environ.get('COWORK_TASK'):
+            raise core.CWError('Adopt needs a fresh terminal that does not already hold coordinator rows or a task.')
+        if scope:
+            records.validate_project(root, scope)
+        outgoing = outgoing_record(root, rows, caller, reference)
+        return accept_handover(root, args, caller, outgoing, scope)
+    if not args.accept:
+        coords.guard_coordinator_identity(root)
+    current = records.load_task(root, coords.own_task(root, sync=False))
+    p, text, values = current
+    if not records.is_coordinator_seat(values):
+        raise core.CWError('Only a coordinator seat may hand over or accept.')
+    if args.accept:
+        body = records.section(text, 'Handover')
+        # The saved path disambiguates coordinator names reused on another day.
+        source = re.search(r'^- Read outgoing coordinator record: (.+)$', body, re.M)
+        parent_ref = values['parent']
+        if source and core.inside(root, source[1].strip()).is_file():
+            parent_ref = source[1].strip()
+        parent = records.resolve_task(root, p, parent_ref) if values['parent'] != '-' else None
+        if parent is None:
+            raise core.CWError('Handover acceptance requires a parent coordinator seat.')
+        outgoing = records.load_task(root, parent)
+        parent_values = outgoing[2]
+        if (not records.is_coordinator_seat(parent_values)
+                or parent_values['task'] != values['parent']):
+            raise core.CWError('Handover parent must be a coordinator seat matching the parent header.')
+        if records.task_terminal(parent_values) == '-':
+            raise core.CWError('Handover parent has no terminal.')
+        match = re.search(r'^- Reason: project ([a-z0-9-]+)$', body, re.M)
+        return accept_handover(root, args, caller, outgoing, match[1] if match else None, p)
+    if not reason:
+        raise core.CWError('Choose handover context|tokens, project <name>, pack, adopt, or --accept.')
+    held = held_rows(rows, caller, project)
+    if not held or records.task_terminal(values) != caller:
+        raise core.CWError('Only the current outgoing coordinator can initiate handover for its rows.')
+    summary = [line.strip() for line in records.section(text, 'Handover').splitlines() if line.strip()]
+    if (not any(not line.startswith(('- Read outgoing', '- Reason:', '- Launch prompt:')) for line in summary)
+            and not records.recent_work_state(text, 1)):
+        raise core.CWError('Write the outgoing session summary in ## Handover or update ## State before handing over.')
+    if project:
+        records.validate_project(root, project)
+    target = (('coordinator-alt' if values['seat'] == 'coordinator' else 'coordinator')
+              if reason == 'tokens' else values['seat'])
+    deadline, approved = time.monotonic() + core.STARTUP_TIMEOUT, set()
+    info = herdr.terminal(herdr.hc('get', caller, '--json', deadline=deadline))
+    live = herdr.terminals(herdr.hc('ls', '--json', deadline=deadline))
+    reason += ' ' + project if project else ''
+    with coords.coordinator_table_lock(root) as rows:
+        if held != held_rows(rows, caller, project):
+            raise core.CWError('Outgoing coordinator rows changed before launch.')
+        successor, new, name = successor_record(root, current, held, target, reason, live)
+        sv = records.header(new, successor)[0]
+        prompt = core.render('handover-prompt.txt', seat=target, task=sv['task'], name=name, taskfile=successor,
+                        previous=p, reason=reason).strip()
+        if '\n' in prompt or '\r' in prompt:
+            raise core.CWError('Handover launch prompt must be one line.')
+        new = records.replace_section(new, 'Handover', records.section(new, 'Handover').rstrip() + f'\n- Launch prompt: {prompt}\n')
+        commands = launch.launch_plan(root, successor, sv, seats.get_seat(root, target), name, prompt, info, handover=True)
+        core.write(root, successor, new)
+    print(prompt, flush=True)
+    addr_path = core.inside(root, 'cowork/coordinator.addr')
+    acceptance = (addr_path, held)
+    with watch.watch_lease(watch.startup_marker(root, name), 'Handover launch already in progress.'):
+        tid = launch.launch_task(commands, root, successor, name, seats.get_seat(root, target)['agent'], deadline,
+                          approved=approved, accept_path=acceptance, prompt=prompt)
+        try:
+            launch.wait_ready(tid, root, seats.get_seat(root, target)['agent'], deadline, approved, accept_path=acceptance)
+        except core.Blocked:
+            core.write(root, successor, records.edit_header(core.read(successor), {'status': 'blocked'}, successor))
+            raise
+    print(f'Handover accepted: {core.read(addr_path).strip()}')

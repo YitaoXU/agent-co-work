@@ -1,0 +1,114 @@
+"""Coordinator addresses, task ownership, and terminal names."""
+
+from contextlib import contextmanager
+import fcntl
+import os
+import re
+
+from . import core, herdr, records
+
+_AGY_SELF_SYNCED = False
+
+
+def coordinator_rows(root, text=None):
+    """Parse the address table once for routing, identity and handover."""
+    text = core.read(core.inside(root, 'cowork/coordinator.addr')) if text is None else text
+    rows = {}
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        fields = line.split(maxsplit=2)
+        if len(fields) != 3:
+            raise core.CWError('Invalid coordinator address table; expected <project|*> <t-id> <name>.')
+        project, tid, name = fields
+        if project != '*':
+            records.task_name(project, 'Project')
+        if project in rows or (tid != '-' and not re.fullmatch(core.TID_RE, tid)):
+            raise core.CWError(f'Invalid or duplicate coordinator row: {line}')
+        rows[project] = (tid, name)
+    if '*' not in rows:
+        raise core.CWError('Coordinator address table requires a * row.')
+    return rows
+
+
+def coordinator_text(rows):
+    return ''.join(f'{project} {tid} {name}\n' for project, (tid, name) in rows.items())
+
+
+@contextmanager
+def coordinator_table_lock(root):
+    with core.inside(root, 'cowork/.coordinator.flock').open('a') as guard:
+        fcntl.flock(guard, fcntl.LOCK_EX)
+        yield coordinator_rows(root)
+
+
+def update_coordinator_rows(root, change):
+    """Serialize distinct project handovers without dropping another row update."""
+    with coordinator_table_lock(root) as rows:
+        result = change(rows)
+        core.write(root, 'cowork/coordinator.addr', coordinator_text(rows))
+        return result
+
+
+def coordinator_address(root, sender):
+    rows = coordinator_rows(root)
+    return rows.get(records.resolved_project(root, sender), rows['*'])
+
+
+def guard_coordinator_identity(root):
+    caller = os.environ.get('HC_TERMINAL_ID')
+    if not caller or os.environ.get('COWORK_TASK'):
+        return
+    addresses = {row[0] for row in coordinator_rows(root).values()} - {'-'}
+    if addresses and caller not in addresses:
+        expected = ', '.join(sorted(addresses))
+        raise core.CWError(f'HC_TERMINAL_ID={caller} but cowork/coordinator.addr is {expected}; '
+                      f'if you are {expected}, rerun with HC_TERMINAL_ID={expected}')
+
+
+def guard_default_coordinator(root):
+    """Repo-wide writes belong to the default coordinator; offline use remains valid."""
+    path = core.inside(root, 'cowork/coordinator.addr')
+    if not path.exists():
+        return
+    caller = os.environ.get('HC_TERMINAL_ID')
+    guard_coordinator_identity(root)
+    expected = coordinator_rows(root)['*'][0]
+    if caller and expected != '-' and caller != expected:
+        raise core.CWError('Only the default (*) coordinator may perform repo-wide work.')
+
+
+def own_task(root, sync=True):
+    global _AGY_SELF_SYNCED
+    env = os.environ.get('COWORK_TASK')
+    if env:
+        path = core.inside(root, env)
+        caller = os.environ.get('HC_TERMINAL_ID')
+        if sync and not _AGY_SELF_SYNCED and caller:
+            values = records.header(core.read(path), path)[0]
+            if records.task_terminal(values) == caller:
+                _AGY_SELF_SYNCED = True
+                match = re.fullmatch(rf'(.+) \({core.TID_RE}\)', values['terminal'])
+                herdr.rename_agy_conversation(match[1] if match else records.task_identity(root, path).replace('/', '-'))
+        return path
+    rows = coordinator_rows(root)
+    caller = os.environ.get('HC_TERMINAL_ID') or rows['*'][0]
+    if caller != '-' and caller not in {row[0] for row in rows.values()}:
+        raise core.CWError('Caller is not a coordinator address; set COWORK_TASK.')
+    for p in reversed(records.task_paths(root)):
+        values = records.header(core.read(p), p)[0]
+        if (records.is_coordinator_seat(values)
+                and values['status'] != 'closed' and (caller == '-' or records.task_terminal(values) == caller)):
+            return core.inside(root, p)
+    raise core.CWError('Cannot find caller task; set COWORK_TASK.')
+
+
+def choose_name(root, task, live, reserve_file=False):
+    base = f'{core.today()}-{task}'
+    used = {herdr.terminal(t).get('name') for t in live if herdr.terminal(t).get('state') != 'finished'}
+    for suffix in ('', *(f'-{n}' for n in range(2, 10))):
+        name = base + suffix
+        file_taken = reserve_file and any(p.parent.name == core.today() and p.stem == f'{task}{suffix}' for p in records.task_paths(root))
+        if name not in used and not file_taken:
+            return name
+    raise core.CWError(f'All terminal names {base} through {base}-9 are taken.')
