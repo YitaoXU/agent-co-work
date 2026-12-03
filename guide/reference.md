@@ -37,9 +37,11 @@ The release clone at `~/.agent-co-work` is shared by all target projects. For a 
 
 **Kit version:** the plan shows `kit: to <sha>` on a fresh install or `kit: from <old|unknown> to <sha>` for a changed upgrade. A fresh install or upgrade writes `cowork/kit-version` as one line containing the clone's full HEAD commit and origin URL (HTTPS credentials are removed). `cowork/cw lint` prints the installed version; compare it with the plan. It prints `Caps OK.` only with no warnings/errors, or `Validation OK; <n> over guideline.` for length or duplicate advisories. Git findings use `git advisory (trunk=...)` and do not count toward that total. An unchanged version prints no version-change line. Plain `init` preserves an older project's version, including a missing stamp; use `--upgrade` to record the installed release. `init` keeps these kit checks warn-only; `upgrade` refuses dirty or development clones.
 
-**What `init` touches:** creates `cowork/cw`, `cowork/cwlib/`, `cowork/kit-version` (fresh install only), `cowork/seats.tsv`, `cowork/coordinator.addr`, `cowork/projects/_misc/<today>/coordinator.md`, `cowork/projects/_misc/INDEX.md`, `cowork/README.md`, and `cowork/lessons/README.md`; copies the five skills (`cowork`, `cowork-init`, `cowork-seat`, `cowork-consolidate`, `cowork-away`) into `.claude/skills/` and `.agents/skills/`; on fresh installation appends missing `/cowork/`, `/output/`, `/.scratch/`, `/.tmp/`, and `/.worktrees/` entries to `.gitignore` (listed in the plan; anchored or unanchored lines count after trimming trailing whitespace), appends a marked always-loaded core block to `AGENTS.md`, and adds `@AGENTS.md` to `CLAUDE.md` if absent. After installation, plain init and `--upgrade` preserve `.gitignore` byte-for-byte and print a note if default entries are missing. Installations made before the anchored defaults may list unanchored `cowork/`, which also ignores `.agents/skills/cowork/` and `.claude/skills/cowork/`; replace it with `/cowork/` by hand to track the installed skills. Plain init preserves other existing content (including project text outside the marked instruction block), and rerunning an up-to-date installation prints `nothing to do`. `python3 ~/.agent-co-work/bin/cw init --upgrade` (then `--upgrade --apply`) refreshes only `cowork/cw`, `cowork/cwlib/`, `cowork/kit-version`, the copied skills, and the marked `AGENTS.md` block.
+**What `init` touches:** creates `cowork/cw`, `cowork/cwlib/`, `cowork/.gitignore`, `cowork/kit-version` (fresh install only), `cowork/seats.tsv`, `cowork/coordinator.addr`, `cowork/projects/_misc/<today>/coordinator.md`, `cowork/projects/_misc/INDEX.md`, `cowork/README.md`, and `cowork/lessons/README.md`; copies the five skills (`cowork`, `cowork-init`, `cowork-seat`, `cowork-consolidate`, `cowork-away`) into `.claude/skills/` and `.agents/skills/`; on fresh installation appends missing `/cowork/`, `/output/`, `/.scratch/`, `/.tmp/`, and `/.worktrees/` entries to the root `.gitignore` (listed in the plan; anchored or unanchored lines count after trimming trailing whitespace), appends a marked always-loaded core block to `AGENTS.md`, and adds `@AGENTS.md` to `CLAUDE.md` if absent. After installation, plain init and `--upgrade` preserve the root `.gitignore` byte-for-byte and print a note if default entries are missing. Installations made before the anchored defaults may list unanchored `cowork/`, which also ignores `.agents/skills/cowork/` and `.claude/skills/cowork/`; replace it with `/cowork/` by hand to track the installed skills. Plain init preserves other existing content (including project text outside the marked instruction block), and rerunning an up-to-date installation prints `nothing to do`. `python3 ~/.agent-co-work/bin/cw init --upgrade` (then `--upgrade --apply`) refreshes only `cowork/cw`, `cowork/cwlib/`, `cowork/kit-version`, the kit-owned `cowork/.gitignore`, the copied skills, and the marked `AGENTS.md` block. The nested ignore file comes from `templates/cowork-gitignore` and contains exactly `/.watch.lock`, `/.watch-start-*`, and `/.coordinator.flock`; the upgrade plan lists it as `create` if absent, `replace` if an existing regular file differs byte-for-byte (including non-UTF-8 content), or `unchanged` if identical. A symlink at this destination is refused before writes; replace it with a regular file.
 
-Fresh installation also lists and creates the project-folder index `docs/plans/README.md` and `docs/plans/brief-template.md` from the shipped templates, only when no plans folder exists (case-insensitive, including `Docs/plans/`). An existing plans folder is never overwritten or merged. Plain init after installation and `--upgrade` never create or touch these files; when no plans folder exists, they print one note. `cw project new <name>` creates `docs/plans/<name>/README.md` from the folder template only if exact-case `docs/plans/` exists, that project folder does not, and no `cowork-outputs:` layout is declared; otherwise it leaves plans untouched and prints a note.
+Fresh installation also lists and creates the project-folder index `docs/plans/README.md` and `docs/plans/brief-template.md` from the shipped templates. It first matches top-level entries named `docs`, ignoring case: with none, it uses `docs/plans/`; with exactly one non-symlink directory, it lists that directory once and uses its on-disk name, e.g. `Docs/plans/`, only if no child is named `plans` ignoring case. Any existing plans entry silently suppresses creation. Multiple matching docs entries, a file or symlink, or a directory-listing error print a note and skip scaffolding; ambiguous and linked directories are not entered. Plain init after installation and `--upgrade` never create or touch these files; when no plans entry is found or discovery is skipped, they print one note.
+
+`cw project new <name>` creates the plans-folder README from the folder template only when there is a unique readable non-symlink `docs` directory with a unique readable non-symlink `plans` child, and no matching project entry, all checked case-insensitively. It preserves both on-disk directory names and works independently of `cowork-outputs:`; otherwise, including a directory-listing error, it still creates the project record, leaves plans untouched, and prints a note.
 
 **Projects with a server:** if the project runs jobs on a server, the optional step in `cowork-init` asks for every placeholder in [templates/server.md](../templates/server.md), prepares the filled rules for user confirmation, and saves them to `docs/server.md` (or the project's declared documentation path). It never overwrites an existing server guide and adds a pointer in `AGENTS.md` outside the marked block. Hardware stays unverified until probed outside the sandbox.
 
@@ -55,8 +57,8 @@ Fresh installation also lists and creates the project-folder index `docs/plans/R
 
 - `cowork/cw upgrade` checks the release clone, pulls with `--ff-only` (retrying once on failure), and shows its upgrade plan and SHA.
 - After user confirmation, the coordinator runs `cowork/cw upgrade --apply`, which applies the current clone **without another pull**, then runs the newly installed lint. Keep the shared clone unchanged between review and apply; if another project changes it, review a new plan.
-- Compare the installed SHA against the confirmed plan. Upgrade refreshes the CLI, bundled templates, copied skills, version stamp, and marked `AGENTS.md` block. It preserves seats, task records, the coordinator address, `.gitignore`, and project text outside that block.
-- Missing kit files, a non-root/non-Git kit directory, a development checkout, any dirty or untracked kit file, an incomplete project installation, or two failed pulls stop the upgrade. After two failed pulls, the CLI prints exact `init --upgrade` plan/apply commands for the existing clone; review that clone before using the fallback. If the old CLI lacks `upgrade`, the coordinator uses the legacy commands above once, then uses the short command thereafter.
+- Compare the installed SHA against the confirmed plan. Upgrade refreshes the CLI, bundled templates, copied skills, version stamp, kit-owned `cowork/.gitignore`, and marked `AGENTS.md` block. It preserves seats, task records, the coordinator address, the root `.gitignore`, and project text outside that block.
+- Missing kit files, a non-root/non-Git kit directory, a development checkout, any dirty or untracked kit file, an incomplete project installation, or two failed pulls stop the upgrade. After two failed pulls, the CLI suggests rerunning outside a sandbox if applicable, since sandboxes often block network access and writes under the release clone's `.git`. It then prints exact `init --upgrade` plan/apply commands for the existing clone; review that clone before using the fallback. If the old CLI lacks `upgrade`, the coordinator uses the legacy commands above once, then uses the short command thereafter.
 
 For paths moved in November and December 2026, look up the original citation in the project's `cowork/projects/MOVED.tsv`.
 
@@ -127,6 +129,54 @@ Closing with `cw set <taskfile> status=closed` ends a live worker terminal using
 
 `cw index` also generates `cowork/projects/<project>/INDEX.md`: Active lists non-closed records; By date lists every task, seat and step (including parent), seat, status and terminal in reverse date order, linked as `<yyyymmdd>/<task>.md`. Hand-written project READMEs are preserved and link to the index, as does the overview. Project creation and fresh init (`_misc`) seed indexes. Generated INDEX files are excluded from lint header, length and duplicate checks.
 
+## Project docs layout and restructuring
+
+This is an optional pattern once a project has three or more documentation folders. Small projects need no additional entry files. The examples use `docs/`; retain the project's declared layout and on-disk casing.
+
+### Entry points and ownership
+
+Keep a short "Read before doing" routing table in root `AGENTS.md`, outside the kit's marked block. Route all agents to the actual owning guides instead of duplicating their contents. For example, using only files that exist in the project:
+
+| Before doing | Read |
+|---|---|
+| Change implementation or tests | The owning module's spec and any nested `AGENTS.md` |
+| Write or restructure documentation | `docs/AGENTS.md` and `docs/README.md` |
+| Use a shared environment | The relevant guide in `docs/instructions/` |
+| Resume a project | `docs/STATUS.md` for durable state; `cowork/projects/<name>/README.md` for live work |
+
+Limit `CLAUDE.md` to `@AGENTS.md` plus Claude-only notes; shared instructions and routing belong in `AGENTS.md`. A nested `CLAUDE.md` may import its adjacent `AGENTS.md` if needed; do not duplicate the shared rules.
+
+- `docs/README.md`: a thin folder/scope index, without live counters that can drift.
+- `docs/AGENTS.md`: documentation-only writing, ownership and layout rules, routed from the root.
+- `docs/STATUS.md`: optional short milestone state and durable decisions (about 30–40 lines; roll older snapshots into history). The project record under `cowork/` owns the live Plan, seats, locks and working Decisions; do not duplicate task State or execution logs in tracked docs.
+- `docs/instructions/`: group several standing guides, e.g. when there are three or more; a single guide can stay directly under `docs/`.
+
+The coordinator integrates shared living indexes from worker deltas at milestones or Wrap-up; standing rule changes require user approval. Use `docs/archive/` for superseded prose, or retain an existing `history/` or per-folder `archive/`. A central archive suits cross-cutting rollups; nearby archives keep topic context. Operational project decisions still roll into `cowork/projects/<name>/history.md`.
+
+### Tracked and local-only docs
+
+- Track living guides and durable conclusions, not private materials or generated artifacts. Use whole-directory ignores for wholly local subtrees (including nested repositories), or leaf/extension ignores for mixed tracked and ignored trees; keep those choices project-specific.
+- Tracked docs must not live-link into gitignored `cowork/` or `output/`: distill the conclusions into tracked docs and cite local-only paths in backticks. Match intended ignore rules and any transfer exclusions; do not assume an ignored file is available in another clone.
+- Keep editor session state (e.g. `.obsidian/workspace.json`) untracked to avoid stale tab paths and per-user churn; share only deliberate, stable settings. Ignore rules are not retroactive for already tracked files.
+
+### Restructure an existing layout in two phases
+
+Treat a restructure as its own approved task, not incidental cleanup.
+
+**Phase A — read-only proposal and approval gate**
+
+1. Inventory the union of `git ls-files -z` and on-disk untracked/ignored files in scope, including local binaries. Classify living docs, frozen prose and immutable executed evidence; evidence paths must stay in place.
+2. Check Unicode normalization, case-insensitive destination collisions (including retained paths), and intended ignore status with `git check-ignore --no-index --stdin -z` for destinations. Deliver a two-column `mapping.tsv` (old path, new path) and draft entry docs.
+3. Stop with `BLOCKED:` for user approval of the mapping and completion of conflicting tasks. Do not move files during the proposal.
+
+**Phase B — execution and verification**
+
+1. Re-snapshot the inventory before changing it. Resolve any new files or scope drift against the approved mapping. Run `lsof` to check open files and editor locks; defer affected files until closed and re-hash before moving them.
+2. Capture a pre-move SHA-256 manifest and link-check baseline. Move on the same volume with `mv`, not `git mv`, so workers do not stage changes; the coordinator later stages explicit old and new paths for Git rename detection.
+3. Rewrite relative Markdown, wiki, HTML and script references only in living docs: resolve old-source to mapped target to new-source, preserving directory targets and anchors. Keep frozen originals and archives byte-identical, and executed evidence at its original path.
+4. Verify post-move SHA-256 parity for all unchanged and frozen files, including ignored files. Use a case-strict, read-only link checker: living docs must have zero broken links; frozen originals and executed outputs remain byte-identical, with every broken old link indexed. Check destination ignore status as well.
+5. Commit the durable `<yyyymmdd>-layout-map.tsv` and `<yyyymmdd>-frozen-links.tsv` ledgers in the project's prose archive. Keep temporary hashes, diffs and check scripts under the task's `output/` path. Note stale editor session paths and reopen moved docs from their new locations.
+
 ## Coordinator handover
 
 `coordinator.addr` is an address table. `*` receives `_misc`, project-less and unassigned-project reports, and owns repo-wide upgrades, `seats.tsv`, the AGENTS.md block, distilled lessons, `cw index` and forced stale-lock recovery. A project row overrides the fallback; `cw project new` copies `*` into its row. One terminal may hold several rows. `cw index` lists them all; `cw status` flags rows without a live, non-closed coordinator seat.
@@ -173,7 +223,7 @@ All `cw` commands (global flag: `--root <dir>`):
 | `cw seats` | Print `cowork/seats.tsv` |
 | `cw seat set [--args='...'] <seat[,seat...]> <agent> <model> <effort> [life]` | Update the listed seats together and append one State entry |
 | `cw seat swap <old-model> <new-model> [--agent A] [--effort E] [--args='...'] [--all] [--apply]` | Preview changes by model or apply them locally and request changes from registered peers |
-| `cw project new <name>` | Create `cowork/projects/<name>/README.md` |
+| `cw project new <name>` | Create `cowork/projects/<name>/README.md` and, when eligible, a plans-folder index |
 | `cw new <task> --seat <seat> --kind task\|step [--project <name>] [--line main\|side\|-] [--parent <task>] [--agent agent:model:effort[:life]] [--args='...'] [--worktree]` | Create `cowork/projects/<project>/<today>/<task>.md` (and optional `.worktrees/<task>`). Stdout is the record path. Stderr shows the role and effective seat configuration, and the advisor mode for project tasks. |
 | `cw set <taskfile> key=value ... [--keep-terminal] [--user-approved]` | Edit validated task fields and apply the terminal-close policy above; warn on closing with a remaining worktree/branch |
 | `cw start <taskfile> [--print]` | Launch a gated task/step in Herdr, or print launch commands |

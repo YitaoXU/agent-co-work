@@ -86,8 +86,9 @@ class ProjectDirectoryTests(unittest.TestCase):
 
     def test_project_new_preserves_existing_folder_bytes(self):
         self.install()
-        for name, populated in (('empty', False), ('retained', True)):
-            folder = self.root / 'docs/plans' / name
+        for name, spelling, populated in (('empty', 'empty', False), ('retained', 'retained', True),
+                                          ('campaign', 'Campaign', True)):
+            folder = self.root / 'docs/plans' / spelling
             folder.mkdir()
             history = self.root / 'cowork/projects' / name / 'history.md'
             if populated:
@@ -106,26 +107,95 @@ class ProjectDirectoryTests(unittest.TestCase):
                 expected.add(f'cowork/projects/{name}/history.md')
             self.assertEqual(set(after) - set(before) - {'cowork/.coordinator.flock'}, expected)
 
-    def test_project_new_missing_case_variant_or_declared_layout_is_noop(self):
-        for number, case in enumerate(('missing', 'Docs/plans', 'docs/Plans', 'declared')):
-            with self.subTest(case=case), mock.patch.object(self, 'root', self.work / f'layout-{number}'):
-                self.root.mkdir()
+    def test_project_new_preserves_plans_casing_independently_of_outputs(self):
+        for number, (case, declared) in enumerate((('Docs/plans', False), ('docs/Plans', False),
+                                                  ('docs/plans', True), ('dOcS/pLaNs', True))):
+            with self.subTest(case=case, declared=declared), mock.patch.object(self, 'root', self.work / f'layout-{number}'):
+                plans = self.root / case
+                plans.mkdir(parents=True)
+                (plans / 'README.md').write_bytes(b'Project-owned index\r\n')
+                if declared:
+                    (self.root / 'AGENTS.md').write_text('cowork-outputs: output/{yyyymmdd}/{task}/\n')
                 self.install()
-                shutil.rmtree(self.root / 'docs')
-                if case not in ('missing', 'declared'):
-                    (self.root / case).mkdir(parents=True)
-                if case == 'declared':
-                    (self.root / 'docs/plans').mkdir(parents=True)
-                    agents = self.root / 'AGENTS.md'
-                    agents.write_text(agents.read_text() + '\ncowork-outputs: output/{yyyymmdd}/{task}/\n')
                 before = self.snapshot()
-                output = self.cw('project', 'new', 'campaign').stdout
+                output = self.cw('project', 'new', 'campaign', script=self.root / 'cowork/cw').stdout
+                index = f'{case}/campaign/README.md'
+                self.assertIn(index, output.splitlines())
+                self.assertNotIn('Note:', output)
+                self.assertEqual((self.root / index).read_bytes(),
+                                 (test_cw.REPO / 'templates/plans-readme.md').read_bytes())
                 after = self.snapshot()
-                self.assertEqual(sum(line.startswith('Note:') for line in output.splitlines()), 1)
                 self.assertEqual({p: v for p, v in before.items() if p != 'cowork/coordinator.addr'},
                              {p: v for p, v in after.items() if p in before and p != 'cowork/coordinator.addr'})
                 self.assertEqual(set(after) - set(before) - {'cowork/.coordinator.flock'}, {
                     'cowork/projects/campaign/README.md', 'cowork/projects/campaign/INDEX.md',
-                    'cowork/projects/campaign/history.md',
+                    'cowork/projects/campaign/history.md', index,
                 })
-                self.assertFalse((self.root / 'docs/plans/campaign').exists())
+
+    def assert_project_new_plans_unchanged(self):
+        before = self.snapshot()
+        output = self.cw('project', 'new', 'campaign').stdout
+        self.assert_only_project_records_added(before, output)
+
+    def assert_only_project_records_added(self, before, output):
+        after = self.snapshot()
+        notes = [line for line in output.splitlines() if line.startswith('Note:')]
+        self.assertEqual(len(notes), 1, output)
+        self.assertIn('plans unchanged', notes[0])
+        self.assertEqual({p: v for p, v in before.items() if p != 'cowork/coordinator.addr'},
+                         {p: v for p, v in after.items() if p in before and p != 'cowork/coordinator.addr'})
+        self.assertEqual(set(after) - set(before) - {'cowork/.coordinator.flock'}, {
+            'cowork/projects/campaign/README.md', 'cowork/projects/campaign/INDEX.md',
+            'cowork/projects/campaign/history.md',
+        })
+
+    def test_project_new_without_plans_is_noop_for_docs(self):
+        self.install()
+        shutil.rmtree(self.root / 'docs/plans')
+        self.assert_project_new_plans_unchanged()
+        self.assertEqual(list((self.root / 'docs').iterdir()), [])
+
+    def test_project_new_skips_ambiguous_docs_or_plans_directories(self):
+        for number, alternate in enumerate(('Docs', 'docs/Plans')):
+            with self.subTest(alternate=alternate), mock.patch.object(self, 'root', self.work / f'ambiguous-{number}'):
+                self.root.mkdir()
+                self.install()
+                try:
+                    (self.root / alternate).mkdir()
+                except FileExistsError:
+                    self.skipTest('Filesystem does not allow distinct case-variant directories.')
+                self.assert_project_new_plans_unchanged()
+
+    def test_project_new_does_not_follow_docs_or_plans_symlinks(self):
+        for number, component in enumerate(('docs', 'docs/plans')):
+            with self.subTest(component=component), mock.patch.object(self, 'root', self.work / f'symlink-{number}'):
+                self.root.mkdir()
+                self.install()
+                source = self.root / component
+                destination = self.root / 'elsewhere'
+                source.rename(destination)
+                source.symlink_to(destination, target_is_directory=True)
+                self.assert_project_new_plans_unchanged()
+                self.assertTrue(source.is_symlink())
+
+    def test_project_new_skips_unreadable_docs_or_plans_directories(self):
+        for number, component in enumerate(('Docs', 'Docs/plans')):
+            with self.subTest(component=component), mock.patch.object(self, 'root', self.work / f'unreadable-{number}'):
+                (self.root / 'Docs').mkdir(parents=True)
+                self.install()
+                target = self.root / component
+                before = self.snapshot()
+                mode = target.stat().st_mode & 0o7777
+                target.chmod(0)
+                try:
+                    try:
+                        list(target.iterdir())
+                    except OSError:
+                        pass
+                    else:
+                        self.skipTest('This process can list a mode-000 directory.')
+                    output = self.cw('project', 'new', 'campaign', script=self.root / 'cowork/cw').stdout
+                    self.assertEqual(target.stat().st_mode & 0o7777, 0)
+                finally:
+                    target.chmod(mode)
+                self.assert_only_project_records_added(before, output)

@@ -45,7 +45,7 @@ COORDINATOR_SEATS = ('coordinator', 'coordinator-alt')
 BUNDLED_TEMPLATES = ('seats.tsv', 'task.md', 'project.md', 'project-index.md', 'agents-block.md',
                      'start-prompt.txt', 'discuss-prompt.txt', 'handover-prompt.txt', 'adopt-prompt.txt',
                      'lessons-day.md', 'lessons-readme.md', 'cowork-readme.md', 'plans-index.md',
-                     'plans-readme.md', 'brief-template.md')
+                     'plans-readme.md', 'brief-template.md', 'cowork-gitignore')
 LINT_TEMPLATES = tuple(name for name in BUNDLED_TEMPLATES if name not in
                        ('seats.tsv', 'project-index.md', 'plans-index.md', 'plans-readme.md', 'brief-template.md'))
 BEGIN = '<!-- agent-co-work:begin v1 -->'

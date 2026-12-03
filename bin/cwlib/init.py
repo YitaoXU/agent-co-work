@@ -76,6 +76,9 @@ def stale_modules(root, contents):
 
 
 def init(root, args):
+    # Git does not read symlinked ignore files; reject this destination before planning any writes.
+    if (core.inside(root, 'cowork') / '.gitignore').is_symlink():
+        raise core.CWError('cowork/.gitignore is a symlink; replace it with a regular file before init.')
     seat_path = core.inside(root, 'cowork/seats.tsv')
     default_seats = core.asset('templates/seats.tsv')
     default_source = 'kit template'
@@ -131,14 +134,24 @@ def init(root, args):
     contents.update({
         'cowork/cw': core.read(core.cli_script()),
         'cowork/lessons/README.md': core.asset('templates/lessons-readme.md'),
+        'cowork/.gitignore': assets['templates/cowork-gitignore'],
     })
-    plans_exist = any(path.name.casefold() == 'plans'
-                      for docs in root.glob('*') if docs.name.casefold() == 'docs' and docs.is_dir()
-                      for path in docs.iterdir())
-    if not plans_exist:
+    plans = None
+    skip_plans = 'Note: plans unchanged (ambiguous, non-directory, symlinked, or unreadable docs entry).'
+    try:
+        docs = [p for p in root.iterdir() if p.name.casefold() == 'docs']
+        if not docs:
+            plans = 'docs/plans'
+        elif len(docs) != 1 or docs[0].is_symlink() or not docs[0].is_dir():
+            print(skip_plans)
+        elif not any(p.name.casefold() == 'plans' for p in docs[0].iterdir()):
+            plans = f'{docs[0].name}/plans'
+    except OSError:
+        print(skip_plans)
+    if plans is not None:
         if fresh and not args.upgrade:
-            contents['docs/plans/README.md'] = assets['templates/plans-index.md']
-            contents['docs/plans/brief-template.md'] = assets['templates/brief-template.md']
+            contents[f'{plans}/README.md'] = assets['templates/plans-index.md']
+            contents[f'{plans}/brief-template.md'] = assets['templates/brief-template.md']
         else:
             print('Note: existing installation or --upgrade; no plans folder found; docs/plans/ unchanged.')
     version = kit_version()
@@ -174,10 +187,14 @@ def init(root, args):
     actions.append(('.gitignore', 'unchanged' if old_ignore == new_ignore else 'append' if ignore.exists() else 'create', new_ignore))
     for path, content in contents.items():
         p = core.inside(root, path)
-        old = core.read(p) if p.exists() else None
+        # Git accepts ignore rules that are not valid UTF-8.
+        bytewise = path == 'cowork/.gitignore'
+        old = (p.read_bytes() if bytewise else core.read(p)) if p.exists() else None
+        expected = content.encode('utf-8') if bytewise else content
         upgrade = (path == core.KIT_VERSION or args.upgrade and
-                   (path == 'cowork/cw' or path.startswith(('cowork/cwlib/', '.claude/skills/', '.agents/skills/'))))
-        action = 'create' if old is None else 'replace' if upgrade and old != content else 'unchanged'
+                   (path in ('cowork/cw', 'cowork/.gitignore') or
+                    path.startswith(('cowork/cwlib/', '.claude/skills/', '.agents/skills/'))))
+        action = 'create' if old is None else 'replace' if upgrade and old != expected else 'unchanged'
         actions.append((path, action, content))
     p = core.inside(root, 'AGENTS.md')
     old = core.read(p) if p.exists() else ''
@@ -265,6 +282,7 @@ def upgrade(root, args):
             fallback = shlex.join([sys.executable, str(kit / 'bin/cw'), '--root', str(root), 'init', '--upgrade'])
             raise core.CWError('Upgrade pull --ff-only failed after one retry: '
                           + (pulled.stderr.strip() or pulled.stdout.strip())
+                          + f'\nIf this ran inside a sandbox, rerun outside it: sandboxes often block network access and writes under {kit}/.git.'
                           + f'\nManual fallback (review the existing clone first): {fallback}; '
                           + f'after confirming its plan: {fallback} --apply')
     head = core.git_run(kit, 'rev-parse', '--verify', 'HEAD^{commit}')

@@ -13,15 +13,19 @@ def new_project(root, name):
     path = task_records.project_path(root, name)
     if path.exists():
         raise core.CWError(f'Project already exists: {name}')
-    # Inspect directory entries, not exists(), which accepts case aliases on macOS.
-    docs = next((p for p in root.iterdir() if p.name == 'docs' and p.is_dir()), None)
-    plans = next((p for p in docs.iterdir() if p.name == 'plans' and p.is_dir()), None) if docs else None
-    layout = task_records.output_template(root)
+    # Inspect directory entries to preserve their casing on every filesystem.
+    def matching_dirs(parent, target):
+        return [p for p in parent.iterdir()
+                if p.name.casefold() == target and not p.is_symlink() and p.is_dir()]
+
     index = None
-    if plans is not None and layout is None:
-        folder = plans / name
-        if not folder.exists() and not folder.is_symlink():
-            index = core.inside(root, folder / 'README.md')
+    try:
+        docs = matching_dirs(root, 'docs')
+        plans = matching_dirs(docs[0], 'plans') if len(docs) == 1 else []
+        if len(plans) == 1 and not any(p.name.casefold() == name.casefold() for p in plans[0].iterdir()):
+            index = core.inside(root, plans[0] / name / 'README.md')
+    except OSError:
+        pass  # Optional plans discovery must not block project creation.
     coords.coordinator_rows(root)  # Validate before creating the project.
     core.write(root, path, core.render('project.md', project=name))
     core.write(root, path.parent / 'INDEX.md', project_index(root, name, []))
@@ -37,7 +41,7 @@ def new_project(root, name):
         core.write(root, index, core.asset('templates/plans-readme.md'))
         print(index.relative_to(root))
     else:
-        print('Note: plans unchanged (requires exact-case docs/plans/, an absent project folder, and no cowork-outputs: layout).')
+        print('Note: plans unchanged (requires unique readable non-symlink docs/ and plans/ directories and an absent project entry, ignoring case).')
 
 
 def index_day_rows(records):

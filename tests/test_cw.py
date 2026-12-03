@@ -350,6 +350,103 @@ class CWTests(unittest.TestCase):
         self.assertTrue(index.endswith('| Folder | Scope |\n|---|---|\n'))
         self.assertEqual(self.calls(), [])
 
+    def test_fresh_init_preserves_existing_docs_casing(self):
+        docs = self.root / 'Docs'
+        docs.mkdir()
+        (docs / 'retained.md').write_bytes(b'Project-owned docs\r\n')
+        before = self.snapshot()
+        plan = self.cw('init').stdout
+        self.assertIn('Docs/plans/README.md: create', plan)
+        self.assertIn('Docs/plans/brief-template.md: create', plan)
+        self.assertNotIn('docs/plans/', plan)
+        self.assertEqual(before, self.snapshot())
+        self.cw('init', '--apply')
+        for name, template in (('README.md', 'plans-index.md'), ('brief-template.md', 'brief-template.md')):
+            self.assertEqual((docs / 'plans' / name).read_bytes(), (REPO / 'templates' / template).read_bytes())
+        self.assertEqual([p.name for p in self.root.iterdir() if p.name.casefold() == 'docs'], ['Docs'])
+        after = self.snapshot()
+        self.assertEqual(before, {p: after[p] for p in before})
+        self.assertEqual(self.calls(), [])
+
+    def assert_fresh_init_skips_plans(self):
+        for flags in ((), ('--apply',)):
+            output = self.cw('init', *flags).stdout
+            notes = [line for line in output.splitlines() if line.startswith('Note:')]
+            self.assertEqual(len(notes), 1, output)
+            self.assertIn('plans unchanged', notes[0])
+            self.assertNotIn('plans/README.md: create', output)
+            self.assertNotIn('plans/brief-template.md: create', output)
+            self.assertEqual((self.root / 'cowork/cw').is_file(), bool(flags))
+        self.assertTrue((self.root / 'cowork/cwlib/init.py').is_file())
+        self.assertTrue((self.root / 'cowork/seats.tsv').is_file())
+        self.assertEqual(self.calls(), [])
+
+    def test_fresh_init_skips_ambiguous_docs_directories(self):
+        (self.root / 'docs').mkdir()
+        upper = self.root / 'Docs'
+        try:
+            upper.mkdir()
+        except FileExistsError:
+            self.skipTest('Filesystem does not allow distinct docs and Docs directories.')
+        mode = upper.stat().st_mode & 0o7777
+        upper.chmod(0)
+        try:
+            self.assert_fresh_init_skips_plans()
+            self.assertEqual(upper.stat().st_mode & 0o7777, 0)
+        finally:
+            upper.chmod(mode)
+        for name in ('docs', 'Docs'):
+            self.assertEqual(list((self.root / name).iterdir()), [])
+
+    def test_fresh_init_skips_unreadable_docs_directory(self):
+        docs = self.root / 'Docs'
+        docs.mkdir()
+        (docs / 'retained.md').write_bytes(b'Project-owned docs\r\n')
+        before = self.snapshot()
+        mode = docs.stat().st_mode & 0o7777
+        docs.chmod(0)
+        try:
+            try:
+                list(docs.iterdir())
+            except OSError:
+                pass
+            else:
+                self.skipTest('This process can list a mode-000 directory.')
+            self.assert_fresh_init_skips_plans()
+            self.assertEqual(docs.stat().st_mode & 0o7777, 0)
+        finally:
+            docs.chmod(mode)
+        self.assertEqual(before, {p: v for p, v in self.snapshot().items() if p.startswith('Docs/')})
+        self.assertEqual([p.name for p in docs.iterdir()], ['retained.md'])
+
+    def test_fresh_init_does_not_follow_docs_symlink(self):
+        target = self.work / 'other'
+        (target / 'pLaNs').mkdir(parents=True)
+        retained = target / 'pLaNs/retained.md'
+        retained.write_bytes(b'External project-owned plans\r\n')
+        before = (retained.read_bytes(), retained.stat().st_mtime_ns, retained.stat().st_mode)
+        link = self.root / 'docs'
+        link.symlink_to(target, target_is_directory=True)
+        mode = target.stat().st_mode & 0o7777
+        target.chmod(0)
+        try:
+            self.assert_fresh_init_skips_plans()
+            self.assertTrue(link.is_symlink())
+            self.assertEqual(os.readlink(link), str(target))
+            self.assertEqual(target.stat().st_mode & 0o7777, 0)
+        finally:
+            target.chmod(mode)
+        self.assertEqual(before, (retained.read_bytes(), retained.stat().st_mtime_ns, retained.stat().st_mode))
+        self.assertEqual([p.name for p in target.iterdir()], ['pLaNs'])
+        self.assertEqual([p.name for p in (target / 'pLaNs').iterdir()], ['retained.md'])
+
+    def test_fresh_init_skips_docs_file(self):
+        (self.root / 'Docs').write_bytes(b'Project-owned file\r\n\xff\n')
+        before = self.snapshot()
+        self.assert_fresh_init_skips_plans()
+        self.assertEqual(before, {p: v for p, v in self.snapshot().items() if p.casefold() == 'docs'})
+        self.assertEqual([p.name for p in self.root.iterdir() if p.name.casefold() == 'docs'], ['Docs'])
+
     def test_init_preserves_existing_plans_case_insensitively_without_merging(self):
         for case, (docs, plans) in enumerate((('docs', 'plans'), ('Docs', 'plans'), ('dOcS', 'pLaNs'))):
             for files in ((), ('README.md',), ('README.md', 'brief-template.md', 'nested/note.md')):
@@ -367,6 +464,7 @@ class CWTests(unittest.TestCase):
                     for flags in ((), ('--apply',), ('--upgrade', '--apply')):
                         output = self.cw('init', *flags).stdout
                         self.assertNotIn('no plans folder found', output)
+                        self.assertNotIn('Note: plans unchanged', output)
                         self.assertEqual(before, {p: value for p, value in self.snapshot().items()
                                                   if p.split('/')[0].casefold() == 'docs'})
                         self.assertEqual(entries, sorted(str(p.relative_to(folder)) for p in folder.rglob('*')))

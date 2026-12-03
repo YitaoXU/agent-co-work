@@ -1,10 +1,16 @@
 """Install provenance from local release clones; no network or live Herdr."""
+import contextlib
+import io
+import json
 import os
+import shlex
 import shutil
 import subprocess
+import sys
 import unittest
-from unittest import skipUnless
+from unittest import mock, skipUnless
 import test_cw
+from cwlib import cli, coords, herdr, watch
 
 
 @skipUnless(shutil.which('git'), 'git is required for local clone fixtures')
@@ -68,6 +74,150 @@ class KitVersionTests(unittest.TestCase):
             self.assertFalse(any(line.startswith('kit:') for line in result.stdout.splitlines()))
             self.assertEqual(before, self.snapshot())
         self.assertEqual(self.calls(), [])
+
+    def test_runtime_gitignore_plan_apply_and_tracked_cowork(self):
+        expected = b'/.watch.lock\n/.watch-start-*\n/.coordinator.flock\n'
+        ignore = self.root / 'cowork/.gitignore'
+        installed = self.root / 'cowork/cw'
+        self.assertIn('cowork/.gitignore: create', self.kit_cw('init').stdout.splitlines())
+        self.assertFalse(ignore.exists())
+        self.assertIn('cowork/.gitignore: create', self.kit_cw('init', '--apply').stdout.splitlines())
+        self.assertEqual(ignore.read_bytes(), expected)
+
+        # A vendored CLI must use its own bundled template, not the target's.
+        other = self.work / 'vendored target'
+        (other / 'templates').mkdir(parents=True)
+        (other / 'templates/cowork-gitignore').write_text('Project template; not the kit.\n')
+        self.cw('init', '--apply', script=installed, cwd=other)
+        self.assertEqual((other / 'cowork/.gitignore').read_bytes(), expected)
+
+        # Simulate an older installation in a project that tracks cowork/.
+        root_ignore = self.root / '.gitignore'
+        root_rules = b'# Project tracks cowork/\r\n/output/\r\n'
+        root_ignore.write_bytes(root_rules)
+        ignore.unlink()
+        self.git('init', '--quiet', '-b', 'trunk', cwd=self.root)
+        self.git('add', '.gitignore', 'cowork', cwd=self.root)
+        self.git('-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'Track cowork', cwd=self.root)
+        for script, command in ((self.kit / 'bin/cw', ('init', '--upgrade')),
+                                (installed, ('upgrade', '--kit', self.kit))):
+            for old, action in ((None, 'create'), (b'/old-pattern\r\n', 'replace'), (expected, 'unchanged')):
+                with self.subTest(command=command, action=action):
+                    if old is None:
+                        if ignore.exists():
+                            ignore.unlink()
+                    else:
+                        ignore.write_bytes(old)
+                    line = 'cowork/.gitignore: ' + action
+                    self.assertIn(line, self.cw(*command, script=script).stdout.splitlines())
+                    self.assertEqual(ignore.read_bytes() if ignore.exists() else None, old)
+                    self.assertEqual(root_ignore.read_bytes(), root_rules)
+                    self.assertIn(line, self.cw(*command, '--apply', script=script).stdout.splitlines())
+                    self.assertEqual(ignore.read_bytes(), expected)
+                    self.assertEqual(root_ignore.read_bytes(), root_rules)
+
+        def assert_only_ignore():
+            self.assertEqual(self.git('status', '--short', '--', 'cowork/', cwd=self.root), '?? cowork/.gitignore')
+
+        # Exercise the watch commands with a simulated Herdr transport, but
+        # use the real filesystem leases and coordinator lock in the Git repo.
+        lock_path = self.root / 'cowork/.watch.lock'
+        marker = watch.startup_marker(self.root, 'fixture-start')
+        flock_path = self.root / 'cowork/.coordinator.flock'
+        owner = {}
+        with contextlib.ExitStack() as lease:
+            def hc(verb, *args, **kwargs):
+                if verb == 'ls':
+                    return []
+                if verb == 'run':
+                    owner.update(tid='t2', name=args[args.index('--name') + 1], created_ms=1,
+                                 argv=list(args[args.index('--') + 1:]), managed=args[args.index('--label') + 1].split('=', 1)[1])
+                    handle = lease.enter_context(watch.watch_lease(lock_path, 'busy'))
+                    json.dump(owner, handle)
+                    handle.flush()
+                    return {'address': 't2'}
+                if verb == 'get':
+                    if args[0] == 't1':
+                        return {'address': 't1'}
+                    return dict(address=owner['tid'], name=owner['name'], created_ms=owner['created_ms'],
+                                argv=owner['argv'], cwd=str(self.root), state='live', labels={'cowork.watch': owner['managed']})
+                if verb == 'kill':
+                    lease.close()
+                elif verb != 'rm':
+                    self.fail(f'Unexpected hc command: {verb}')
+                return {}
+
+            def cw_watch(action):
+                with mock.patch.object(sys, 'argv', ['cw', '--root', str(self.root), 'watch', action]):
+                    self.assertEqual(cli.main(), 0)
+
+            with mock.patch.dict(os.environ, {**self.env, 'HC_TERMINAL_ID': 't1'}, clear=True), \
+                    mock.patch.object(herdr, 'hc', side_effect=hc), contextlib.redirect_stdout(io.StringIO()):
+                cw_watch('start')
+                with coords.coordinator_table_lock(self.root), watch.watch_lease(marker, 'busy'):
+                    self.assertTrue(all(path.exists() for path in (lock_path, marker, flock_path)))
+                    assert_only_ignore()
+                    cw_watch('stop')
+                    self.assertFalse(lock_path.exists())
+                    assert_only_ignore()
+        self.assertFalse(marker.exists())
+        self.assertTrue(flock_path.exists())
+        assert_only_ignore()
+
+    def test_runtime_gitignore_replaces_legacy_encoding_on_both_upgrade_entry_points(self):
+        self.kit_cw('init', '--apply')
+        ignore = self.root / 'cowork/.gitignore'
+        root_ignore = self.root / '.gitignore'
+        root_rules = b'# Project tracks cowork/\r\n/output/\r\n'
+        root_ignore.write_bytes(root_rules)
+        self.git('init', '--quiet', '-b', 'trunk', cwd=self.root)
+        self.git('add', '.gitignore', 'cowork', cwd=self.root)
+        self.git('-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'Track cowork', cwd=self.root)
+        legacy = b'# Legacy caf\xe9\r\n/legacy-rule\r\n'
+        expected = b'/.watch.lock\n/.watch-start-*\n/.coordinator.flock\n'
+        runtime = ('cowork/.watch.lock', 'cowork/.watch-start-fixture', 'cowork/.coordinator.flock')
+        for name in runtime:
+            (self.root / name).touch()
+        for script, command in ((self.kit / 'bin/cw', ('init', '--upgrade')),
+                                (self.root / 'cowork/cw', ('upgrade', '--kit', self.kit))):
+            with self.subTest(command=command):
+                ignore.write_bytes(legacy)
+                before = self.snapshot()
+                line = 'cowork/.gitignore: replace'
+                self.assertIn(line, self.cw(*command, script=script).stdout.splitlines())
+                self.assertEqual(before, self.snapshot())
+                self.assertIn(line, self.cw(*command, '--apply', script=script).stdout.splitlines())
+                self.assertEqual(ignore.read_bytes(), expected)
+                self.assertEqual(root_ignore.read_bytes(), root_rules)
+                matched = self.git('check-ignore', '-v', '--no-index', '--', *runtime, cwd=self.root)
+                self.assertEqual(matched.splitlines(), [
+                    f'cowork/.gitignore:{i}:{pattern}\t{name}'
+                    for i, (pattern, name) in enumerate(zip(expected.decode('ascii').splitlines(), runtime), 1)
+                ])
+
+    def test_runtime_gitignore_refuses_in_project_symlink_before_writes(self):
+        self.kit_cw('init', '--apply')
+        ignore = self.root / 'cowork/.gitignore'
+        target = ignore.with_name('regular-ignore.txt')
+        target.write_bytes(ignore.read_bytes())
+        ignore.unlink()
+        ignore.symlink_to(target.name)
+        # Ensure an upgrade would otherwise have a write to perform.
+        (self.root / 'cowork/kit-version').write_text('previous-kit -\n')
+        before = self.snapshot()
+        link_stat = ignore.lstat()
+        for script, command in ((self.kit / 'bin/cw', ('init', '--upgrade')),
+                                (self.root / 'cowork/cw', ('upgrade', '--kit', self.kit))):
+            for flags in ((), ('--apply',)):
+                with self.subTest(command=command, flags=flags):
+                    result = self.cw(*command, *flags, script=script, code=1)
+                    self.assertIn('cowork/.gitignore is a symlink; replace it with a regular file', result.stderr)
+                    self.assertEqual(before, self.snapshot())
+                    self.assertTrue(ignore.is_symlink())
+                    self.assertEqual(os.readlink(ignore), target.name)
+                    after = ignore.lstat()
+                    self.assertEqual((after.st_ino, after.st_mode, after.st_mtime_ns),
+                                     (link_stat.st_ino, link_stat.st_mode, link_stat.st_mtime_ns))
 
     def test_new_head_changes_version_only_on_upgrade(self):
         self.kit_cw('init', '--apply')
@@ -305,6 +455,19 @@ class KitVersionTests(unittest.TestCase):
                 path.write_bytes(original)
         result = self.cw('upgrade', '--kit', self.kit, code=1)
         self.assertIn('pull --ff-only failed', result.stderr)
+        self.assertEqual(before, self.snapshot())
+
+    def test_upgrade_pull_failure_explains_sandbox_before_manual_fallback(self):
+        self.kit_cw('init', '--apply')
+        self.git('remote', 'remove', 'origin')
+        before = self.snapshot()
+        result = self.cw('upgrade', '--kit', self.kit, script=self.root / 'cowork/cw', code=1)
+        self.assertIn('Upgrade pull --ff-only failed after one retry:', result.stderr)
+        fallback = shlex.join([sys.executable, str(self.kit / 'bin/cw'), '--root', str(self.root), 'init', '--upgrade'])
+        self.assertEqual(result.stderr.splitlines()[-2:], [
+            f'If this ran inside a sandbox, rerun outside it: sandboxes often block network access and writes under {self.kit}/.git.',
+            f'Manual fallback (review the existing clone first): {fallback}; after confirming its plan: {fallback} --apply',
+        ])
         self.assertEqual(before, self.snapshot())
 
     def test_upgrade_identifies_missing_package_marker_on_either_side(self):

@@ -254,7 +254,7 @@ footer { font-size: 13px; color: var(--muted); border-top: 1px solid var(--line)
         <li>One-trunk workflow, project-authorized publishing, and explicit branch/worktree accounting in Wrap-up</li>
         <li><code>cw lint</code> no longer flags length or duplicate lines in closed task records; only living records are checked</li>
         <li>The README start section is one command (<code>claude</code>, or <code>codex</code> / <code>agy</code>)</li>
-        <li>New outputs and plans are grouped by project; <code>cw start</code> displays the output default. <code>cw project new</code> adds a folder index only under exact-case <code>docs/plans/</code>, with no existing project folder or declared output layout; otherwise it prints a note. Plain init and upgrade preserve plans.</li>
+        <li>New outputs and plans are grouped by project; <code>cw start</code> displays the output default. <code>cw project new</code> adds a folder index under unique readable non-symlink <code>docs/</code> and <code>plans/</code> directories, using their on-disk names, if no project entry matches (all checks ignore case), regardless of output layout; otherwise it prints a note. Plain init and upgrade preserve plans.</li>
       </ul>
       <ul data-l="zh">
         <li>需要你决定的问题统一放在消息末尾加粗的 <b>▶ 需要你决定</b> 块；验收通过且无待决事项的任务自动关闭</li>
@@ -262,7 +262,7 @@ footer { font-size: 13px; color: var(--muted); border-top: 1px solid var(--line)
         <li>一条主干、项目授权的发布路径，以及 Wrap-up 中明确的分支和 worktree 清单</li>
         <li><code>cw lint</code> 不再对已关闭的历史记录提示长度和重复行，只检查还在进行的记录</li>
         <li>README 的启动段落改为一行命令（<code>claude</code>，或换成 <code>codex</code> / <code>agy</code>）</li>
-        <li>新输出和计划按项目分组，<code>cw start</code> 显示默认输出路径。<code>cw project new</code> 仅在大小写完全匹配的 <code>docs/plans/</code> 下、项目目录不存在且未声明输出布局时创建目录索引，否则只提示。普通 init 和升级保留计划文件。</li>
+        <li>新输出和计划按项目分组，<code>cw start</code> 显示默认输出路径。<code>cw project new</code> 在唯一可读取的非符号链接 <code>docs/</code> 和 <code>plans/</code> 目录下、没有同名项目条目时按磁盘实际目录名创建索引（检查均不区分大小写），与输出布局无关；否则只提示。普通 init 和升级保留计划文件。</li>
       </ul>
     </div>
     <div class="rel">
