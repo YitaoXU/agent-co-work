@@ -10,9 +10,9 @@ These are reference commands for the coordinator, run from your project root wit
 # Fresh install: clone once; otherwise update the fixed release clone.
 git clone https://github.com/YitaoXU/agent-co-work.git ~/.agent-co-work
 git -C ~/.agent-co-work pull --ff-only
-python3 ~/.agent-co-work/bin/cw init --seat worker-heavy=codex:gpt-6.2-astra:xhigh:long
+python3 ~/.agent-co-work/bin/cw init --seat worker-heavy=codex:gpt-6-astra:high:long
 # After table and plan confirmation, repeat exactly the chosen --seat options:
-python3 ~/.agent-co-work/bin/cw init --seat worker-heavy=codex:gpt-6.2-astra:xhigh:long --apply
+python3 ~/.agent-co-work/bin/cw init --seat worker-heavy=codex:gpt-6-astra:high:long --apply
 cowork/cw lint
 
 # Existing install: plan first, then apply after confirmation.
@@ -192,7 +192,7 @@ Treat a restructure as its own approved task, not incidental cleanup.
 - Without `HC_TERMINAL_ID`, `cw init --apply` sets `cowork/coordinator.addr` to `* - -`; record commands (`project new`, `new`, `set`, `seat set`, `index`, `lessons`, `lint`, and lock state changes) work offline.
 - `cowork/cw start <taskfile>` (or `--print` anytime) prints the exact `hc` launch commands without launching or editing records; `cowork/cw check <taskfile>` prints the `hc get` command plus the last 3 `State` lines.
 - `cowork/cw status` lists active assigned terminals plus any task with unresolved report receipts, reporting `Herdr unavailable` while still flagging `BLOCKED:` in their `State`, plus closed or missing stale lock holders.
-- `cowork/cw status` opens with `Needs you` (task drafts and Wrap-ups awaiting you, BLOCKED records), `Needs coordinator` (unread or undelivered reports, closed records with live terminals, stale lock holders) and `Running` (latest non-receipt State line, `-` when none), then the detailed lines under `Details:`. About three running tasks is a planning guideline; disposable fixtures go in `.tmp/<task>/`.
+- `cowork/cw status` opens with `Needs you` (task drafts and Wrap-ups awaiting you, BLOCKED records), `Needs coordinator` (unread or undelivered reports, closed records with live terminals, stale lock holders) and `Running` (latest non-receipt State line, `-` when none), then the detailed lines under `Details:`. Running tasks have no fixed limit: keep about three items in `Needs you` at once, queue further Briefs and Wrap-ups, and start new work only when resources and your context allow. Above three `Needs you` items, print `! N items wait for the user; queue further Briefs/Wrap-ups` below its rows. Disposable fixtures go in `.tmp/<task>/`.
 - `cowork/cw report` appends `REPORT (undelivered): ...` to `State`, prints a `Relay to coordinator:` line for manual relay, and exits 1. Handover launches and ownership transfers require `HC_TERMINAL_ID`. The read-only pack also works offline.
 
 ## Runtime prompt notifications

@@ -139,3 +139,5 @@ def status(root):
     for title, rows in board.items():
         if rows or title == 'Details':
             print(f'{title}:', *rows, sep='\n')
+            if title == 'Needs you' and len(rows) > 3:
+                print(f'! {len(rows)} items wait for the user; queue further Briefs/Wrap-ups')

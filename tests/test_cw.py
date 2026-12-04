@@ -629,8 +629,8 @@ class CWTests(unittest.TestCase):
         self.install()
         table = self.root / 'cowork/seats.tsv'
         fresh = table.read_text()
-        self.assertIn('worker-heavy\tcodex\tgpt-6.2-astra\txhigh\tlong\n', fresh)
-        self.assertIn('worker-light\tcodex\tgpt-6.2-sol\tmax\tlong\n', fresh)
+        self.assertIn('worker-heavy\tcodex\tgpt-6-astra\thigh\tlong\n', fresh)
+        self.assertIn('worker-light\tcodex\tgpt-6.1-sol\tmax\tlong\n', fresh)
         self.assertIn('worker-text\tagy\tgemini-4-neon-xhigh\txhigh\tlong\n', fresh)
         self.assertIn('auditor\tcodex\tgpt-6.2-astra\txhigh\tlong\n', fresh)
         self.assertIn('discussion\tclaude', fresh)
@@ -708,7 +708,7 @@ class CWTests(unittest.TestCase):
         self.install()
         task = self.new()
         p = self.root / 'cowork/seats.tsv'
-        p.write_text(p.read_text().replace('worker-light\tcodex\tgpt-6.2-sol\tmax\tlong', 'worker-light codex gpt-6.2-sol max long # personal comment'))
+        p.write_text(p.read_text().replace('worker-light\tcodex\tgpt-6.1-sol\tmax\tlong', 'worker-light codex gpt-6.1-sol max long # personal comment'))
         old = p.read_text().splitlines()
         self.cw('seat', 'set', 'worker-light', 'claude', 'other-model', 'high', env={'COWORK_TASK': str(task)})
         new = p.read_text().splitlines()
@@ -725,8 +725,8 @@ class CWTests(unittest.TestCase):
         task = self.new()
         table = self.root / 'cowork/seats.tsv'
         original = table.read_text()
-        table.write_text(original.replace('worker-light\tcodex\tgpt-6.2-sol\tmax\tlong',
-                                           'worker-light codex gpt-6.2-sol max long "--tag #literal" # personal comment'))
+        table.write_text(original.replace('worker-light\tcodex\tgpt-6.1-sol\tmax\tlong',
+                                           'worker-light codex gpt-6.1-sol max long "--tag #literal" # personal comment'))
         before = table.read_text().splitlines()
         coordinator = self.root / f'cowork/projects/_misc/{DAY}/coordinator.md'
         coordinator_before = coordinator.read_bytes()
@@ -804,7 +804,7 @@ class CWTests(unittest.TestCase):
         p = self.new()
         table = self.root / 'cowork/seats.tsv'
         original = table.read_text()
-        base = 'worker-light\tcodex\tgpt-6.2-sol\tmax\tlong'
+        base = 'worker-light\tcodex\tgpt-6.1-sol\tmax\tlong'
         for suffix in (' --sandbox workspace-write', ' "unterminated',
                        ' ' + shlex.quote('--config "unterminated'), ' "one" "two"'):
             with self.subTest(suffix=suffix):
@@ -856,7 +856,7 @@ class CWTests(unittest.TestCase):
         self.assertIn('--no-parent', launch)
         self.assertEqual(launch[-8:-1], ['claude', '-n', f'{DAY}-custom', '--model', 'another-model', '--effort', 'high'])
         self.cw('set', p, 'agent=-')
-        self.assertIn('codex --no-daemon -m gpt-6.2-astra -c model_reasoning_effort=xhigh',
+        self.assertIn('codex --no-daemon -m gpt-6-astra -c model_reasoning_effort=high',
                       self.cw('start', p, '--print').stdout)
         self.assertEqual(table, (self.root / 'cowork/seats.tsv').read_bytes())
 

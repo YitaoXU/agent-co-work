@@ -106,9 +106,9 @@ Any seat can run any supported CLI (`claude`, `codex`, or `agy`); single-CLI set
 | `coordinator` | Talks with you, plans, dispatches, accepts | `codex gpt-6.2-astra xhigh long` | `agy gemini-4-carbon-high high long` | `claude claude-opus-5-5 high long` |
 | `coordinator-alt` | Takes over when tokens run low | `codex gpt-6.2-astra xhigh long` | `codex gpt-6.2-astra xhigh long` | `agy gemini-4-carbon-high high long` |
 | `advisor` | Reviews and proposes, citing evidence | `codex gpt-6.2-astra xhigh short` | `agy gemini-4-neon-xhigh xhigh short` | `agy gemini-4-neon-xhigh xhigh short` |
-| `worker-heavy` | Cross-module, unclear or critical work | `codex gpt-6.2-astra xhigh long` | `codex gpt-6.2-astra xhigh long` | `codex gpt-6.2-astra xhigh long` |
-| `worker-light` | Specified, mechanical or batch work | `codex gpt-6.2-sol max long` | `codex gpt-6.2-sol max long` | `codex gpt-6.2-sol max long` |
-| `worker-text` | Docs, translation and other non-coding text | `codex gpt-6.2-sol max long` | `agy gemini-4-neon-xhigh xhigh long` | `agy gemini-4-neon-xhigh xhigh long` |
+| `worker-heavy` | Cross-module, unclear or critical work | `codex gpt-6-astra high long` | `codex gpt-6-astra high long` | `codex gpt-6-astra high long` |
+| `worker-light` | Specified, mechanical or batch work | `codex gpt-6.1-sol max long` | `codex gpt-6.1-sol max long` | `codex gpt-6.1-sol max long` |
+| `worker-text` | Docs, translation and other non-coding text | `codex gpt-6.1-sol max long` | `agy gemini-4-neon-xhigh xhigh long` | `agy gemini-4-neon-xhigh xhigh long` |
 | `auditor` | Fresh-session checks of risky changes | `codex gpt-6.2-astra xhigh long` | `codex gpt-6.2-astra xhigh long` | `codex gpt-6.2-astra xhigh long` |
 | `discussion` | Talks with you in its own tab | `codex gpt-6.2-astra xhigh long` | `agy gemini-4-carbon-high high long` | `claude claude-opus-5-5 high long` |
 

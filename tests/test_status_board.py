@@ -51,6 +51,7 @@ class StatusBoardTests(TestCase):
             f'- {day}/decision | wrap-up | -',
             f'- {day}/draft | draft | {latest}',
             f'- {day}/stopped | blocked | awaiting input',
+            '! 4 items wait for the user; queue further Briefs/Wrap-ups',
             'Needs coordinator:',
             f'- {day}/report | approved | unread report',
             'Running:',
@@ -63,6 +64,25 @@ class StatusBoardTests(TestCase):
             'coordinator *: - -',
         ]
         self.assertEqual(self.cw('status').stdout.splitlines(), expected)
+        self.assertEqual(self.calls(), [])
+
+    def test_user_load_warning_counts_only_needs_you_above_three(self):
+        self.record('draft')
+        self.record('decision', status='wrap-up')
+        self.record('blocked', status='blocked')
+        for i in range(5):
+            self.record(f'active-{i}', status='running')
+        output = self.cw('status').stdout
+        self.assertNotIn('items wait for the user', output)
+        self.assertEqual(len(output.split('Running:\n')[1].split('Details:\n')[0].splitlines()), 5)
+
+        for count in (4, 5):
+            with self.subTest(needs_user=count):
+                self.record(f'draft-{count}')
+                output = self.cw('status').stdout
+                warning = f'! {count} items wait for the user; queue further Briefs/Wrap-ups'
+                self.assertEqual(output.count('items wait for the user'), 1)
+                self.assertIn(warning + '\nRunning:\n', output)
         self.assertEqual(self.calls(), [])
 
     def test_empty_board_omits_all_three_sections(self):
