@@ -13,7 +13,7 @@ sys.path.insert(0, str(here))
 def main():
     package = here / 'cwlib'
     modules = ('__init__', '_assets', 'approve', 'cli', 'coords', 'core', 'git', 'handover',
-               'herdr', 'index', 'init', 'launch', 'locks', 'records', 'report', 'seats', 'status', 'watch')
+               'herdr', 'index', 'init', 'launch', 'locks', 'monitor', 'records', 'report', 'seats', 'status', 'watch')
     if not all((package / (name + '.py')).is_file() for name in modules):
         print(f'cw: Missing cwlib package beside {entry}; reinstall or upgrade with: '
               'python3 ~/.agent-co-work/bin/cw init --upgrade --apply', file=sys.stderr)

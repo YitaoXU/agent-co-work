@@ -257,3 +257,11 @@ Claude 的 effort 为 `low`、`medium`、`high`、`xhigh`、`max`；agy 列出�
 - **目录结构**：`bin/cw`（CLI 入口）、`bin/cwlib/`（纯标准库 Python 3 模块）、`skills/`（`cowork`、`cowork-init`、`cowork-seat`、`cowork-consolidate`、`cowork-away`）、`templates/`（包含用于目标项目 `docs/plans/` 的 `plans-index.md`、`plans-readme.md` 和 `brief-template.md`）、`guide/`（运行流程图与 agent 参考）、`tests/`、`index.html`（公开概览页）与 `.nojekyll`（GitHub Pages 原样提供文件）。
 - **单一规则来源**：权威协作规则维护在 [skills/cowork/SKILL.md](../skills/cowork/SKILL.md)（建议不超过 150 行）；`AGENTS.md` 的标记区块仅保留常驻核心摘要与重载指针（启动、交接、冷接管及协调员提示词亦要求加载 `cowork` 技能），其余四个技能仅链接至此，不重复陈述规则。
 - **日常校验**：在 kit 仓库中运行 `python3 -m unittest discover tests`；在已初始化的项目中运行 `cowork/cw lint`，校验该项目的协作记录。
+
+## 定时任务检查
+
+长任务使用 `cw monitor add <taskfile> --every 2h`，临近结束时重新执行并改为 `--every 10m`。周期为正整数加 `s/m/h/d`（秒、分、时、天，最多 3650 天）。可加 `--until 2026-12-05T18:00:00+08:00`，到该时刻起停止发送；时间必须带时区且在未来。默认跟随任务当前 `terminal:`；`--target t8` 固定目标。再次 add 会替换原计划并重置未提供的选项，首次检查在一个周期后进行。`cw monitor ls` 查看，`cw monitor rm <taskfile>` 移除并在 State 记录验证结果。过期计划仍保留，关闭任务前必须移除，即使使用 `--keep-terminal`。
+
+计划保存在 `cowork/.monitors/<yyyymmdd>-<task>.json`。add 在 State 记录路径，并在需要时启动 `cw watch`；启动失败仍保留计划并提示恢复方法。若运行中的旧 watcher 尚不支持监控，add 和 status 会明确提示先执行 `cowork/cw watch stop` 再执行 `cowork/cw watch start`，不会自动重启。计时独立于终端事件，使用实际时间；休眠或停机漏过的周期合并为一次检查。目标 idle/done 时发送检查消息，working/blocked 时跳过，退出或不存在时通知当前项目协调者一次，直到恢复或目标更换。每次已领取的检查在任务默认输出目录的 `monitor.log` 追加结果；发送失败等到下个周期再试，已经派发的发送无法撤回。`cw status` 仅在有计划时显示监控，并在 watcher 停止时标记 `! watcher stopped`；交接包列出计划，便于检查固定目标。watcher 只负责定时消息，接收席位负责读取作业日志。
+
+关闭任务从最后一次监控检查到 kill/rm、header 写回，持有该任务专用的 flock；add/rm 使用同一把锁。若 add 先完成，close 会在发送 kill/rm 前拒绝关闭；若 close 先获得锁，add/rm 最多等待两秒，然后提示 `close in progress`。终端 I/O 不持有根目录锁，因此其他任务仍能推进。写回时保留期间收到的报告回执。进程退出会自动释放 flock；`.monitors/` 中的空 `.lock` 文件保留以确保等待者使用同一 inode，它不算已安装的监控计划。

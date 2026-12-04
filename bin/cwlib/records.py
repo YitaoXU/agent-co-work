@@ -302,6 +302,16 @@ def load_task(root, path):
     return p, text, values
 
 
+def update_task(root, path, update):
+    """Read/modify/write current content under the short record-write lock."""
+    with core.directory_lock(root / 'cowork'):
+        p, original, _ = load_task(root, path)
+        text = update(original)
+        if text != original:
+            core.write(root, p, text)
+        return text
+
+
 def task_paths(root):
     return sorted((p for p in (root / 'cowork/projects').glob('*/*/*.md')
                    if re.fullmatch(r'\d{8}', p.parent.name)),

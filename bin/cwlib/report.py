@@ -14,18 +14,18 @@ def ack(root, args):
         values = records.load_task(root, coords.own_task(root))[2]
         if values.get('seat') not in core.COORDINATOR_SEATS:
             raise core.CWError('Only a coordinator seat may acknowledge reports.')
-    p, text, _ = records.load_task(root, args.taskfile)
     receipts = []
-    for destination, payload in sorted(records.unresolved_reports(text, unread=True)):
-        line = (f'REPORT (read): {payload}' if destination == 'coordinator'
-                else f'REPORT to {destination} (read): {payload} [detail: ""]')
-        text = records.receipt_append(text, line, 'read')
-        receipts.append(line)
-    if receipts:
-        core.write(root, p, text)
-        print('\n'.join(receipts))
-    else:
-        print('nothing pending')
+
+    def acknowledge(text):
+        for destination, payload in sorted(records.unresolved_reports(text, unread=True)):
+            line = (f'REPORT (read): {payload}' if destination == 'coordinator'
+                    else f'REPORT to {destination} (read): {payload} [detail: ""]')
+            text = records.receipt_append(text, line, 'read')
+            receipts.append(line)
+        return text
+
+    records.update_task(root, args.taskfile, acknowledge)
+    print('\n'.join(receipts) if receipts else 'nothing pending')
 
 
 def send_report(address, message, deadline=None):
@@ -72,13 +72,12 @@ def report(root, args):
     if args.to:
         return report_to(root, p, args.to, args.text, message, address, deadline=deadline)
     delivered, detail = retry_report(address[0] if address else '-', message, args.text, deadline)
-    text = core.read(p)
     if delivered:
-        core.write(root, p, records.receipt_append(text, f'REPORT (delivered): {args.text}', 'delivered'))
+        records.update_task(root, p, lambda current: records.receipt_append(current, f'REPORT (delivered): {args.text}', 'delivered'))
         print('Report delivered.')
         return 0
     print(detail, file=sys.stderr)
-    core.write(root, p, records.receipt_append(text, f'REPORT (undelivered): {args.text}', 'undelivered'))
+    records.update_task(root, p, lambda current: records.receipt_append(current, f'REPORT (undelivered): {args.text}', 'undelivered'))
     print(f'Relay to coordinator: {message}')
     return 1
 
@@ -115,7 +114,7 @@ def report_to(root, sender, target, text, message, address, recorder=None, deadl
         # Tool errors can span multiple lines; each delivery occupies one State line.
         detail = ' '.join(detail.split())
         line = f'REPORT to {destination} ({outcome}): {text} [detail: {json.dumps(detail, ensure_ascii=False)}]'
-        core.write(root, sender, records.receipt_append(core.read(sender), line, outcome))
+        records.update_task(root, sender, lambda current: records.receipt_append(current, line, outcome))
         outcomes.append(line)
 
     if target_live:

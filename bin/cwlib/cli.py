@@ -2,11 +2,12 @@
 
 import argparse
 import asyncio
+from contextlib import nullcontext
 import os
 import subprocess
 import sys
 
-from . import approve, coords, core, git, handover, index, init, launch, locks, records, report, seats, status, watch
+from . import approve, coords, core, git, handover, index, init, launch, locks, monitor, records, report, seats, status, watch
 
 
 def parser():
@@ -81,6 +82,16 @@ def parser():
     q = command('watch', 'Watch Herdr for blocked seats and unexpected exits')
     q.add_argument('action', choices=('start', 'stop'), nargs='?')
     q.add_argument('--notify-only', action='store_true', help='Send notifications without answering any prompt')
+    q = command('monitor', 'Schedule task checks through cw watch')
+    actions = q.add_subparsers(dest='action', required=True)
+    r = actions.add_parser('add')
+    r.add_argument('taskfile')
+    r.add_argument('--every', required=True, help='Positive duration: 30s, 10m, 2h, 1d')
+    r.add_argument('--until', help='Hard stop: ISO 8601 date/time with timezone')
+    r.add_argument('--target', help='Override the current task terminal with a terminal ID')
+    r = actions.add_parser('rm')
+    r.add_argument('taskfile')
+    actions.add_parser('ls')
     command('status', 'Show active task terminals and problems')
     q = command('report', 'Send a conclusion; path to the coordinator')
     q.add_argument('text')
@@ -152,10 +163,15 @@ def cmd_set(root, args):
         seats.get_seat(root, changes['seat'])
     if 'project' in changes:
         raise core.CWError('Project is fixed at creation; cw set project is not allowed.')
-    updated = records.edit_header(text, changes, p)
-    if changes.get('status') == 'closed':
-        updated = launch.close_terminal(root, p, text, updated, values, args)
-    core.write(root, p, updated)
+    records.edit_header(text, changes, p)  # Validate before terminal actions.
+    closing = changes.get('status') == 'closed'
+    prepared = launch.prepare_close(root, p, text, values, args) if closing else None
+
+    with monitor.task_lock(root, p) if closing else nullcontext():
+        if closing:
+            monitor.refuse_close(root, p)
+            launch.close_terminal(root, p, prepared)
+        updated = records.update_task(root, p, lambda current: records.edit_header(current, changes, p))
     if changes.get('status') == 'closed':
         git.warn_closed_worktree(root, records.header(updated, p)[0])
 
@@ -200,6 +216,18 @@ def main(entry=None):
                 watch.manage_watch(root, args.action, args.notify_only)
             else:
                 asyncio.run(watch.watch_foreground(root, args.notify_only))
+        elif cmd == 'monitor':
+            if args.action == 'add':
+                monitor.add(root, args)
+                try:
+                    watch.manage_watch(root, 'start')
+                except (core.CWError, OSError) as exc:
+                    raise core.CWError(f'Monitor installed but watcher startup failed: {exc}; '
+                                       'run cw watch start or cw monitor rm.') from exc
+            elif args.action == 'rm':
+                monitor.remove(root, args.taskfile)
+            else:
+                print('\n'.join(monitor.lines(root)) or 'No monitors installed.')
         elif cmd == 'status':
             status.status(root)
         elif cmd == 'report':

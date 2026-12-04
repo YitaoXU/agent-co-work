@@ -14,7 +14,7 @@ import subprocess
 import sys
 import time
 
-from . import approve, coords, core, herdr, seats
+from . import approve, coords, core, herdr, monitor, seats
 from . import records as task_records
 
 
@@ -74,6 +74,10 @@ def watch_lock_info(path):
         return held, data if isinstance(data, dict) else {}
 
 
+MONITOR_RESTART_WARNING = ("! watcher lacks monitor timers; run 'cowork/cw watch stop' "
+                           "then 'cowork/cw watch start'")
+
+
 def startup_marker(root, name):
     return core.inside(root, 'cowork') / f'.watch-start-{hashlib.sha256(name.encode()).hexdigest()[:20]}'
 
@@ -119,6 +123,8 @@ def manage_watch(root, action, notify_only=False, caller_info=None):
             return
         if held:
             print(f'Watcher already running: {info.get("name", "starting")} ({info.get("tid", "-")})')
+            if not info.get("monitor_timers"):
+                print(MONITOR_RESTART_WARNING)
             return
         caller = os.environ.get('HC_TERMINAL_ID')
         if not caller:
@@ -159,7 +165,12 @@ async def watch_hc(*args, raw=False):
                 pass
             await child.wait()
     if child.returncode:
-        raise core.CWError(f'hc {args[0]} failed ({child.returncode}): {(err or out).decode().strip()}')
+        detail = (err or out).decode().strip()
+        try:
+            error = json.loads(detail).get('error', {})
+        except (ValueError, AttributeError):
+            error = {}
+        raise core.HCError(f'hc {args[0]} failed ({child.returncode}): {detail}', error)
     return out.decode() if raw else json.loads(out)
 
 
@@ -386,7 +397,7 @@ async def watch_foreground(root, notify_only):
         current = herdr.terminal(herdr.hc('get', tid, '--json')) if tid else {}
         labels = current.get('labels') or {}
         argv = current.get('argv')
-        info = dict(tid=tid, pid=os.getpid(), name=current.get('name') or 'foreground',
+        info = dict(tid=tid, pid=os.getpid(), monitor_timers=True, name=current.get('name') or 'foreground',
                     space=labels.get('herdr.space'), started=dt.datetime.now(dt.timezone.utc).isoformat(),
                     created_ms=current.get('created_ms'), argv=argv if argv == watcher_command(root, notify_only) else None,
                     managed=labels.get('cowork.watch') if argv == watcher_command(root, notify_only) else None)
@@ -398,12 +409,13 @@ async def watch_foreground(root, notify_only):
         loop, task = asyncio.get_running_loop(), asyncio.current_task()
         for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
             loop.add_signal_handler(sig, task.cancel)
+        timer = asyncio.create_task(monitor.run(root, watch_hc))
         try:
             await watcher.follow()
         except asyncio.CancelledError:
             pass
         finally:
-            pending = list(watcher.jobs)
+            pending = [timer, *watcher.jobs]
             for job in pending:
                 job.cancel()
             await asyncio.gather(*pending, return_exceptions=True)

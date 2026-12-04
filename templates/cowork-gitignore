@@ -1,3 +1,4 @@
 /.watch.lock
 /.watch-start-*
 /.coordinator.flock
+/.monitors/

@@ -7,7 +7,7 @@ import shlex
 import sys
 import time
 
-from . import approve, coords, core, herdr, records, seats, watch
+from . import approve, coords, core, herdr, monitor, records, seats, watch
 
 
 def launch_plan(root, path, values, seat, name, prompt, caller_info, handover=False):
@@ -228,37 +228,46 @@ def start(root, args):
             print(f'Task launched; watcher startup failed: {exc}', file=sys.stderr)
 
 
-def close_terminal(root, path, original, updated, values, args):
-    """Preflight before header writes; retain a receipt if a terminal action fails."""
+def prepare_close(root, path, original, values, args):
+    """Inspect the terminal before taking the task lock for shutdown."""
+    with core.directory_lock(root / 'cowork'):
+        monitor.refuse_close(root, path)
     held = [project for project, (tid, _) in coords.coordinator_rows(root).items()
             if tid != '-' and tid == records.task_terminal(values)]
     if records.is_coordinator_seat(values) and held:
         raise core.CWError('Cannot close coordinator seat while it holds rows: ' + ', '.join(held))
     if args.keep_terminal:
-        return updated
+        return
     coordinator = values['seat'] in core.COORDINATOR_SEATS
     if coordinator and not args.user_approved:
         print("Coordinator terminal kept; ending it needs the user's consent (--user-approved).")
-        return updated
+        return
     if records.unresolved_reports(original, unread=True):
         raise core.CWError('Cannot close: undelivered or unread reports; read them and run cw ack first, or use --keep-terminal.')
     tid = records.task_terminal(values)
     if tid == '-':
-        return updated
+        return
     if not os.environ.get('HC_TERMINAL_ID'):
         raise core.CWError('Cannot inspect terminal without Herdr; use --keep-terminal to close the record only.')
     try:
         info = herdr.terminal(herdr.hc('get', tid, '--json'))
     except core.HCError as exc:
         if exc.error.get('kind') == 'not_found':
-            return updated
+            return
         raise
     if info.get('state') != 'live':
-        return updated
+        return
     if (info.get('status') or {}).get('state') == 'working':
         raise core.CWError('Cannot close: terminal is working; use --keep-terminal to close the record only.')
+    return tid, '; user approval: --user-approved' if coordinator else ''
+
+
+def close_terminal(root, path, prepared):
+    """Dispatch under the caller's task lock; preserve current record content."""
+    if prepared is None:
+        return
+    tid, approval = prepared
     stamp = dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds')
-    approval = '; user approval: --user-approved' if coordinator else ''
     completed = []
     try:
         for action in ('kill', 'rm'):
@@ -266,6 +275,7 @@ def close_terminal(root, path, original, updated, values, args):
             completed.append(action)
     except core.CWError as exc:
         line = f'{stamp}: TERMINAL {tid}: {", ".join(completed) or "no confirmed action"}; failed: {" ".join(str(exc).split())}{approval}'
-        core.write(root, path, records.state_append(original, line))
+        records.update_task(root, path, lambda current: records.state_append(current, line))
         raise core.CWError(f'Terminal close failed; header unchanged; inspect terminal before retrying: {exc}') from exc
-    return records.state_append(updated, f'{stamp}: TERMINAL {tid}: kill and rm succeeded{approval}')
+    line = f'{stamp}: TERMINAL {tid}: kill and rm succeeded{approval}'
+    records.update_task(root, path, lambda current: records.state_append(current, line))

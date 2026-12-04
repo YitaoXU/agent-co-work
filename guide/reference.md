@@ -201,6 +201,12 @@ A successful live seat launch starts one watcher in the caller’s Herdr space. 
 
 Use `cw watch start --notify-only` for manual decisions. Stop an existing watcher before changing modes or restarting after an upgrade. Set `COWORK_NO_WATCH=1` to skip automatic startup. Offline and printed launches also skip it. `cw status` shows a recorded watcher from its root-local lock.
 
+## Scheduled job checks
+
+Use `cw monitor add <taskfile> --every 2h` for a detached long job; re-run with `--every 10m` near its end. Add `--until 2026-12-05T18:00:00+08:00` for an exclusive hard stop, or `--target t8` to override the task's current terminal. Durations accept positive integer seconds, minutes, hours or days (`s/m/h/d`, at most 3650d). Re-running add replaces the schedule and resets omitted options; the first check is one interval later. Use `cw monitor ls` to inspect and `cw monitor rm <taskfile>` to remove it. Removal is required before closing, even for expired schedules and `--keep-terminal`. Close holds a per-task flock through its final monitor check, terminal kill/rm and header write; add/rm uses the same lock. If add wins, close refuses before terminal removal. If close wins, add/rm waits up to two seconds and then reports `close in progress`. Other tasks remain free to proceed, and the final write preserves concurrent report receipts. The lock is released automatically on process exit; its empty `.lock` file stays in `.monitors/` and is not an installed schedule.
+
+Schedules live in `cowork/.monitors/<yyyymmdd>-<task>.json`. Add records the path in State and starts `cw watch` if needed; if startup fails the schedule remains installed and the command reports recovery instructions. If a running watcher predates timer support, add and status explicitly tell you to run `cowork/cw watch stop` then `cowork/cw watch start`; there is no automatic restart. Checks use wall-clock deadlines and coalesce sleep/downtime gaps to one check. The target follows the current terminal header unless overridden. Idle/done targets get a scheduled-check message; working/blocked targets are skipped. Finished/missing targets alert the current coordinator once until recovery or replacement. Every claimed check appends its result to `monitor.log` in the task's default outputs. Delivery failures wait for the next interval; there is no catch-up burst. An already dispatched send cannot be recalled. `cw status` lists monitors and flags `! watcher stopped`; handover packs list them so explicit overrides can be reviewed. The watcher schedules messages; the receiving seat reads the job log.
+
 ## Troubleshooting
 
 - **Cross-project `COWORK_ROOT`**: invoking another project's `cowork/cw` with this variable set stops before reading or changing its records. Pass `--root` or unset `COWORK_ROOT`; registered worktrees of the configured project are accepted.
@@ -227,6 +233,7 @@ All `cw` commands (global flag: `--root <dir>`):
 | `cw new <task> --seat <seat> --kind task\|step [--project <name>] [--line main\|side\|-] [--parent <task>] [--agent agent:model:effort[:life]] [--args='...'] [--worktree]` | Create `cowork/projects/<project>/<today>/<task>.md` (and optional `.worktrees/<task>`). Stdout is the record path. Stderr shows the role and effective seat configuration, and the advisor mode for project tasks. |
 | `cw set <taskfile> key=value ... [--keep-terminal] [--user-approved]` | Edit validated task fields and apply the terminal-close policy above; warn on closing with a remaining worktree/branch |
 | `cw start <taskfile> [--print]` | Launch a gated task/step in Herdr, or print launch commands |
+| `cw monitor add <taskfile> --every DURATION [--until TIME] [--target TID]` / `cw monitor rm <taskfile>` / `cw monitor ls` | Install/replace, remove or inspect scheduled checks |
 | `cw watch [start\|stop] [--notify-only]` | Follow events in the foreground, start a visible watcher, or stop its recorded terminal |
 | `cw check <taskfile>` | Show terminal `hc get` status and last 3 `State` lines |
 | `cw approve <terminal>` | Answer a recognized root trust or `agy` `cowork/cw` prompt (exit 2 otherwise) |

@@ -5,7 +5,7 @@ import json
 import os
 import shlex
 
-from . import coords, core, git, herdr, locks, records, watch
+from . import coords, core, git, herdr, locks, monitor, records, watch
 
 
 def check(root, args):
@@ -136,6 +136,15 @@ def status(root):
     if path.exists():
         held, owner = watch.watch_lock_info(path)
         board['Details'].append(f'watcher: {"running" if held else "stopped"} {owner.get("name", "-")} ({owner.get("tid") or "-"})')
+    monitored = monitor.lines(root)
+    if monitored:
+        held, owner = watch.watch_lock_info(path)
+        warning = []
+        if not held:
+            warning.append('! watcher stopped')
+        elif not owner.get('monitor_timers'):
+            warning.append(watch.MONITOR_RESTART_WARNING)
+        board['Monitors'] = monitored + warning
     for title, rows in board.items():
         if rows or title == 'Details':
             print(f'{title}:', *rows, sep='\n')

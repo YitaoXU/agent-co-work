@@ -5,7 +5,7 @@ import re
 import sys
 import time
 
-from . import coords, core, git, herdr, launch, records, report, seats, status, watch
+from . import coords, core, git, herdr, launch, monitor, records, report, seats, status, watch
 
 
 def held_rows(rows, tid, project=None):
@@ -58,6 +58,9 @@ def handover_pack(root, outgoing, rows, screen_lines=40):
     else:
         for title, lines in board.items():
             print(f'{title}:', *(lines or ['-']), sep='\n')
+    monitored = monitor.lines(root)
+    if monitored:
+        print('\nMonitors:', *monitored, sep='\n')
     print('\nProjects:')
     for project in rows:
         if project == '*':
