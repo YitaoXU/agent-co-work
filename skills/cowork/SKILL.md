@@ -12,7 +12,7 @@ Read `hc --skill` and `herdr-app --skill` before using Herdr; use `hc` for agent
 
 Each project has one coordinator, with only the user above it. `cowork/coordinator.addr` holds `<project|*> <t-id> <name>` rows; one address may hold several rows. `*` handles `_misc`, project-less tasks and projects without a row, and owns repo-wide upgrades, seats, the AGENTS.md block, distilled lessons, `cw index` and stale-lock recovery; `cw project new` copies its address into the new project's row.
 
-`cowork/seats.tsv` assigns each seat's agent, model, effort, lifetime (`short`/`long`), and optional `args`; a task's `agent:` overrides it (dropping seat args when switching adapters), and task `args:` extend the launch (use `-a never` only per task for unattended runs/tests, never seat-wide). Choose each task's seat by its dominant work, one task at a time, never in bulk.
+`cowork/seats.tsv` assigns each seat's agent, model, effort, lifetime (`short`/`long`), and optional `args`; a task's `agent:` overrides it (dropping seat args when switching adapters), and task `args:` extend the launch (use `-a never` only per task for unattended runs/tests, never seat-wide). Choose each task's or step's seat by its dominant work, one at a time, never in bulk; a long run's routine monitoring and data return after its early acceptance gate is light work, handed over as a worker-light step (not an `agent:` override) that re-points the monitoring schedule.
 
 - `coordinator` (and `coordinator-alt` when tokens run low): discuss with the user, draft Direction/Plan/Briefs/Wrap-ups, coordinate, decide, and give final acceptance.
 - `advisor`: review, propose alternatives, and cite evidence; never owns the plan.

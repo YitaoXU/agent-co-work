@@ -90,7 +90,7 @@ Claude 的 effort 为 `low`、`medium`、`high`、`xhigh`、`max`；agy 列出�
 - **为单个任务指定 agent**：向 `cowork/cw new` 传入 `--agent <agent>:<model>:<effort>[:<life>]`，或运行 `cowork/cw set <taskfile> agent=<agent>:<model>:<effort>[:<life>]`（`agent=-` 恢复席位默认值）。省略 `life` 时沿用席位设置。同一适配器的覆盖保留席位 `args`；切换适配器时省略席位 `args`，任务 `args:` 仍然生效。席位的角色和命名规则保持不变。
 - **单任务额外参数**：`cw new ... --args='-a never'` 或 `cw set <taskfile> 'args=-a never'` 将任务参数追加在席位参数之后，三种适配器一致。`args=-` 仅清空任务参数；旧记录缺少该字段时视为空。使用 shell 风格引号但不执行 shell 展开；`args: --label "run # 1" # comment` 保留引号中的井号。无人值守选项只放在需要它的任务上。
 
-每个任务按主要工作单独选席。worker-text 可以用简单的 shell 命令转换格式或渲染图表。worker-light 的 Brief 列出要改的每个文件，worker-text 的 Brief 指明来源、交付物和读者。格式不直观时给出示例。新项目 Plan 表用 Seat 列记录席位，合并行填 `-`。偏离默认选席时在 Summary 说明理由。
+每个任务按主要工作单独选席。长任务通过早期验收后，例行监控和数据回传可以交给一个 worker-light step（不用 `agent:` 覆盖），由它接管监控定时检查。worker-text 可以用简单的 shell 命令转换格式或渲染图表。worker-light 的 Brief 列出要改的每个文件，worker-text 的 Brief 指明来源、交付物和读者。格式不直观时给出示例。新项目 Plan 表用 Seat 列记录席位，合并行填 `-`。偏离默认选席时在 Summary 说明理由。
 
 首次拟定 Plan 时，将顾问模式记入项目头部和 Decisions。缺少 `advisor:` 按 `ask` 处理。`ask` 在每次批准时提供“先请顾问审阅”选项，`always` 每次先审阅，`off` 仅在用户要求时审阅。`auto` 依据核心任务循环中的条件决定，跳过时在批准消息中写 `advisor: skipped (<reason>)`。[核心任务循环](../skills/cowork/SKILL.md#task-loop)
 
