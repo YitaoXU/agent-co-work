@@ -4,6 +4,7 @@ from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
 import shlex
+import tempfile
 import unittest
 from unittest import mock
 
@@ -12,8 +13,13 @@ from cwlib import cli as cli_module, seats
 
 
 class SeatOpsTests(unittest.TestCase):
-    for name in ('setUp', 'cw', 'install', 'calls', 'clear_calls', 'configure', 'snapshot'):
+    for name in ('cw', 'install', 'calls', 'clear_calls', 'configure', 'snapshot'):
         locals()[name] = getattr(test_cw.CWTests, name)
+
+    def setUp(self):
+        # Registry tests need ordinary project roots outside the ignored .tmp tree.
+        with mock.patch.object(test_cw, 'SCRATCH', Path(tempfile.gettempdir()).resolve()):
+            test_cw.CWTests.setUp(self)
 
     def test_set_validates_whole_list_and_reports_inherited_running_records(self):
         self.install()
@@ -93,6 +99,19 @@ class SeatOpsTests(unittest.TestCase):
             list(pool.map(lambda root: self.cw('init', '--apply', cwd=root), roots))
         registry = Path(self.env['COWORK_CONFIG_DIR']) / 'projects'
         self.assertCountEqual(registry.read_text().splitlines(), list(map(str, roots)))
+
+    def test_scratch_component_skips_registration_without_touching_private_registry(self):
+        ordinary = self.work / 'project.tmp'
+        scratch = self.work / '.tmp' / 'scratch project'
+        for root in (ordinary, scratch):
+            root.mkdir(parents=True)
+        self.cw('init', '--apply', cwd=ordinary)
+        registry = Path(self.env['COWORK_CONFIG_DIR']) / 'projects'
+        before = registry.read_bytes()
+        self.assertEqual(registry.read_text().splitlines(), [str(ordinary)])
+        self.cw('init', '--apply', cwd=scratch)
+        self.assertTrue((scratch / 'cowork/cw').is_file())
+        self.assertEqual(registry.read_bytes(), before)
 
     def test_swap_all_read_only_preview_and_coordinator_owned_apply(self):
         self.install()

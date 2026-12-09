@@ -51,6 +51,17 @@ class HandoverDirectionTests(unittest.TestCase):
                 self.direction(direction)
                 self.assertNotIn('Must read:', self.cw('handover', 'pack').stdout)
 
+    def test_backticked_paths_prefer_repo_root_while_links_stay_readme_relative(self):
+        for directory in (self.root, self.readme.parent):
+            (directory / 'Docs').mkdir(exist_ok=True)
+            (directory / 'Docs/STATUS.md').touch()
+            (directory / 'notes').mkdir(exist_ok=True)
+            (directory / 'notes/local.md').touch()
+        self.direction('Read `Docs/STATUS.md`, then [Local](notes/local.md).')
+        pack = self.cw('handover', 'pack').stdout
+        self.assertIn('Must read: Docs/STATUS.md, '
+                      'cowork/projects/alpha/notes/local.md\n', pack)
+
     def test_missing_files_are_retained_and_marked(self):
         self.direction('[Spec](../../../notes/missing.md), `missing.txt`, '
                        '[Duplicate](../../../notes/missing.md#details).')

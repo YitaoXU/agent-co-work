@@ -39,7 +39,7 @@ def outgoing_record(root, rows, caller, reference):
 
 
 def direction_docs(root, readme, direction):
-    """List local Direction references in source order, relative to the project README."""
+    """Resolve Direction links from the README and backticked paths from the root first."""
     pattern = (r'\[[^\]\n]*\]\(\s*(<[^>\n]+>|[^\s)]+)'
                r'(?:\s+["\'][^\n]*?["\'])?\s*\)|`([^`\n]+)`')
     docs, seen = [], set()
@@ -52,6 +52,10 @@ def direction_docs(root, readme, direction):
             continue
         local = unquote(url.path)
         path = (readme.parent / local).resolve()
+        if not match[1]:
+            rooted = (root / local).resolve()
+            if rooted.exists():
+                path = rooted
         exists = path.is_file()
         # Inline code also contains commands and names; require a file or path syntax.
         if path.is_dir() or (not match[1] and not exists and not ('/' in local or Path(local).suffix)):

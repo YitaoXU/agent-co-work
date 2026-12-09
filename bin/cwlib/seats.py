@@ -184,7 +184,7 @@ def project_registry(config):
 
 
 def register_project(root):
-    if os.environ.get('COWORK_NO_REGISTER') == '1':
+    if os.environ.get('COWORK_NO_REGISTER') == '1' or '.tmp' in root.parts:
         return
     try:
         config = machine_config_dir()
