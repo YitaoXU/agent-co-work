@@ -100,6 +100,10 @@ Claude 的 effort 为 `low`、`medium`、`high`、`xhigh`、`max`；agy 列出�
 
 聊天公式只保留简短、单层表达式；多行、分式、矩阵或多字符下标推导只在一个 `.md` 文件中写一次，聊天仅给 2-3 行纯文本结论和 `file://` 链接，不重复公式，也不为聊天展示逐轮编译 LaTeX。讨论席位可在分配的 outputs 目录写推导或笔记；其他项目文件仍需用户明确要求才编辑。
 
+## 研究席位
+
+面向研究型项目的可选长期席位（`seat: research`，无父任务）：用户让协调员“开启研究模式”，协调员创建并启动它、告知标签页名称，然后留在后台。用户在该标签页与研究席位讨论科学问题；它拥有 `ideas` 与计划文档，直接阅读证据，不启动任何工作。普通项目只保留一个协调员，无需研究席位。单一入口下，用户只与研究席位交流（想法、结果、进展、Plan/Brief 批准、离席请求），它用 `cw report` 逐字转达每项批准，由协调员记录；协调员仅在失败与停止关卡、预算、删除、发布或推送时直接联系用户。它仅在三个事件用普通 `cw report` 通知协调员：计划文档新增 `## Decisions` 条目、`Status: ready-for-brief`、最终 readout。计划文档的 Decisions 只记科学与设计；授权（发布、花费、Plan/Brief 批准）由协调员记录在项目 README 的 Decisions 中，并为每份计划只加一次链接。有研究席位时协调员不做科学判断：它检查证据完整性，并用 `hc send` 发送 `evidence ready: <path>`；工作席位只汇报数字；研究席位完整阅读证据、选定结果行并撰写 readout。默认模型为 sonnet（项目可用 `cw seat set` 改为 opus）；优先压缩上下文而非交接。它不在判断所依赖的证据上省 token（省在聊天和重复阅读上）；一组用户决定定稿时，在同一条消息中提出下一步行动。确需交接时，研究席位在自己的记录中写 `## Handover` 块，由协调员启动新的研究 step 并引用它（`cw handover` 只覆盖协调员地址行）。`cw upgrade` 等仅协调员命令仍由协调员执行；研究席位把发布通知转交协调员。离席模式相互独立：用户可让研究席位发起，它把请求和用户“go”的原话转给协调员（见技能 `cowork-research`）。
+
 ## 资源与锁
 
 - **参考预计时间**：`cowork/cw lock expect <resource> <time>` 通知活跃的后继任务；没有后继或后继不活跃时只通知协调员。不写入 `State` 行。
@@ -131,6 +135,32 @@ Claude 的 effort 为 `low`、`medium`、`high`、`xhigh`、`max`；agy 列出�
 
 `cw index` 同时生成 `cowork/projects/<project>/INDEX.md`：Active 列出未关闭记录，By date 按日期倒序完整列出 task、seat、step（含 parent）、席位、状态与终端，链接为 `<yyyymmdd>/<task>.md`；不改写手写项目 README。项目 README 与总览链接至索引；`project new` 与首次 `init`（`_misc`）创建初始索引。生成的 INDEX 不参与 lint 头部、长度或重复行检查。
 
+## 记录布局与 Git 工作流
+
+记录位于 `cowork/projects/<project>/<yyyymmdd>/<task>.md`：目录依次取任务的 project、父任务的 project，否则用 `_misc`（包括席位和独立讨论）。步骤与父任务同目录。`cw new` 拒绝同一天在任意项目目录中已用过的任务名；项目在创建时固定，`cw set project` 会拒绝。父任务跨目录查找：先匹配同日，否则取最新同名记录。锁和报告目标继续使用从日期目录和文件名解析的 `yyyymmdd/<task>` 标识。记录创建后不再移动。项目历史存于项目 README 旁的 `history.md`，lessons 和 locks 布局不变。
+
+`cw index` 生成每个项目的 `INDEX.md`：Active 列出未关闭记录，By date 按日期倒序列出所有 task、seat 和 step，并注明步骤的 parent；手写 `README.md` 保持不变。首次初始化及新建项目会创建初始索引。
+
+项目可在 `AGENTS.md` 中声明存放规则。Brief 明确指定的输出路径始终优先。新输出的 `<project>` 依次取任务、父任务的 project，否则为 `_misc`；项目名不含 `_`。可在标记区块外写一行 `cowork-outputs: <template>`，用 `{project}`、`{yyyymmdd}`、`{task}` 覆盖默认布局（例如 `output/{yyyymmdd}/{task}/`）；只有布局没有另行指定无项目任务的目录时才使用 `_misc`。启动提示通过 `COWORK_ROOT` 显示主 checkout 中的默认路径。忽略的证据留在本地，需要项目自己的备份策略。
+
+| 路径 | 内容 | 首次安装时 Git 跟踪 | 持久证据 |
+|---|---|---|---|
+| `docs/` | 日常指南、设计、已接受结论 | 跟踪 | 是 |
+| `docs/plans/<project>/` | 编号计划、长 Brief；每个项目或工作线目录各有 README 索引 | 跟踪 | 是 |
+| `docs/archive/` | 过时文字稿的带日期汇编 | 跟踪 | 是 |
+| `cowork/` | 按项目分组的记录、席位、锁、教训 | 忽略 | 是，本地记录 |
+| `output/<project>/<yyyymmdd>/<task>/` | 结果、审计发现、日志、汇总的 `log.md` | 忽略 | 是，保护引用路径 |
+| `.scratch/` | 主机本地操作回执、调度文件 | 忽略 | 仅操作回执 |
+| `.tmp/` | 可丢弃的克隆、沙箱、探测 | 忽略 | 否，先导出必要证据 |
+| `.worktrees/` | 可选的隔离检出 | 忽略 | 否，在合并步骤内移除，早于结项 |
+
+
+### Git 工作流
+
+`cw start` 检查任务及父任务的批准关卡；`cw new --worktree` 创建 `.worktrees/<task>` 和任务分支，通过 `COWORK_ROOT` 将记录保留在主检出中；详见技能中的 [审查与 Git 规则](../skills/cowork/SKILL.md#escalation-and-review) 及 [席位 Git 规则](../skills/cowork-worker/SKILL.md#git-and-code)。
+
+保留一条主干，其他分支只用于短期步骤。协调员派工前检查 Git 状态，每个验收通过的步骤按明确路径提交，核对暂存路径列表，提交信息默认以 `<task>: ` 开头，项目 AGENTS.md 可指定其他约定。发布只走项目 Decisions 或 AGENTS.md 授权的远端/分支或发布工具；其他路径、强制推送和历史改写需要你批准。本地检出中，各席位只在项目根目录或分配的 `.worktrees/<task>` 工作，不使用 agent 应用创建的 worktree 或临时检出；项目可以另行约定远程审阅树位置。审阅和发布副本优先用 `git archive` 导出。任务 worktree 分支在同一步骤内合并，并移除 worktree 和分支，完成后才能结项。Wrap-up 记录移除情况或每项保留理由；Handover 列出未提交路径及其所属任务。
+
 ## 项目文档布局与重构
 
 **摘要。** 文档承担十种角色：4 个为核心（plans、results、implementation、archive），其余按需添加。项目在 `docs/README.md` 声明自己的“角色 -> 路径”表（[模板](../templates/docs-readme.md)），采用时不必移动任何文件。每份文档开头都有约 5 行的摘要。项目有三个或更多文档目录后可选用；下文以 `docs/` 为例，沿用项目已声明的布局和磁盘实际大小写。
@@ -159,7 +189,7 @@ Claude 的 effort 为 `low`、`medium`、`high`、`xhigh`、`max`；agy 列出�
 3. **摘要优先**：每份文档以约 5 行的 `Summary` 开头（是什么、结论或状态、细节在哪），读者按需再展开章节；超过约 100 行的文档再加简短目录。
 4. **Readout**（`docs/results/<line>/<yyyymmdd>-<slug>.md`）：自包含，不必打开 `output/` 即可读懂；它是更完整分析综合稿的精炼公开版，而非替代。标题：`Summary`、`Question`、`Setup`（提交、配置、数据）、`Result`（表格）、`Conclusion`、`Evidence`（反引号路径）。内容可用项目语言，标题保持英文。
 5. **登记表／台账**（结论、已测方案、清单）：`Summary`（范围、当前要点）加表格 `ID | Status | 一行条目 | Evidence`。ID 永不复用；状态变化附带日期说明。
-6. **计划文档**（`NNN-<slug>.md`）：头部 `Status: draft | ready-for-brief | briefed | done | superseded`，然后是 `Summary`、问题、实验臂、结果 -> 含义。有长期研究席位的项目可加 `## Decisions` 块：研究席位写带日期和证据的条目，由项目 Decisions 的唯一写入者（协调员）原文抄入。
+6. **计划文档**（`NNN-<slug>.md`）：头部 `Status: draft | ready-for-brief | briefed | done | superseded`，然后是 `Summary`、问题、实验臂、结果 -> 含义。有长期研究席位的项目可加 `## Decisions` 块（仅科学与设计）：研究席位写带日期和证据的条目，协调员只在项目 Decisions 中为每份计划加一行链接，不复制条目；授权仍留在项目 Decisions。
 
 ### 不迁移的采用方式
 
@@ -301,8 +331,8 @@ Claude 的 effort 为 `low`、`medium`、`high`、`xhigh`、`max`；agy 列出�
 
 ## 仓库布局
 
-- **目录结构**：`bin/cw`（CLI 入口）、`bin/cwlib/`（纯标准库 Python 3 模块）、`skills/`（`cowork`、`cowork-worker`、`cowork-init`、`cowork-seat`、`cowork-consolidate`、`cowork-away`）、`templates/`（包含用于目标项目 `docs/plans/` 的 `plans-index.md`、`plans-readme.md` 和 `brief-template.md`）、`guide/`（运行流程图与 agent 参考）、`tests/`、`index.html`（公开概览页）与 `.nojekyll`（GitHub Pages 原样提供文件）。
-- **单一规则来源**：所有席位遵守的规则维护在 [skills/cowork-worker/SKILL.md](../skills/cowork-worker/SKILL.md)（建议不超过 4 KB），协调员规则在 [skills/cowork/SKILL.md](../skills/cowork/SKILL.md)（建议不超过 10 KB）；`AGENTS.md` 的标记区块仅保留常驻核心摘要与重载指针（启动和讨论提示词加载 `cowork-worker`，交接、冷接管及协调员提示词加载 `cowork`），其余四个技能仅链接至此，不重复陈述规则。
+- **目录结构**：`bin/cw`（CLI 入口）、`bin/cwlib/`（纯标准库 Python 3 模块）、`skills/`（`cowork`、`cowork-worker`、`cowork-init`、`cowork-seat`、`cowork-consolidate`、`cowork-away`、`cowork-research`）、`templates/`（包含用于目标项目 `docs/plans/` 的 `plans-index.md`、`plans-readme.md` 和 `brief-template.md`）、`guide/`（运行流程图与 agent 参考）、`tests/`、`index.html`（公开概览页）与 `.nojekyll`（GitHub Pages 原样提供文件）。
+- **单一规则来源**：所有席位遵守的规则维护在 [skills/cowork-worker/SKILL.md](../skills/cowork-worker/SKILL.md)（建议不超过 4 KB），协调员规则在 [skills/cowork/SKILL.md](../skills/cowork/SKILL.md)（建议不超过 10 KB）；`AGENTS.md` 的标记区块仅保留常驻核心摘要与重载指针（启动和讨论提示词加载 `cowork-worker`，交接、冷接管及协调员提示词加载 `cowork`），其余五个技能仅链接至此，不重复陈述规则。
 - **日常校验**：在 kit 仓库中运行 `python3 -m unittest discover tests`；在已初始化的项目中运行 `cowork/cw lint`，校验该项目的协作记录。
 
 ## 定时任务检查

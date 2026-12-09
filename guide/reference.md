@@ -100,6 +100,10 @@ When the user asks for a discussion (optionally naming an agent), the coordinato
 
 Keep chat formulas to short single-level expressions. Write multi-line, fractional, matrix or multi-character-subscript derivations once in a `.md` file; chat gives only a 2-3 line plain-text conclusion and a `file://` link, without duplicating equations or compiling LaTeX per turn for display. Discussion seats may write derivations/notes in their assigned outputs directory; other project edits still require an explicit request.
 
+## Research seat
+
+An optional long-lived seat for research projects (`seat: research`, no parent): the user asks the coordinator to "start research mode", which creates and starts it and gives the tab name, then stays in the background. The user talks science with the research seat; it owns `ideas` and the plan docs, reads evidence directly and never launches work. Ordinary projects keep one coordinator and need none. Under single entry the user talks only to the research seat (ideas, results, progress, Plan/Brief approvals, away requests), which relays each approval verbatim with `cw report` and the coordinator records it; the coordinator contacts the user directly only for failures and stop gates, budget, deletions, publication or push. It notifies the coordinator with plain `cw report` at three events only: a new plan `## Decisions` line, `Status: ready-for-brief`, a final readout. Plan-doc Decisions hold science and design only; authorizations (publish, spend, Plan/Brief approvals) are recorded in the project README Decisions by the coordinator, which links each plan's Decisions once. With a research seat the coordinator does no science: it checks evidence completeness and sends `evidence ready: <path>` with `hc send`; workers report numbers only; the research seat reads the evidence in full, picks the outcome row and writes the readout. The default model is sonnet (a project may set opus with `cw seat set`); prefer compaction to handover. It never saves tokens on evidence a judgment depends on (save on chat and re-reads), and when a set of user decisions closes it proposes the next action in the same message. When a handover is needed, the research seat writes a `## Handover` block in its record and the coordinator starts a new research step citing it (`cw handover` covers coordinator rows only). `cw upgrade` and other coordinator-only commands stay with the coordinator; the research seat hands it release notices. Away mode is independent: the user may ask the research seat to start it, which relays the request and the user's quoted go to the coordinator (skill `cowork-research`).
+
 ## Resources and locks
 
 - **Advisory estimate**: `cowork/cw lock expect <resource> <time>` notifies the live successor, or only the coordinator when there is no successor or it is not live, and writes no `State` line.
@@ -131,6 +135,32 @@ Closing with `cw set <taskfile> status=closed` ends a live worker terminal using
 
 `cw index` also generates `cowork/projects/<project>/INDEX.md`: Active lists non-closed records; By date lists every task, seat and step (including parent), seat, status and terminal in reverse date order, linked as `<yyyymmdd>/<task>.md`. Hand-written project READMEs are preserved and link to the index, as does the overview. Project creation and fresh init (`_misc`) seed indexes. Generated INDEX files are excluded from lint header, length and duplicate checks.
 
+## Records layout and Git workflow
+
+Records live at `cowork/projects/<project>/<yyyymmdd>/<task>.md`. The folder comes from the task's project, then its parent's, else `_misc` (including seats and standalone discussions). A step shares its parent's folder. `cw new` refuses a name already used that day anywhere in `projects/`; project is fixed at creation and `cw set project` refuses. Parents resolve across all folders: same day first, otherwise the latest matching name. Locks and report targets retain `yyyymmdd/<task>` identities parsed from date folders and filenames. Records never move after creation. Project decisions accumulate in `history.md` beside each project README; lessons and locks keep their existing layout.
+
+`cw index` generates each project's `INDEX.md`: Active lists non-closed records; By date lists every task, seat and step in reverse date order, including step parents. Hand-written `README.md` files are preserved. Fresh init and project creation seed these indexes.
+
+Projects can declare a "where things go" override in `AGENTS.md`. A Brief-named output path always wins. For new outputs, `cw start` resolves `<project>` from the task, then its parent, else `_misc`; project names never contain `_`. One optional line outside the marked block, `cowork-outputs: <template>`, overrides the default using `{project}`, `{yyyymmdd}`, `{task}` (for example `output/{yyyymmdd}/{task}/`); `_misc` applies only where the layout names no folder for project-less work. Launch prompts show this default in the main checkout through `COWORK_ROOT`. Ignored evidence is local and needs the project's own backup policy.
+
+| Path | Contents | Fresh-install tracking | Durable evidence |
+|---|---|---|---|
+| `docs/` | Living guides, designs, accepted conclusions | Tracked | Yes |
+| `docs/plans/<project>/` | Numbered plans and long Briefs with a README per project or line-of-work folder | Tracked | Yes |
+| `docs/archive/` | Dated rollups of superseded prose | Tracked | Yes |
+| `cowork/` | Project-grouped records, seats, locks, lessons | Ignored | Yes, local records |
+| `output/<project>/<yyyymmdd>/<task>/` | Results, audit findings, logs, rolled-up `log.md` | Ignored | Yes; protect cited paths |
+| `.scratch/` | Host-local operational receipts and scheduler files | Ignored | Operational receipts only |
+| `.tmp/` | Disposable clones, sandboxes, probes | Ignored | No; export needed evidence first |
+| `.worktrees/` | Optional isolated checkouts | Ignored | No; remove in the merge step before closure |
+
+
+### Git workflow
+
+`cw start` enforces the task/parent approval gate; `cw new --worktree` creates `.worktrees/<task>` and a task branch, with records kept in the main checkout through `COWORK_ROOT`; see the skill's [review and Git rules](../skills/cowork/SKILL.md#escalation-and-review) and [seat Git rules](../skills/cowork-worker/SKILL.md#git-and-code).
+
+Keep one trunk and use other branches only for short-lived steps. The coordinator checks Git status before dispatch and commits each accepted step with explicit paths, verifies the staged path list, and defaults to a `<task>: ` message prefix unless the project AGENTS.md says otherwise. Publishing follows only the remote/branch or publishing tool authorized in the project Decisions or AGENTS.md; other paths, force pushes and history rewrites need your approval. In local checkouts, seats work in the project root or their assigned `.worktrees/<task>`, never agent-app worktrees or ad-hoc checkouts; projects may document remote review-tree locations. Prefer `git archive` exports for review or publication copies. Merge and remove a task worktree and its branch in the same step, before closing the task. Wrap-up records removal or why each branch/worktree remains; Handover names uncommitted paths and their owner tasks.
+
 ## Project docs layout and restructuring
 
 **Summary.** Docs answer ten roles; four are core (plans, results, implementation, archive), the rest are added on demand. A project declares its role -> path map in `docs/README.md` ([template](../templates/docs-readme.md)) and moves nothing to adopt it. Every doc starts with a ~5-line Summary. This is optional once a project has three or more documentation folders; the examples use `docs/`, so keep the project's declared layout and on-disk casing.
@@ -159,7 +189,7 @@ Small projects start from plans and results; research projects promote ideas to 
 3. **Summary first**: every doc starts with a `Summary` of about 5 lines (what it is, conclusion or state, where the details are); readers open sections only on demand. Docs over about 100 lines add a short TOC.
 4. **Readout** (`docs/results/<line>/<yyyymmdd>-<slug>.md`): self-contained, readable without `output/`. It is the distilled public form of a fuller analysis synthesis, not a replacement. Headings: `Summary`, `Question`, `Setup` (commit, config, data), `Result` (table), `Conclusion`, `Evidence` (paths in backticks). Content may use the project's language; headings stay English.
 5. **Registry / ledger** (findings, tested options, inventories): `Summary` (scope, current headline) plus a table `ID | Status | one-line entry | Evidence`. IDs are never reused; a status change gets a dated note.
-6. **Plan doc** (`NNN-<slug>.md`): header `Status: draft | ready-for-brief | briefed | done | superseded`, then `Summary`, question, arms, outcome -> implication. Projects with a long-lived research seat may add a `## Decisions` block: the research seat writes dated lines with evidence; the coordinator, the single writer of project Decisions, copies them verbatim.
+6. **Plan doc** (`NNN-<slug>.md`): header `Status: draft | ready-for-brief | briefed | done | superseded`, then `Summary`, question, arms, outcome -> implication. Projects with a long-lived research seat may add a `## Decisions` block (science and design only): the research seat writes dated lines with evidence, and the coordinator adds one link line per plan to the project Decisions instead of copying them; authorizations stay in project Decisions.
 
 ### Adopt without migration
 
@@ -308,6 +338,6 @@ All `cw` commands (global flag: `--root <dir>`):
 
 ## Repository layout
 
-- **Layout**: `bin/cw` (CLI entry point), `bin/cwlib/` (Python 3 standard-library modules), `skills/` (`cowork`, `cowork-worker`, `cowork-init`, `cowork-seat`, `cowork-consolidate`, `cowork-away`), `templates/` (including `plans-index.md`, `plans-readme.md` and `brief-template.md` for a target project's `docs/plans/`), `guide/` (workflow diagrams and agent reference), `tests/`, `index.html` (public overview), and `.nojekyll` (raw GitHub Pages serving).
-- **Single source of rules**: [skills/cowork-worker/SKILL.md](../skills/cowork-worker/SKILL.md) holds the rules every seat follows (guideline 4 KB) and [skills/cowork/SKILL.md](../skills/cowork/SKILL.md) adds the coordinator rules (guideline 10 KB); the marked `AGENTS.md` block carries only an always-loaded core summary and reload pointer (launch and discussion prompts load `cowork-worker`; handover, adopt and coordinator prompts load `cowork`), and the other four skills link to them without restating rules.
+- **Layout**: `bin/cw` (CLI entry point), `bin/cwlib/` (Python 3 standard-library modules), `skills/` (`cowork`, `cowork-worker`, `cowork-init`, `cowork-seat`, `cowork-consolidate`, `cowork-away`, `cowork-research`), `templates/` (including `plans-index.md`, `plans-readme.md` and `brief-template.md` for a target project's `docs/plans/`), `guide/` (workflow diagrams and agent reference), `tests/`, `index.html` (public overview), and `.nojekyll` (raw GitHub Pages serving).
+- **Single source of rules**: [skills/cowork-worker/SKILL.md](../skills/cowork-worker/SKILL.md) holds the rules every seat follows (guideline 4 KB) and [skills/cowork/SKILL.md](../skills/cowork/SKILL.md) adds the coordinator rules (guideline 10 KB); the marked `AGENTS.md` block carries only an always-loaded core summary and reload pointer (launch and discussion prompts load `cowork-worker`; handover, adopt and coordinator prompts load `cowork`), and the other five skills link to them without restating rules.
 - **Checks**: run `python3 -m unittest discover tests` in the kit checkout. Run `cowork/cw lint` in an initialized project to check its collaboration records.

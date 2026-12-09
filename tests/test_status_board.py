@@ -1,5 +1,6 @@
 """Status, project index and overview presentation through the CLI."""
 import datetime as dt
+import os
 from unittest import TestCase, mock
 
 import test_cw
@@ -32,6 +33,8 @@ class StatusBoardTests(TestCase):
 
     def test_offline_board_order_latest_state_and_details(self):
         day = test_cw.DAY
+        today = dt.date.today().isoformat()
+        age = f' | started {today} (0d), updated {today}'
         latest = '日' * 100
         self.record('draft', state=['old note', latest + ' after the cutoff'])
         self.record('decision', status='wrap-up')
@@ -47,20 +50,20 @@ class StatusBoardTests(TestCase):
 
         expected = [
             'Needs you:',
-            f'- {day}/blocked | running | BLOCKED: choose input',
-            f'- {day}/decision | wrap-up | -',
-            f'- {day}/draft | draft | {latest}',
-            f'- {day}/stopped | blocked | awaiting input',
+            f'- {day}/blocked | running | BLOCKED: choose input' + age,
+            f'- {day}/decision | wrap-up | -' + age,
+            f'- {day}/draft | draft | {latest}' + age,
+            f'- {day}/stopped | blocked | awaiting input' + age,
             '! 4 items wait for the user; queue further Briefs/Wrap-ups',
             'Needs coordinator:',
-            f'- {day}/report | approved | unread report',
+            f'- {day}/report | approved | unread report' + age,
             'Running:',
-            f'- {day}/blocked <- decision | running | BLOCKED: choose input',
-            f'- {day}/resumed <- draft | running | UNBLOCKED: resumed',
+            f'- {day}/blocked <- decision | running | BLOCKED: choose input' + age,
+            f'- {day}/resumed <- draft | running | UNBLOCKED: resumed' + age,
             'Details:',
-            f'cowork/projects/_misc/{day}/blocked.md: - Herdr unavailable ! BLOCKED: in State',
-            f'cowork/projects/_misc/{day}/report.md: - Herdr unavailable ! unread report',
-            f'cowork/projects/_misc/{day}/stopped.md: - Herdr unavailable ! BLOCKED: in State',
+            f'cowork/projects/_misc/{day}/blocked.md: - Herdr unavailable ! BLOCKED: in State' + age,
+            f'cowork/projects/_misc/{day}/report.md: - Herdr unavailable ! unread report' + age,
+            f'cowork/projects/_misc/{day}/stopped.md: - Herdr unavailable ! BLOCKED: in State' + age,
             'coordinator *: - -',
         ]
         self.assertEqual(self.cw('status').stdout.splitlines(), expected)
@@ -128,14 +131,70 @@ class StatusBoardTests(TestCase):
         dated = index.split('### ' + day + '\n')[1].split('### 20000101')[0]
         work = f'- [work]({day}/work.md) | task | advisor | draft | -'
         child = f'  - [child]({day}/child.md) | step | advisor | draft | - | parent: work'
-        for body in (active, dated):
-            self.assertIn(work + '\n' + child, body)
+        today = dt.date.today().isoformat()
+        for body, age in ((active, f' | started {today} (0d), updated {today}'), (dated, '')):
+            self.assertIn(work + age + '\n' + child + age, body)
             self.assertIn(f'\n- [other-day]({day}/other-day.md)', body)
             self.assertIn(f'\n- [standalone]({day}/standalone.md)', body)
             self.assertLess(body.index(work), body.index('\n- [other-day]'))
         self.assertIn(f'\n- [open-child]({day}/open-child.md)', active)
         self.assertIn(f'- [closed]({day}/closed.md) | task | advisor | closed | -\n  - [open-child]', dated)
         self.assertLess(index.index('### ' + day), index.index('### 20000101'))
+
+    def test_open_task_and_step_age_across_month_and_latest_section_dates(self):
+        today = dt.date.today()
+        started = today.replace(day=1) - dt.timedelta(days=1)
+        day = started.strftime('%Y%m%d')
+        older = started - dt.timedelta(days=1)
+        task = self.record('lasting', status='running', day=day, state=[
+            f'{today.isoformat()}: reviewed reference 2099-01-01',
+            f'{older.isoformat()} 09:00: earlier update listed last',
+        ])
+        task.write_text(records.receipt_append(task.read_text(),
+                                              f'{older.isoformat()}: REPORT (read): older receipt', 'read'))
+        step = self.record('child', 'step', status='running', parent='lasting', day=day,
+                           state=[f'{older.isoformat()}: started'])
+        text = records.receipt_append(step.read_text(),
+                                      f'{today.isoformat()}T09:00:00Z: REPORT (read): latest receipt', 'read')
+        step.write_text(records.receipt_append(text, f'{older.strftime("%Y%m%d")}: older receipt listed last', 'read'))
+        stamp = dt.datetime.combine(older, dt.time(12)).timestamp()
+        for path in (task, step):
+            os.utime(path, (stamp, stamp))
+        self.cw('index')
+        index = (self.folder / 'INDEX.md').read_text()
+        active = records.section(index, 'Active')
+        age = f' | started {started.isoformat()} ({today.day}d), updated {today.isoformat()}'
+        task_row = f'- [lasting]({day}/lasting.md) | task | advisor | running | -'
+        step_row = f'  - [child]({day}/child.md) | step | advisor | running | - | parent: lasting'
+        self.assertIn(task_row + age + '\n' + step_row + age, active)
+        self.assertIn(task_row + '\n' + step_row + '\n', records.section(index, 'By date'))
+        overview = records.section((self.root / 'cowork/README.md').read_text(), 'Active tasks')
+        self.assertIn(f'- [lasting](projects/_misc/{day}/lasting.md) | advisor | running | - | 1 step' + age, overview)
+        self.assertNotIn('[child]', overview)
+        output = self.cw('status').stdout
+        for name in ('lasting', 'child <- lasting'):
+            row = next(line for line in output.splitlines() if line.startswith(f'- {day}/{name} | running |'))
+            self.assertTrue(row.endswith(age), row)
+        self.assertEqual(self.calls(), [])
+
+    def test_updated_falls_back_to_local_mtime_without_valid_section_date(self):
+        today = dt.date.today()
+        updated = today - dt.timedelta(days=2)
+        path = self.record('fallback', status='running', state=[
+            '2099-02-30: invalid date', 'reference date 2099-01-01 is not an update',
+        ])
+        text = records.receipt_append(path.read_text(), 'REPORT (read): reference 2099-01-01', 'read')
+        path.write_text(records.replace_section(text, 'Brief', '- 2099-01-01: unrelated Brief date\n\n'))
+        stamp = dt.datetime.combine(updated, dt.time(0, 30)).timestamp()
+        os.utime(path, (stamp, stamp))
+        age = f' | started {today.isoformat()} (0d), updated {updated.isoformat()}'
+        self.cw('index')
+        for body in (records.section((self.folder / 'INDEX.md').read_text(), 'Active'),
+                     records.section((self.root / 'cowork/README.md').read_text(), 'Active tasks'),
+                     self.cw('status').stdout):
+            row = next(line for line in body.splitlines() if 'fallback' in line)
+            self.assertTrue(row.endswith(age), row)
+        self.assertEqual(self.calls(), [])
 
     def test_overview_shows_newest_ten_recent_closed_rows_and_exact_remainder(self):
         today = dt.date.today()
@@ -160,6 +219,7 @@ class StatusBoardTests(TestCase):
         self.assertEqual([line.split(']')[0][3:] for line in rows[:-1]],
                          ['first', 'second'] + [f'older-{i}' for i in range(8)])
         self.assertEqual(rows[-1], '- ... 2 more in the project INDEX pages')
+        self.assertNotIn(' | started ', recent)
         index = (self.folder / 'INDEX.md').read_text()
         for name in ('closed-step', 'outside', 'older-8', 'older-9'):
             self.assertIn(f'[{name}]', index)

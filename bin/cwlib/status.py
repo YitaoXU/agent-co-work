@@ -5,7 +5,7 @@ import json
 import os
 import shlex
 
-from . import coords, core, git, herdr, locks, monitor, records, watch
+from . import coords, core, git, herdr, index, locks, monitor, records, watch
 
 
 def check(root, args):
@@ -43,16 +43,17 @@ def collect_status(root, for_handover=False):
         unread = set() if closed else records.unresolved_reports(text, unread=True) - pending
         blocked = not closed and (status == 'blocked' or records.state_blocked(text))
         identity = records.task_identity(root, p)
+        age = index.task_age(p, text, values)
         needs_decision = blocked or (kind == 'task' and status in ('draft', 'wrap-up'))
         in_progress = status == 'running' and kind in ('task', 'step')
         if needs_decision or in_progress:
             recent = records.recent_work_state(text, 3 if for_handover else 1) or ['-']
             if needs_decision:
-                needs_user.append(f'- {identity} | {status} | {recent[-1]}')
+                needs_user.append(f'- {identity} | {status} | {recent[-1]}' + age)
             if in_progress:
                 parent = values.get('parent', '-')
                 label = f'{identity} <- {parent}' if kind == 'step' and parent != '-' else identity
-                running.append(f'- {label} | {status} | ' + '\n  '.join(recent))
+                running.append(f'- {label} | {status} | ' + '\n  '.join(recent) + age)
         flags = []
         terminal_state = None
         observed = 'Herdr unavailable'
@@ -83,7 +84,7 @@ def collect_status(root, for_handover=False):
         if unread:
             action_flags.append('unread report')
         if action_flags:
-            needs_coordinator.append(f'- {identity} | {status} | ' + ', '.join(action_flags))
+            needs_coordinator.append(f'- {identity} | {status} | ' + ', '.join(action_flags) + age)
         if closed:
             flags = []
         if blocked:
@@ -93,7 +94,7 @@ def collect_status(root, for_handover=False):
             continue
         if flags or (not closed and tid != '-'):
             details.append(f'{p.relative_to(root)}: {tid}' + (f' {observed}' if observed else '')
-                           + (' ! ' + ', '.join(flags) if flags else ''))
+                           + (' ! ' + ', '.join(flags) if flags else '') + age)
     if not for_handover:
         for project, (tid, name) in coords.coordinator_rows(root).items():
             flag = '' if tid == '-' or tid in observed_coordinators else ' ! no live non-closed coordinator seat'

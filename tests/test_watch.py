@@ -282,7 +282,7 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
         self.address.write_text('* t2 successor\n')
         await self.tick()
         self.assertEqual([r[1] for r in self.verbs('send')], ['t2'])
-        for seat in ('coordinator', 'coordinator-alt', 'discussion', 'worker-heavy'):
+        for seat in ('coordinator', 'coordinator-alt', 'discussion', 'research', 'worker-heavy'):
             self.watcher.forget('t8')
             self.change(seat=seat)
             if seat == 'worker-heavy':
@@ -293,6 +293,17 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
         self.watcher.receive(dict(seq=self.seq, terminals=[{**self.live, 'address':'t99'}]))
         await self.tick()
         self.assertEqual(len(self.verbs('get')), 1)
+
+    async def test_research_exit_and_error_do_not_notify(self):
+        self.change(seat='research')
+        for changes in (dict(state='finished', reason='exited', status=None),
+                        dict(state='live', status=dict(state='error'))):
+            with self.subTest(changes=changes):
+                self.watcher.forget('t8')
+                self.live.update(changes)
+                self.snapshot()
+                await self.tick()
+                self.assertFalse(self.requests)
 
     async def test_retry_reroutes_and_unblock_cancels_pending_send(self):
         self.watcher.notify_only = True

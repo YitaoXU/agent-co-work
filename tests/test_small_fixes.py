@@ -1,4 +1,5 @@
 """Board receipts and Codex startup update-menu regressions using fake hc."""
+import datetime as dt
 from unittest import TestCase, mock
 
 import test_cw
@@ -25,6 +26,7 @@ class SmallFixTests(TestCase):
 
     def test_board_uses_latest_non_receipt_in_both_sections(self):
         day = test_cw.DAY
+        age = f' | started {dt.date.today().isoformat()} (0d), updated 2026-12-02'
         receipts = [
             'REPORT (undelivered): done; x.md [receipt: 1]',
             'REPORT (delivered): legacy; old.md',
@@ -44,11 +46,11 @@ class SmallFixTests(TestCase):
             p.write_text(text)
         output = self.cw('status').stdout
         self.assertEqual(output.split('Needs coordinator:\n')[0].splitlines(), [
-            'Needs you:', f'- {day}/decision | wrap-up | 15:40 edited README',
+            'Needs you:', f'- {day}/decision | wrap-up | 15:40 edited README' + age,
         ])
         self.assertEqual(output.split('Running:\n')[1].split('Details:')[0].splitlines(), [
-            f'- {day}/only-receipts | running | -',
-            f'- {day}/running | running | 15:40 checked LOCK details',
+            f'- {day}/only-receipts | running | -' + age,
+            f'- {day}/running | running | 15:40 checked LOCK details' + age,
         ])
         self.assertIn(f'- {day}/decision | wrap-up | undelivered report', output)
         self.assertEqual(self.calls(), [])

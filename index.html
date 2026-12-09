@@ -119,9 +119,9 @@ footer { font-size: 13px; color: var(--muted); border-top: 1px solid var(--line)
     <div class="part"><span class="name">cowork/cw</span>
       <p data-l="en">One standard-library Python CLI for task records, approval gates, launches, reports, resource locks, handovers and consolidation.</p>
       <p data-l="zh">只用标准库的 Python CLI。负责任务记录、批准关卡、启动、汇报、资源锁、交接和整理。</p></div>
-    <div class="part"><span class="name">5 skills</span>
-      <p data-l="en"><code>cowork-worker</code> holds the rules every seat follows and <code>cowork</code> adds the coordinator rules; <code>cowork-init</code>, <code>cowork-seat</code>, <code>cowork-consolidate</code> and <code>cowork-away</code> cover install, seats and handover, consolidation, and away mode.</p>
-      <p data-l="zh"><code>cowork-worker</code> 是所有席位的规则，<code>cowork</code> 补充协调员规则；<code>cowork-init</code>、<code>cowork-seat</code>、<code>cowork-consolidate</code>、<code>cowork-away</code> 分别管安装、角色与交接、整理、离开模式。</p></div>
+    <div class="part"><span class="name">7 skills</span>
+      <p data-l="en"><code>cowork-worker</code> holds the rules every seat follows and <code>cowork</code> adds the coordinator rules; <code>cowork-init</code>, <code>cowork-seat</code>, <code>cowork-consolidate</code>, <code>cowork-away</code> and <code>cowork-research</code> cover install, seats and handover, consolidation, away mode, and the research seat.</p>
+      <p data-l="zh"><code>cowork-worker</code> 是所有席位的规则，<code>cowork</code> 补充协调员规则；<code>cowork-init</code>、<code>cowork-seat</code>、<code>cowork-consolidate</code>、<code>cowork-away</code>、<code>cowork-research</code> 分别管安装、角色与交接、整理、离开模式、研究席位。</p></div>
   </div>
 </section>
 
@@ -136,8 +136,7 @@ footer { font-size: 13px; color: var(--muted); border-top: 1px solid var(--line)
     <li><span data-l="en"><b>Install</b>: confirm the recommended seat table, file plan and kit SHA.</span><span data-l="zh"><b>安装</b>：确认协调员推荐的角色配置、文件计划和 kit 版本号。</span></li>
     <li><span data-l="en"><b>Daily work</b>: agree Direction and Plan, approve each Brief, decide escalated questions, read the Wrap-up summaries.</span><span data-l="zh"><b>日常</b>：定方向和计划，每个任务前批准 Brief，裁决上报的问题，看收尾摘要。</span></li>
     <li><span data-l="en"><b>Upgrade</b>: say “upgrade”; nothing applies until you confirm the plan and SHA.</span><span data-l="zh"><b>升级</b>：对协调员说“升级”，确认它给出的计划和版本号后才会应用。</span></li>
-    <li><span data-l="en"><b>Discuss</b>: ask for a discussion seat and talk with it in the tab it names.</span><span data-l="zh"><b>讨论</b>：让协调员开一个讨论席位，切到它告诉你的标签页直接聊。</span></li>
-    <li><span data-l="en"><b>Away</b>: say roughly how long you will be gone, answer its questions, say <b>go</b>; read the summary when you return.</span><span data-l="zh"><b>离开</b>：说大约离开多久，回答它的问题，说 <b>go</b>；回来后看摘要。</span></li>
+    <li><span data-l="en"><b>Modes</b>: <i>Normal</i> talks to the coordinator; <i>Research</i> (say “start research mode for &lt;project&gt;”) gives you a research seat tab to talk science and give Plan/Brief approvals in, which the coordinator records from the background; <i>Away</i> runs an approved queue, started from either mode (roughly how long, answer its questions, say <b>go</b>; read the summary on return). A discussion seat is a plain chat tab.</span><span data-l="zh"><b>模式</b>：<i>普通</i>与协调员对话；<i>研究</i>（说“为 &lt;project&gt; 开启研究模式”）给你一个研究席位标签页，在其中讨论科学问题并给出 Plan/Brief 批准，由后台的协调员记录；<i>离开</i>按已批准的队列运行，两种模式都可发起（说大约离开多久、回答问题、说 <b>go</b>，回来后看摘要）。讨论席位是纯聊天标签页。</span></li>
   </ol>
 </section>
 
@@ -155,6 +154,7 @@ footer { font-size: 13px; color: var(--muted); border-top: 1px solid var(--line)
       <tr><td><code>worker-light</code></td><td><span data-l="en">Specified single-module, mechanical or batch work</span><span data-l="zh">已经写清楚的单模块、机械性或批量工作</span></td></tr>
       <tr><td><code>worker-text</code></td><td><span data-l="en">Docs, translation and other non-coding text</span><span data-l="zh">文档、翻译等非代码文本工作</span></td></tr>
       <tr><td><code>auditor</code></td><td><span data-l="en">Fresh-session checks of high-risk changes, never by their author</span><span data-l="zh">用全新会话检查高风险改动，不能是作者本人</span></td></tr>
+      <tr><td><code>research</code></td><td><span data-l="en">Research mode: talks science with you, owns ideas and plan docs, tells the coordinator by report at three events</span><span data-l="zh">研究模式：和你讨论科学问题，拥有 ideas 与计划文档，仅在三个事件向协调员汇报</span></td></tr>
       <tr><td><code>discussion</code></td><td><span data-l="en">Talks with you directly in its own tab and hands conclusions to the coordinator</span><span data-l="zh">在单独标签页里直接和你讨论，结束时把结论交给协调员</span></td></tr>
     </tbody>
   </table></div>
@@ -218,8 +218,8 @@ footer { font-size: 13px; color: var(--muted); border-top: 1px solid var(--line)
       <tr><td><code>.scratch/ · .tmp/ · .worktrees/</code></td><td><span data-l="en">Host receipts, disposable scratch, isolated checkouts</span><span data-l="zh">本机回执、可丢弃的临时文件、隔离检出</span></td><td><span data-l="en">ignored</span><span data-l="zh">忽略</span></td></tr>
     </tbody>
   </table></div>
-  <p class="note" data-l="en">A Brief-named output path wins. The default project comes from the task, then its parent, else <code>_misc</code> (project names contain no underscore). Declare <code>cowork-outputs: &lt;template&gt;</code> outside the marked <code>AGENTS.md</code> block using <code>{project}</code>, <code>{yyyymmdd}</code>, <code>{task}</code>; e.g. <code>output/{yyyymmdd}/{task}/</code>. Use <code>_misc</code> only where the layout names no folder for project-less work. Launch prompts show the main-checkout default via <code>COWORK_ROOT</code>.</p>
-  <p class="note" data-l="zh">Brief 指定的输出路径优先。默认项目依次取任务、父任务的 project，否则用 <code>_misc</code>（项目名不含下划线）。可在 <code>AGENTS.md</code> 标记区块外写 <code>cowork-outputs: &lt;template&gt;</code>，使用 <code>{project}</code>、<code>{yyyymmdd}</code>、<code>{task}</code>，例如 <code>output/{yyyymmdd}/{task}/</code>；仅当布局未另行指定无项目任务的目录时使用 <code>_misc</code>。启动提示通过 <code>COWORK_ROOT</code> 显示主 checkout 默认路径。</p>
+  <p class="note" data-l="en">A Brief-named output path wins; <code>cowork-outputs: &lt;template&gt;</code> in <code>AGENTS.md</code> overrides the default (details in the <a href="https://github.com/YitaoXU/agent-co-work/blob/main/guide/reference.md#records-layout-and-git-workflow">reference</a>).</p>
+  <p class="note" data-l="zh">Brief 指定的输出路径优先；可在 <code>AGENTS.md</code> 中用 <code>cowork-outputs: &lt;template&gt;</code> 覆盖默认路径（详见<a href="https://github.com/YitaoXU/agent-co-work/blob/main/guide/reference.zh.md#记录布局与-git-工作流">参考</a>）。</p>
 </section>
 
 <section>
@@ -277,24 +277,6 @@ footer { font-size: 13px; color: var(--muted); border-top: 1px solid var(--line)
         <li>长的或跨任务的 Brief 使用编号计划文档，三位编号永不复用</li>
         <li>.gitignore 默认项改为 <code>/cowork/</code> 这类带锚点的写法，装进项目的技能目录不再被一起忽略</li>
       </ul>
-    </div>
-    <div class="rel">
-      <div class="tag"><span class="sha">2118127</span><span class="what">cw-fixes + away-mode</span></div>
-      <ul data-l="en">
-        <li>A task that switches to another CLI drops seat options meant for the old one</li>
-        <li><code>cw ack</code> marks reports as read and keeps the original receipts</li>
-        <li>New away-mode skill <code>cowork-away</code></li>
-      </ul>
-      <ul data-l="zh">
-        <li>单个任务换用另一个 CLI 时，自动去掉角色上只适用于原 CLI 的参数</li>
-        <li>新增 <code>cw ack</code>：标记已读的汇报，同时保留原始回执</li>
-        <li>新增离开模式技能 <code>cowork-away</code></li>
-      </ul>
-    </div>
-    <div class="rel">
-      <div class="tag"><span class="sha">368d2f7</span><span class="what">kit-readme2</span></div>
-      <ul data-l="en"><li>README rewritten in English and Chinese</li></ul>
-      <ul data-l="zh"><li>README 中英文版重写</li></ul>
     </div>
     <p class="older"><a href="https://github.com/YitaoXU/agent-co-work/commits/main">
       <span data-l="en">All releases on GitHub</span><span data-l="zh">GitHub 上的全部版本</span></a></p>

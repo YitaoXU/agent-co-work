@@ -7,6 +7,24 @@ from . import coords, core, git, seats
 from . import records as task_records
 
 
+def task_age(path, text, values):
+    """Suffix for open tasks/steps, using local calendar dates for age and mtime."""
+    if values['status'] == 'closed' or values['kind'] not in ('task', 'step'):
+        return ''
+    started = dt.datetime.strptime(path.parent.name, '%Y%m%d').date()
+    dates = []
+    for title in ('State', 'Receipts'):
+        for line in task_records.section(text, title).splitlines():
+            match = re.match(r'^\s*(?:-\s+)?(\d{4}-\d{2}-\d{2}|\d{8})(?=[T\s:]|$)', line)
+            if match:
+                try:
+                    dates.append(dt.datetime.strptime(match[1].replace('-', ''), '%Y%m%d').date())
+                except ValueError:
+                    pass
+    updated = max(dates) if dates else dt.date.fromtimestamp(path.stat().st_mtime)
+    return f' | started {started.isoformat()} ({(dt.date.today() - started).days}d), updated {updated.isoformat()}'
+
+
 def new_project(root, name):
     if name == '_misc':
         raise core.CWError('Project name _misc is reserved.')
@@ -74,15 +92,15 @@ def project_index(root, project, entries):
                f' | {values["status"]} | {values["terminal"]}')
         if values['kind'] == 'step':
             row += f' | parent: {values.get("parent", "-")}'
-        days.setdefault(path.parent.name, []).append((values, row))
+        days.setdefault(path.parent.name, []).append((values, row, task_age(path, text, values)))
     navigation = '[Collaboration overview](../../README.md)'
     if project != '_misc':
         navigation = '[Project README](README.md) | ' + navigation
     active = []
     dated = []
     for day, records in days.items():
-        active.extend(index_day_rows([(v, row) for v, row in records if v['status'] != 'closed']))
-        dated.append('### ' + day + '\n\n' + '\n'.join(index_day_rows(records)))
+        active.extend(index_day_rows([(v, row + age) for v, row, age in records if v['status'] != 'closed']))
+        dated.append('### ' + day + '\n\n' + '\n'.join(index_day_rows([(v, row) for v, row, _ in records])))
     return core.render('project-index.md', project=project, navigation=navigation,
                   active='\n'.join(active) or '- None.', dates='\n\n'.join(reversed(dated)) or '- None.')
 
@@ -102,7 +120,8 @@ def overview(root, address=None, extra=None):
     entries = [(p, core.read(p)) for p in task_records.task_paths(root)]
     if extra:
         entries.append(extra)
-    records = {p: task_records.header(text, p)[0] for p, text in entries}
+    texts = dict(entries)
+    records = {p: task_records.header(text, p)[0] for p, text in texts.items()}
     counts = {}
     for p, v in records.items():
         if v['kind'] == 'step' and v.get('parent', '-') != '-':
@@ -117,9 +136,9 @@ def overview(root, address=None, extra=None):
         if v['kind'] == 'task':
             count = counts.get(p, 0)
             row += f' | {count} step' + ('' if count == 1 else 's')
-        if v['status'] != 'closed':
-            groups.setdefault((v['project'], v['line']), []).append(row)
         day = dt.datetime.strptime(task_records.task_identity(root, p).split('/')[0], '%Y%m%d').date()
+        if v['status'] != 'closed':
+            groups.setdefault((v['project'], v['line']), []).append(row + task_age(p, texts[p], v))
         if v['status'] == 'closed' and cutoff <= day <= dt.date.today():
             recent.append((day, row))
     address = address if address is not None else core.read(core.inside(root, 'cowork/coordinator.addr')).strip()
@@ -215,7 +234,7 @@ def lint(root):
         if len(locations) > 1:
             warnings.append(', '.join(locations) + f': Duplicate: {line}')
     for base in ('.agents/skills', 'skills'):
-        for skill, cap in (('cowork-worker', 4096), ('cowork', 10240)):
+        for skill, cap in (('cowork-worker', 4096), ('cowork', 10240), ('cowork-research', 2048)):
             rel = f'{base}/{skill}/SKILL.md'
             path = core.inside(root, rel)
             if path.is_file():

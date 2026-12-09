@@ -242,7 +242,7 @@ class RuleTests(unittest.TestCase):
         self.cw('index')
         text = (self.root / 'cowork/README.md').read_text()
         self.assertIn('65 steps', text)
-        self.assertIn('1 step\n', text)
+        self.assertIn(' | 1 step | started 2000-01-01 (', text)
         self.assertIn('[coordinator]', text)
         self.assertNotIn('step-0.md', text)
         self.assertNotIn('standalone.md', text)

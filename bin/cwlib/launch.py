@@ -209,7 +209,10 @@ def start(root, args):
     info = herdr.terminal(herdr.hc('get', caller, '--json', deadline=deadline)) if caller else {}
     name = coords.choose_name(root, values['task'], live)
     cwd = records.task_cwd(root, values)
-    prompt = core.render('discuss-prompt.txt' if values['seat'] == 'discussion' else 'start-prompt.txt', seat=values['seat'], task=values['task'], name=name, taskfile=p,
+    template = 'start-prompt.txt'
+    if values['seat'] in core.CHAT_SEATS:
+        template = 'discuss-prompt.txt' if values['seat'] == 'discussion' else 'research-prompt.txt'
+    prompt = core.render(template, seat=values['seat'], task=values['task'], name=name, taskfile=p,
                     worktree=cwd,
                     outputs=records.default_outputs(root, p, values)).strip()
     commands = launch_plan(root, p, values, seat, name, prompt, info)

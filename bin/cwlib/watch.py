@@ -306,7 +306,7 @@ class WatchEvents:
                 _, text, values = task_records.load_task(self.root, path)
                 seat = values['seat']
                 if (task_records.task_terminal(values) not in (tid, name) or values['status'] == 'closed'
-                        or seat in (*core.COORDINATOR_SEATS, 'discussion')):
+                        or seat in (*core.COORDINATOR_SEATS, *core.CHAT_SEATS)):
                     return
                 if reason != 'blocked' and (values['status'] != 'running' or task_records.unresolved_reports(text, unread=True)):
                     return
