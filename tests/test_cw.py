@@ -715,7 +715,7 @@ class CWTests(unittest.TestCase):
         self.install()
         table = self.root / 'cowork/seats.tsv'
         fresh = table.read_text()
-        self.assertIn('research\tclaude\tclaude-sonnet-5-5\thigh\tlong\n', fresh)
+        self.assertIn('research\tclaude\tclaude-opus-5-5\thigh\tlong\n', fresh)
         legacy = ''.join(line for line in fresh.splitlines(keepends=True)
                          if not line.startswith('research\t'))
         table.write_text(legacy)
@@ -730,7 +730,7 @@ class CWTests(unittest.TestCase):
                 launch = self.cw('start', task, '--print', script=script).stdout
                 command = first_command(launch)
                 self.assertIn('--no-parent', command)
-                self.assertIn('claude-sonnet-5-5', command)
+                self.assertIn('claude-opus-5-5', command)
                 prompt = command[-1]
                 for text in ('You are seat research on task research', str(task),
                              'load skill cowork-worker then cowork-research',
@@ -2676,7 +2676,7 @@ sys.exit(99)
 
     def test_lint_checks_skill_byte_budgets_for_installs_and_kit(self):
         self.install()
-        budgets = (('cowork-worker', 4096), ('cowork', 10240), ('cowork-research', 2048))
+        budgets = (('cowork-worker', 4096), ('cowork', 10240), ('cowork-research', 2560))
         installed = self.root / 'cowork/cw'
         for script, source_skills in ((CW, False), (installed, False), (CW, True), (installed, True)):
             with self.subTest(script=script, source_skills=source_skills):

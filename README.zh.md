@@ -106,7 +106,7 @@ git clone https://github.com/YitaoXU/agent-co-work.git ~/.agent-co-work
 | `worker-text` | 文档、翻译等非代码文本工作 | `codex gpt-6.1-sol max long` | `agy gemini-4-neon-xhigh xhigh long` | `agy gemini-4-neon-xhigh xhigh long` |
 | `auditor` | 全新会话检查高风险改动 | `codex gpt-6.2-astra xhigh long` | `codex gpt-6.2-astra xhigh long` | `codex gpt-6.2-astra xhigh long` |
 | `discussion` | 在独立标签页中直接与你讨论 | `codex gpt-6.2-astra xhigh long` | `agy gemini-4-carbon-high high long` | `claude claude-opus-5-5 high long` |
-| `research` | 研究模式：与你讨论科学问题，拥有 ideas 与计划文档 | 同 `discussion` | 同 `discussion` | `claude claude-sonnet-5-5 high long` |
+| `research` | 研究模式：与你讨论科学问题，拥有 ideas 与计划文档 | 同 `discussion` | 同 `discussion` | `claude claude-opus-5-5 high long` |
 
 <p align="center"><img src="guide/seats.zh.svg" alt="agent-co-work 详细席位协作图：展示你、协调员（含交接）、顾问、执行者（重型、轻量、文本）、审计员与按需 discussion 讨论席的协作与风险分档审查" width="100%"></p>
 
@@ -117,7 +117,7 @@ git clone https://github.com/YitaoXU/agent-co-work.git ~/.agent-co-work
 三种工作方式；告诉协调员即可切换。
 
 - **普通模式：** 与协调员对话，由它规划、派工并汇报（见上方流程）。
-- **研究模式：** 面向研究型项目。让协调员“开启研究模式”：它创建研究席位、告知标签页名称，然后留在后台。你在该标签页与研究席位讨论科学问题；它拥有 `ideas` 和计划文档，直接阅读证据，并仅在三个事件用 `cw report` 通知协调员（计划新增 Decisions 条目、计划达到 `ready-for-brief`、最终 readout）。计划的 Decisions 只记科学与设计；你把 Plan/Brief 批准交给研究席位，由协调员记录（协调员需要你做的每项决定，包括失败与预算，都经研究席位转达，仅在没有在线研究席位时才直接联系你）。普通项目只需协调员。详见 [cowork-research 技能](skills/cowork-research/SKILL.md)。
+- **研究模式：** 面向研究型项目。让协调员“开启研究模式”：它创建研究席位、告知标签页名称，然后留在后台。你在该标签页与研究席位讨论科学问题；它拥有 `ideas` 和计划文档，直接阅读证据，并仅在三个事件用 `cw report` 通知协调员（计划新增 Decisions 条目、计划达到 `ready-for-brief`、最终 readout）。计划的 Decisions 只记科学与设计；你把 Plan/Brief 批准交给研究席位，由协调员记录（协调员需要你做的每项决定，包括失败与预算，都经研究席位用你的语言如实转达并逐字带回你的回答，仅在没有在线研究席位时才直接联系你）。两个席位都可交接：新协调员会告知在线的研究席位，后者重发未送达的报告；研究席位接近上下文上限时交给接任的研究席位，后者在新标签页向你问好。研究模式下协调员席位在下次交接时换用较轻的配置（由你选择 Neon，仅在装有 agy 时提供，或 Sonnet），结束该模式时恢复。普通项目只需协调员。详见 [cowork-research 技能](skills/cowork-research/SKILL.md)。
 - **离开模式：** 离开期间按你预先批准的队列推进（[cowork-away 技能](skills/cowork-away/SKILL.md)）。两种模式都可发起；在研究模式下，由研究席位把你的请求和你的 **go** 原话转给协调员。
   - **离开前：** 告诉协调员大致离开时间并一次性回答全部问题。协调员准备带完整 Brief 的任务队列、预设答案、按名称预先授权的操作与资源上限；你说一个 **go** 即可批准整个计划及其中的全部 Brief。
   - **离开期间：** 走同一套普通任务流程（派工、审查、审计、收尾），只是批准来自你事先批准的计划，而非实时提示。不再向你提问：预设答案自动执行并记入日志；遇到未预见的重大问题或未预先授权的高风险操作，只挂起受影响的单个任务，其余独立任务继续推进。定时检查照常运行，到预计返回时间时只收尾当前步骤，不再启动新任务。

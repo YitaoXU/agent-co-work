@@ -234,7 +234,7 @@ def lint(root):
         if len(locations) > 1:
             warnings.append(', '.join(locations) + f': Duplicate: {line}')
     for base in ('.agents/skills', 'skills'):
-        for skill, cap in (('cowork-worker', 4096), ('cowork', 10240), ('cowork-research', 2048)):
+        for skill, cap in (('cowork-worker', 4096), ('cowork', 10240), ('cowork-research', 2560)):
             rel = f'{base}/{skill}/SKILL.md'
             path = core.inside(root, rel)
             if path.is_file():

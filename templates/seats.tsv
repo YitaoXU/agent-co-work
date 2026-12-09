@@ -8,4 +8,4 @@ worker-light	codex	gpt-6.1-sol	max	long
 worker-text	agy	gemini-4-neon-xhigh	xhigh	long
 auditor	codex	gpt-6.2-astra	xhigh	long
 discussion	claude	claude-opus-5-5	high	long
-research	claude	claude-sonnet-5-5	high	long
+research	claude	claude-opus-5-5	high	long
