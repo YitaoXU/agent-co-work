@@ -203,12 +203,12 @@ def init(root, args):
     if matches or core.END in old:
         if len(matches) != 1 or old.count(core.END) != 1 or old.index(core.END) < matches[0].end():
             raise core.CWError('Malformed or duplicate agent-co-work markers in AGENTS.md.')
-        a, b = matches[0].end(), old.index(core.END)
+        a, b = matches[0].start(), old.index(core.END)
         if args.upgrade:
             date_match = re.search(r'started (\d{4}-\d{2}-\d{2})', old[a:b])
             if date_match:
                 block = core.render('agents-block.md', date=date_match[1]).rstrip('\n')
-            replacement = block[block.index('\n'):block.index(core.END)]
+            replacement = block[:block.index(core.END)]
             new = old[:a] + replacement + old[b:]
         else:
             new = old

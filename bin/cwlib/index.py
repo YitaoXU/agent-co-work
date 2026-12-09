@@ -214,6 +214,14 @@ def lint(root):
     for line, locations in duplicates.items():
         if len(locations) > 1:
             warnings.append(', '.join(locations) + f': Duplicate: {line}')
+    for base in ('.agents/skills', 'skills'):
+        for skill, cap in (('cowork-worker', 4096), ('cowork', 10240)):
+            rel = f'{base}/{skill}/SKILL.md'
+            path = core.inside(root, rel)
+            if path.is_file():
+                size = path.stat().st_size
+                if size > cap:
+                    warnings.append(f'{rel}: {size} bytes (guideline {cap})')
     for violation in violations:
         print(violation)
     for warning in warnings:

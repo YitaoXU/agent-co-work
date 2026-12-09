@@ -17,7 +17,7 @@
 
 一套可移植的 human-in-the-loop 多智能体协作套件：每个关键决策由你把关，其余工作交给同一项目上的多个 agent CLI（`claude`、`codex`、`agy`）协同完成；运行于 macOS 或 Linux，依赖 [Herdr](https://herdr.dev/download/)（`hc`）、Python 3.9+ 和 `git`。
 
-每个 agent 作为命名席位运行在持久的 Herdr 标签页中，状态存为纯文本文件（`cowork/` 记录、`output/` 证据），由单个纯标准库 Python CLI（`cowork/cw`）按 [cowork 技能](skills/cowork/SKILL.md#task-loop) 把关。任意席位都可用任意受支持的 CLI，单 CLI 配置同样可用。
+每个 agent 作为命名席位运行在持久的 Herdr 标签页中，状态存为纯文本文件（`cowork/` 记录、`output/` 证据），由单个纯标准库 Python CLI（`cowork/cw`）按 kit 技能把关（worker 用 [cowork-worker](skills/cowork-worker/SKILL.md)，协调员另加 [cowork](skills/cowork/SKILL.md#task-loop)）。任意席位都可用任意受支持的 CLI，单 CLI 配置同样可用。
 
 **你的角色：** 确定 Direction，批准 Plan 与每个 Brief，裁决重大问题和 Wrap-up，并对高风险操作（删除、移动数据、破坏性 Git、未授权发布或关闭协调员终端）给出同意。Agent 负责起草、派工、执行、审查、记录与交接 - 执行者和审计员从不暂存或提交。
 
@@ -188,7 +188,7 @@ git clone https://github.com/YitaoXU/agent-co-work.git ~/.agent-co-work
 
 ### 运行流程
 
-`cw start` 检查任务及父任务的批准关卡；`cw new --worktree` 创建 `.worktrees/<task>` 和任务分支，通过 `COWORK_ROOT` 将记录保留在主检出中；详见技能中的 [审查与 Git 规则](skills/cowork/SKILL.md#escalation-and-review)。
+`cw start` 检查任务及父任务的批准关卡；`cw new --worktree` 创建 `.worktrees/<task>` 和任务分支，通过 `COWORK_ROOT` 将记录保留在主检出中；详见技能中的 [审查与 Git 规则](skills/cowork/SKILL.md#escalation-and-review) 及 [席位 Git 规则](skills/cowork-worker/SKILL.md#git-and-code)。
 
 保留一条主干，其他分支只用于短期步骤。协调员派工前检查 Git 状态，每个验收通过的步骤按明确路径提交，核对暂存路径列表，提交信息默认以 `<task>: ` 开头，项目 AGENTS.md 可指定其他约定。发布只走项目 Decisions 或 AGENTS.md 授权的远端/分支或发布工具；其他路径、强制推送和历史改写需要你批准。本地检出中，各席位只在项目根目录或分配的 `.worktrees/<task>` 工作，不使用 agent 应用创建的 worktree 或临时检出；项目可以另行约定远程审阅树位置。审阅和发布副本优先用 `git archive` 导出。任务 worktree 分支在同一步骤内合并，并移除 worktree 和分支，完成后才能结项。Wrap-up 记录移除情况或每项保留理由；Handover 列出未提交路径及其所属任务。
 

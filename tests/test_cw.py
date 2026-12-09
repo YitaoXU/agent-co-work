@@ -321,11 +321,14 @@ class CWTests(unittest.TestCase):
         self.assertTrue((self.root / 'CLAUDE.md').read_text().startswith('Existing Claude rules\n'))
         self.assertIn('advisor\tclaude\ttest\thigh\tshort', self.cw('seats').stdout)
         self.assertEqual((self.root / 'cowork/coordinator.addr').read_text(), '* - -\n')
-        skills = {'cowork', 'cowork-init', 'cowork-seat', 'cowork-consolidate', 'cowork-away'}
+        skills = {'cowork', 'cowork-worker', 'cowork-init', 'cowork-seat', 'cowork-consolidate', 'cowork-away'}
         for base in ('.agents/skills', '.claude/skills'):
             self.assertEqual({p.parent.name for p in (self.root / base).glob('*/SKILL.md')}, skills)
             self.assertEqual((self.root / base / 'cowork-away/SKILL.md').read_bytes(),
                              (REPO / 'skills/cowork-away/SKILL.md').read_bytes())
+            self.assertEqual((self.root / base / 'cowork-worker/SKILL.md').read_bytes(),
+                             (REPO / 'skills/cowork-worker/SKILL.md').read_bytes())
+        self.assertIn('<!-- agent-co-work:begin v2 -->', (self.root / 'AGENTS.md').read_text())
         before = self.snapshot()
         rerun = self.cw('init', '--apply').stdout
         self.assertIn('Seat table (installed; unchanged):', rerun)
@@ -551,6 +554,29 @@ class CWTests(unittest.TestCase):
         self.assertEqual(agents.stat().st_mode & 0o777, 0o640)
         self.assertEqual(outside.stat().st_mode & 0o777, 0o640)
 
+    def test_upgrade_replaces_v1_marker_and_preserves_surrounding_bytes(self):
+        self.install()
+        agents = self.root / 'AGENTS.md'
+        prefix, suffix = b'Project rules\r\n\r\n', b'\r\nRetained project text\r\n'
+        legacy = (prefix + b'<!-- agent-co-work:begin v1 -->\r\n'
+                  b'## Multi-agent collaboration (cowork, started 2001-02-03)\r\n'
+                  b'Old seat rules\r\n<!-- agent-co-work:end -->' + suffix)
+        agents.write_bytes(legacy)
+        before = self.snapshot()
+        self.cw('init', '--apply')
+        self.assertEqual(before, self.snapshot())
+        plan = self.cw('init', '--upgrade').stdout
+        self.assertIn('AGENTS.md: replace', plan)
+        self.assertEqual(before, self.snapshot())
+        self.cw('init', '--upgrade', '--apply')
+        block = (REPO / 'templates/agents-block.md').read_text().format(date='2001-02-03').rstrip('\n')
+        self.assertEqual(agents.read_bytes(), prefix + block.encode('utf-8') + suffix)
+        self.assertIn('<!-- agent-co-work:begin v2 -->', agents.read_text())
+        self.assertNotIn('<!-- agent-co-work:begin v1 -->', agents.read_text())
+        after = self.snapshot()
+        self.assertIn('nothing to do', self.cw('init', '--upgrade', '--apply').stdout)
+        self.assertEqual(after, self.snapshot())
+
     def test_upgrade_only_owned_content_and_existing_pointer(self):
         (self.root / 'CLAUDE.md').write_text('Keep this\n@AGENTS.md\nAnd this\n')
         self.install()
@@ -562,6 +588,7 @@ class CWTests(unittest.TestCase):
         (self.root / '.agents/skills/cowork/SKILL.md').write_text('old skill\n')
         for base in ('.agents/skills', '.claude/skills'):
             (self.root / base / 'cowork-away/SKILL.md').unlink()
+            (self.root / base / 'cowork-worker/SKILL.md').unlink()
         (self.root / 'cowork/cw').write_text('old script\n')
         (self.root / 'cowork/kit-version').write_text('old-kit -\n')
         before = self.snapshot()
@@ -573,13 +600,15 @@ class CWTests(unittest.TestCase):
         self.assertIn('Seat table (installed; unchanged):', applied)
         self.assertNotIn('confirm with the user', applied)
         self.assertEqual(agents.read_text(), 'before\n' + original + 'after\n')
-        allowed = {'AGENTS.md', 'cowork/cw', 'cowork/kit-version'} | {f'{base}/{s}/SKILL.md' for base in ('.agents/skills', '.claude/skills') for s in ('cowork', 'cowork-init', 'cowork-seat', 'cowork-consolidate', 'cowork-away')}
+        allowed = {'AGENTS.md', 'cowork/cw', 'cowork/kit-version'} | {f'{base}/{s}/SKILL.md' for base in ('.agents/skills', '.claude/skills') for s in ('cowork', 'cowork-worker', 'cowork-init', 'cowork-seat', 'cowork-consolidate', 'cowork-away')}
         after = self.snapshot()
         for path in before.keys() - allowed:
             self.assertEqual(before[path], after[path], path)
         for base in ('.agents/skills', '.claude/skills'):
             self.assertEqual((self.root / base / 'cowork-away/SKILL.md').read_bytes(),
                              (REPO / 'skills/cowork-away/SKILL.md').read_bytes())
+            self.assertEqual((self.root / base / 'cowork-worker/SKILL.md').read_bytes(),
+                             (REPO / 'skills/cowork-worker/SKILL.md').read_bytes())
         self.assertTrue(os.access(self.root / 'cowork/cw', os.X_OK))
 
     def test_fresh_ignore_anchors_leave_installed_skills_visible_to_git(self):
@@ -662,7 +691,9 @@ class CWTests(unittest.TestCase):
         task = self.root / f'cowork/projects/_misc/{DAY}/discussion.md'
         before = self.snapshot()
         launch = self.cw('start', task, '--print', script=installed).stdout
-        for text in ('Greet the user and wait', 'Only when the user ends', 'open questions', str(task)):
+        for text in ('Greet the user and wait', 'Only when the user ends', 'open questions', str(task),
+                     'load skill cowork-worker (skill tool if present, else read .agents/skills/cowork-worker/SKILL.md)',
+                     '(skill cowork-worker, Reports and stops)'):
             self.assertIn(text, launch)
         self.assertEqual(before, self.snapshot())
         self.assertIn('read', launch.lower())
@@ -1037,7 +1068,7 @@ class CWTests(unittest.TestCase):
                             self.assertNotIn('hc keys', preview)
                             self.assertNotIn('Reply with the single word', preview)
                         self.assertNotIn('hc send ' + name + " '/rename", preview)
-                        self.assertIn('Load skill cowork (skill tool if present, else read .agents/skills/cowork/SKILL.md)', calls[-1][2])
+                        self.assertIn('Load skill cowork-worker (skill tool if present, else read .agents/skills/cowork-worker/SKILL.md)', calls[-1][2])
                     elif agent == 'claude':
                         self.assertEqual(payload[4:11], ['claude', '-n', name, '--model', 'test-model', '--effort', 'high'])
                     self.assertIn(f'terminal: {name} (t42)', p.read_text())
@@ -2338,6 +2369,18 @@ sys.exit(cli.main(entry=entry))
         self.assertEqual(before, self.snapshot())
         self.assertEqual(self.calls(), [])
 
+    def test_handover_and_adopt_prompts_load_coordinator_skill(self):
+        self.install()
+        script = ("from cwlib import core\n"
+                  "for name in ('handover-prompt.txt', 'adopt-prompt.txt'):\n"
+                  "    print(core.asset('templates/' + name))\n")
+        result = subprocess.run([sys.executable, '-c', script], cwd=self.root / 'cowork',
+                                env=self.env, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        pointer = 'Load skill cowork (skill tool if present, else read .agents/skills/cowork/SKILL.md)'
+        self.assertEqual(result.stdout.count(pointer), 2)
+        self.assertNotIn('Load skill cowork-worker', result.stdout)
+
     def test_handover_context_tokens_and_return(self):
         self.install(live=True)
         for reason, seat, agent in (('context', 'coordinator', 'claude'), ('tokens', 'coordinator', 'agy'), ('tokens', 'coordinator-alt', 'claude')):
@@ -2353,6 +2396,7 @@ sys.exit(cli.main(entry=entry))
                 self.assertIn('herdr.space=space-a', launch)
                 self.assertIn(agent, launch)
                 prompt = launch[-1] if agent == 'claude' else [c[2] for c in self.calls() if c[0] == 'send'][-1]
+                self.assertIn('Load skill cowork (skill tool if present, else read .agents/skills/cowork/SKILL.md)', prompt)
                 self.assertIn('handover --accept', prompt)
                 self.assertNotIn('hc send', prompt)
                 self.assertNotIn('cw report', prompt)
@@ -2505,7 +2549,7 @@ sys.exit(cli.main(entry=entry))
         # are longer than forty characters; only actual repeated prose counts.
         literal = next(line for line in (REPO / 'templates/agents-block.md').read_text().splitlines() if len(line) > 40)
         for task in (p, q):
-            self.assertIn('## Wrap-up\n- Branches and worktrees: -\n', task.read_text())
+            self.assertIn('## Wrap-up\n- Branches and worktrees: -', task.read_text())
             task.write_text(task.read_text() + literal + '\n' + template + '\n')
         output = self.cw('lint').stdout
         self.assertNotIn('Duplicate: status:', output)
@@ -2590,6 +2634,34 @@ sys.exit(99)
         self.assertIn('Validation OK; 6 over guideline.', output)
         for finding in ('Goal has 4', 'State has 11', 'Handover has 21', 'guideline 60', 'guideline 40', 'Duplicate:'):
             self.assertIn(finding, output)
+
+    def test_lint_checks_skill_byte_budgets_for_installs_and_kit(self):
+        self.install()
+        budgets = (('cowork-worker', 4096), ('cowork', 10240))
+        installed = self.root / 'cowork/cw'
+        for script, source_skills in ((CW, False), (installed, False), (CW, True), (installed, True)):
+            with self.subTest(script=script, source_skills=source_skills):
+                bases = ('.agents/skills', 'skills') if source_skills else ('.agents/skills',)
+                for base in (*bases, '.claude/skills'):
+                    for skill, cap in budgets:
+                        path = self.root / base / skill / 'SKILL.md'
+                        path.parent.mkdir(parents=True, exist_ok=True)
+                        path.write_bytes(('é' * (cap // 2)).encode('utf-8'))
+                self.assertIn('Caps OK.', self.cw('lint', script=script).stdout)
+                for base in (*bases, '.claude/skills'):
+                    for skill, cap in budgets:
+                        path = self.root / base / skill / 'SKILL.md'
+                        path.write_bytes(path.read_bytes() + b'x')
+                before = self.snapshot()
+                output = self.cw('lint', script=script).stdout
+                self.assertEqual(before, self.snapshot())
+                self.assertIn(f'Validation OK; {2 * len(bases)} over guideline.', output)
+                for base in bases:
+                    for skill, cap in budgets:
+                        self.assertIn(f'over guideline: {base}/{skill}/SKILL.md: {cap + 1} bytes (guideline {cap})', output)
+                self.assertNotIn('over guideline: .claude/skills/', output)
+                if 'skills' not in bases:
+                    self.assertNotIn('over guideline: skills/', output)
 
     def test_lint_excludes_closed_task_length_advisories(self):
         self.install()

@@ -95,7 +95,18 @@ def resource_lock(root, args):
         outcomes = []
         def record(destination, outcome, detail=''):
             outcomes.append(f'{destination}: {outcome}' + (f' ({" ".join(detail.split())})' if detail else ''))
-        if successor != '-':
+        if args.action == 'expect':
+            # An estimate wakes only its consumer: the live successor, else the coordinator.
+            tid, live, reason = report.target_terminal(root, sender, successor) if successor != '-' else ('-', False, '')
+            if not live and successor != '-':
+                message += f' [Next {successor} not notified: {reason}; coordinator only.]'
+            destination = f'{successor} ({tid})' if live else 'coordinator'
+            delivered, detail = report.send_report(tid if live else address[0] if address else '-', message)
+            record(destination, 'delivered' if delivered else 'undelivered', detail)
+            result = 0 if delivered else 1
+            if not delivered:
+                print(f'Relay to {destination}: {message}')
+        elif successor != '-':
             result = report.report_to(root, sender, successor, text, message, address, recorder=record)
         else:
             delivered, detail = report.send_report(address[0] if address else '-', message)

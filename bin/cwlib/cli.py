@@ -96,6 +96,7 @@ def parser():
     q = command('report', 'Send a conclusion; path to the coordinator')
     q.add_argument('text')
     q.add_argument('--to', help='Also report to a task terminal; copy the coordinator')
+    q.add_argument('--fyi', action='store_true', help='Send nothing; the next plain report carries it')
     q = command('ack', 'Acknowledge unresolved reports after reading a task State (coordinator only)')
     q.add_argument('taskfile')
     q = command('handover', 'Inspect coordinator context, launch a successor, accept, or adopt its rows')

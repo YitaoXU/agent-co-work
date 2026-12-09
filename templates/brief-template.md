@@ -8,7 +8,7 @@ State the question this answers or the deliverable it produces, and why it matte
 
 ## Inputs
 
-List exact paths, existing entry points, commits, and budgets; leave nothing the agent has to search for.
+List exact paths, existing entry points, commits, and budgets; leave nothing the agent has to search for. Read a doc's summary or TOC first and open sections only on demand.
 
 ## Steps
 

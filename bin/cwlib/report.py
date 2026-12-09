@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import sys
 import time
 
@@ -67,13 +68,28 @@ def report(root, args):
     p, text, values = records.load_task(root, coords.own_task(root))
     if '\n' in args.text or '\r' in args.text or ';' not in args.text:
         raise core.CWError('Report must be one line: <conclusion>; <path>')
+    if re.search(r' \[fyi<=\d+\]$', args.text):
+        raise core.CWError('Report text must not end in a [fyi<=N] carry marker.')
+    if getattr(args, 'fyi', False):
+        if args.to:
+            raise core.CWError('--fyi reports go to the coordinator only; drop --to.')
+        records.update_task(root, p, lambda current: records.receipt_append(current, f'REPORT (fyi): {args.text}', 'fyi'))
+        print('FYI recorded; the next plain report carries it.')
+        return 0
     message = f'[{values["task"]}] {args.text}'
     address = coords.coordinator_address(root, p)
     if args.to:
         return report_to(root, p, args.to, args.text, message, address, deadline=deadline)
+    fyi = records.pending_fyi(text)
+    marker = ''
+    if fyi:
+        shown = [payload.rsplit(';', 1)[0].strip() for _, payload in fyi[:3]]
+        rest = ' ...; rest in Receipts' if len(fyi) > 3 else ''
+        message += f' (+{len(fyi)} FYI: {" | ".join(shown)}{rest})'
+        marker = f' [fyi<={fyi[-1][0]}]'
     delivered, detail = retry_report(address[0] if address else '-', message, args.text, deadline)
     if delivered:
-        records.update_task(root, p, lambda current: records.receipt_append(current, f'REPORT (delivered): {args.text}', 'delivered'))
+        records.update_task(root, p, lambda current: records.receipt_append(current, f'REPORT (delivered): {args.text}{marker}', 'delivered'))
         print('Report delivered.')
         return 0
     print(detail, file=sys.stderr)
@@ -82,27 +98,30 @@ def report(root, args):
     return 1
 
 
-def report_to(root, sender, target, text, message, address, recorder=None, deadline=None):
-    def send(destination):
-        return (send_report(destination, message) if deadline is None
-                else retry_report(destination, message, text, deadline))
+def target_terminal(root, sender, target, deadline=None):
+    """Return (terminal, live, reason-if-not-live) for a task named from the sender."""
     path = records.resolve_task(root, sender, target)
     tid, reason = '-', 'task record not found'
     if path:
         tid = records.task_terminal(records.load_task(root, path)[2])
         reason = 'no terminal assigned'
-    live = bool(os.environ.get('HC_TERMINAL_ID'))
-    target_live = False
-    if tid != '-':
-        reason = 'Herdr unavailable'
-        if live:
-            try:
-                info = herdr.terminal(herdr.hc('get', tid, '--json',
-                                   deadline=min(deadline, time.monotonic() + 60) if deadline is not None else None))
-                target_live = info.get('state') == 'live'
-                reason = f'terminal {tid} is not live'
-            except core.CWError as exc:
-                reason = f'terminal {tid} unavailable: {exc}'
+    if tid == '-':
+        return tid, False, reason
+    if not os.environ.get('HC_TERMINAL_ID'):
+        return tid, False, 'Herdr unavailable'
+    try:
+        info = herdr.terminal(herdr.hc('get', tid, '--json',
+                           deadline=min(deadline, time.monotonic() + 60) if deadline is not None else None))
+        return tid, info.get('state') == 'live', f'terminal {tid} is not live'
+    except core.CWError as exc:
+        return tid, False, f'terminal {tid} unavailable: {exc}'
+
+
+def report_to(root, sender, target, text, message, address, recorder=None, deadline=None):
+    def send(destination):
+        return (send_report(destination, message) if deadline is None
+                else retry_report(destination, message, text, deadline))
+    tid, target_live, reason = target_terminal(root, sender, target, deadline)
     coordinator = address[0] if address else '-'
     results = []
     outcomes = []

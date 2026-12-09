@@ -253,7 +253,7 @@ class V3Tests(unittest.TestCase):
         self.assertEqual(lock.read_text().strip().split('\t')[3], self.identity(peer))
         self.clear_calls()
         result = self.lock('expect', 'gpu', 'tomorrow', task=owner, live=True)
-        self.assertEqual([c[1] for c in self.calls() if c[0] == 'send'], ['t7', 't1'])
+        self.assertEqual([c[1] for c in self.calls() if c[0] == 'send'], ['t7'])  # live successor only
         self.assertIn(f'{self.identity(peer)} (t7)', result.stdout)
         for call in self.calls():
             if call[0] == 'send':
@@ -331,7 +331,7 @@ class V3Tests(unittest.TestCase):
         self.clear_calls()
         before = a.read_bytes()
         self.lock('expect', 'gpu', '18:00 UTC', task=a, live=True)
-        self.assertEqual([c[1] for c in self.calls() if c[0] == 'send'], ['t9', 't1'])
+        self.assertEqual([c[1] for c in self.calls() if c[0] == 'send'], ['t9'])  # live successor only
         self.assertEqual(a.read_bytes(), before)
         self.cw('set', b, f'terminal={test_cw.DAY}-b (t1)')
         self.clear_calls()

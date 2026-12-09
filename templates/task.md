@@ -1,7 +1,7 @@
 ---
 task: {task}
 kind: {kind}            # task | step | seat
-project: {project}
+project: {project}      # <name> | -
 line: {line}            # main | side | -
 parent: {parent}
 seat: {seat}
@@ -16,4 +16,4 @@ approved: -
 ## Brief
 ## State
 ## Wrap-up
-- Branches and worktrees: -
+- Branches and worktrees: -  (removed at merge, or each retained one with its reason)

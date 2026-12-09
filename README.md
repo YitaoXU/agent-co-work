@@ -17,7 +17,7 @@ English | [中文](README.zh.md) | [Overview page](https://yitaoxu.github.io/age
 
 A portable human-in-the-loop multi-agent collaboration kit: you make every key decision while agent CLIs (`claude`, `codex`, `agy`) share the work on one project, running on macOS or Linux with [Herdr](https://herdr.dev/download/) (`hc`), Python 3.9+, and `git`.
 
-Each agent runs as a named seat in a persistent Herdr tab, keeps state in plain files (`cowork/` records, `output/` evidence), and follows [skill cowork](skills/cowork/SKILL.md#task-loop) through one standard-library Python CLI (`cowork/cw`). Any seat can run any supported CLI, including single-CLI setups.
+Each agent runs as a named seat in a persistent Herdr tab, keeps state in plain files (`cowork/` records, `output/` evidence), and follows the kit's skills (workers [cowork-worker](skills/cowork-worker/SKILL.md), coordinators also [cowork](skills/cowork/SKILL.md#task-loop)) through one standard-library Python CLI (`cowork/cw`). Any seat can run any supported CLI, including single-CLI setups.
 
 **Your role:** set Direction, approve the Plan and every Brief, decide hard questions and Wrap-ups, and consent to risky actions (deletions, data moves, destructive Git, unauthorized publishing, or closing a coordinator terminal). Agents draft, dispatch, execute, review, record, and hand over - workers and auditors never stage or commit.
 
@@ -189,7 +189,7 @@ See [consolidation](skills/cowork-consolidate/SKILL.md) for each class's lifecyc
 
 ### How it runs
 
-`cw start` enforces the task/parent approval gate; `cw new --worktree` creates `.worktrees/<task>` and a task branch, with records kept in the main checkout through `COWORK_ROOT`; see the skill's [review and Git rules](skills/cowork/SKILL.md#escalation-and-review).
+`cw start` enforces the task/parent approval gate; `cw new --worktree` creates `.worktrees/<task>` and a task branch, with records kept in the main checkout through `COWORK_ROOT`; see the skill's [review and Git rules](skills/cowork/SKILL.md#escalation-and-review) and [seat Git rules](skills/cowork-worker/SKILL.md#git-and-code).
 
 Keep one trunk and use other branches only for short-lived steps. The coordinator checks Git status before dispatch and commits each accepted step with explicit paths, verifies the staged path list, and defaults to a `<task>: ` message prefix unless the project AGENTS.md says otherwise. Publishing follows only the remote/branch or publishing tool authorized in the project Decisions or AGENTS.md; other paths, force pushes and history rewrites need your approval. In local checkouts, seats work in the project root or their assigned `.worktrees/<task>`, never agent-app worktrees or ad-hoc checkouts; projects may document remote review-tree locations. Prefer `git archive` exports for review or publication copies. Merge and remove a task worktree and its branch in the same step, before closing the task. Wrap-up records removal or why each branch/worktree remains; Handover names uncommitted paths and their owner tasks.
 

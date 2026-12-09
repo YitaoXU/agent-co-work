@@ -1,9 +1,11 @@
 """Coordinator handover, adoption, and context packs."""
 
 import os
+from pathlib import Path
 import re
 import sys
 import time
+from urllib.parse import unquote, urlsplit
 
 from . import coords, core, git, herdr, launch, monitor, records, report, seats, status, watch
 
@@ -34,6 +36,32 @@ def outgoing_record(root, rows, caller, reference):
             raise core.CWError(f'Ambiguous outgoing coordinator. Choose --from RECORD: {names}')
         raise core.CWError('No non-closed coordinator seat holding rows matches ' + (reference or 'the address table') + '.')
     return candidates[0]
+
+
+def direction_docs(root, readme, direction):
+    """List local Direction references in source order, relative to the project README."""
+    pattern = (r'\[[^\]\n]*\]\(\s*(<[^>\n]+>|[^\s)]+)'
+               r'(?:\s+["\'][^\n]*?["\'])?\s*\)|`([^`\n]+)`')
+    docs, seen = [], set()
+    for match in re.finditer(pattern, direction):
+        target = (match[1].strip('<>') if match[1] else match[2]).strip()
+        if re.match(r'(?:[a-zA-Z][a-zA-Z0-9+.-]*:|//)', target):
+            continue
+        url = urlsplit(target)
+        if not url.path:
+            continue
+        local = unquote(url.path)
+        path = (readme.parent / local).resolve()
+        exists = path.is_file()
+        # Inline code also contains commands and names; require a file or path syntax.
+        if path.is_dir() or (not match[1] and not exists and not ('/' in local or Path(local).suffix)):
+            continue
+        if path in seen:
+            continue
+        seen.add(path)
+        label = str(path.relative_to(root)) if path.is_relative_to(root) else str(path)
+        docs.append(label if exists else f'{label} (missing)')
+    return docs
 
 
 def handover_pack(root, outgoing, rows, screen_lines=40):
@@ -71,7 +99,11 @@ def handover_pack(root, outgoing, rows, screen_lines=40):
             print('Project README unavailable.')
             continue
         body = core.read(readme)
-        print('Direction:', records.section(body, 'Direction').rstrip() or '-', sep='\n')
+        direction = records.section(body, 'Direction').rstrip()
+        print('Direction:', direction or '-', sep='\n')
+        docs = direction_docs(root, readme, direction)
+        if docs:
+            print('Must read:', ', '.join(docs))
         decisions = [line for line in records.section(body, 'Decisions').splitlines() if line.strip()]
         print('Decisions:', *(decisions[-5:] or ['-']), sep='\n')
     print('\nGit:')

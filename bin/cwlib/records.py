@@ -421,12 +421,25 @@ def unresolved_reports(text, unread=False):
             detail = re.search(r' \[detail: "(?:\\.|[^"\\])*"\]$', payload)
             if detail:
                 payload = payload[:detail.start()]
-        key = (destination or 'coordinator', payload)
+        # A carried-FYI cut marker belongs to the delivery, not the report key.
+        key = (destination or 'coordinator', re.sub(r' \[fyi<=\d+\]$', '', payload))
         if outcome == 'undelivered' or (unread and outcome == 'delivered'):
             unresolved.add(key)
         else:
             unresolved.discard(key)
     return unresolved
+
+
+def pending_fyi(text):
+    """FYI payloads after the highest cut a delivered plain report carried, in receipt order."""
+    cut, fyi = 0, []
+    for line in (section(text, 'State') + section(text, 'Receipts')).splitlines():
+        match = re.fullmatch(r'- REPORT \((fyi|delivered|read)\): (.*?)(?: \[fyi<=(\d+)\])? \[receipt: (\d+)\]', line)
+        if match and match[1] == 'fyi':
+            fyi.append((int(match[4]), match[2]))
+        elif match and match[3]:
+            cut = max(cut, int(match[3]))
+    return [(number, payload) for number, payload in sorted(fyi) if number > cut]
 
 
 def state_blocked(text):

@@ -1,8 +1,10 @@
 """Built-in project selection and field-specific name validation."""
+import re
 import unittest
 from unittest import mock
 
 import test_cw
+from cwlib import records
 
 
 PROJECT_ERROR = 'Project names must match [a-z0-9]([a-z0-9-]{0,18}[a-z0-9])? or be _misc.'
@@ -39,7 +41,7 @@ class MiscProjectTests(unittest.TestCase):
                     self.assertEqual(default.stdout.strip(), prefix + default_name + '.md')
                     self.assertEqual(explicit.stdout.strip(), prefix + misc_name + '.md')
                     default_text = (self.root / default.stdout.strip()).read_text()
-                    self.assertIn('project: -\n', default_text)
+                    self.assertEqual(records.header(default_text)[0]['project'], '-')
                     self.assertEqual((self.root / explicit.stdout.strip()).read_text(),
                                      default_text.replace(f'task: {default_name}\n', f'task: {misc_name}\n', 1))
                     self.assertEqual(explicit.stderr, default.stderr)
@@ -88,7 +90,9 @@ class MiscProjectTests(unittest.TestCase):
                 address.write_text(rows)
                 for record in (records[1], records[3]):
                     original = record.read_text()
-                    record.write_text(original.replace('project: -\n', f'project: {invalid}\n', 1))
+                    invalid_text = re.sub(r'^project:[^\n]*', f'project: {invalid}', original, count=1, flags=re.M)
+                    self.assertNotEqual(invalid_text, original)
+                    record.write_text(invalid_text)
                     result = self.cw('report', 'result; evidence', live=True, env={'COWORK_TASK': str(record)}, code=1)
                     self.assertIn(STORED_PROJECT_ERROR, result.stderr)
                     self.assertIn(STORED_PROJECT_ERROR, self.cw('index', code=1).stderr)
