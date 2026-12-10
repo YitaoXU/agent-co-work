@@ -1,11 +1,12 @@
 """Task status board and terminal checks."""
 
+import datetime as dt
 from functools import cache
 import json
 import os
 import shlex
 
-from . import coords, core, git, herdr, index, locks, monitor, records, watch
+from . import coords, core, git, herdr, index, locks, monitor, records, seats, watch
 
 
 def check(root, args):
@@ -21,7 +22,7 @@ def check(root, args):
 
 
 def collect_status(root, for_handover=False):
-    needs_user, needs_coordinator, running, details = [], [], [], []
+    needs_user, needs_coordinator, running, fyi_rows, details = [], [], [], [], []
     observed_coordinators = set()
 
     @cache
@@ -85,10 +86,22 @@ def collect_status(root, for_handover=False):
             action_flags.append('unread report')
         if action_flags:
             needs_coordinator.append(f'- {identity} | {status} | ' + ', '.join(action_flags) + age)
+        fyi = [] if closed else records.pending_fyi(text)
+        if fyi:
+            latest = fyi[-1][1].rsplit(';', 1)[0].strip()
+            fyi_rows.append(f'- {identity} | {len(fyi)} FYI | latest: '
+                            + (latest if len(latest) <= 80 else latest[:77] + '...'))
         if closed:
             flags = []
         if blocked:
             flags.append('BLOCKED: in State')
+        if status == 'running' and (dt.date.today() - dt.datetime.strptime(p.parent.name, '%Y%m%d').date()).days >= 2:
+            try:
+                long_life = seats.effective_seat(root, values['seat'], values.get('agent', '-'))['life'] == 'long'
+            except core.CWError:
+                long_life = False
+            if long_life:
+                flags.append('running >1d; hand over at next natural break')
         flags.extend(action_flags)
         if for_handover and not live:
             continue
@@ -115,7 +128,8 @@ def collect_status(root, for_handover=False):
             needs_coordinator.append(f'- lock {path.name} | stale holder | {holder}')
         details.append(f'lock {path.name}: holder={holder} since={since} expected={expected} next={successor}'
                        + (' ! stale holder' if stale else ''))
-    board = {'Needs you': needs_user, 'Needs coordinator': needs_coordinator, 'Running': running}
+    board = {'Needs you': needs_user, 'Needs coordinator': needs_coordinator, 'Running': running,
+             **({'FYI pending': fyi_rows} if fyi_rows else {})}
     if for_handover:
         if details:
             board['Live terminals and locks'] = details

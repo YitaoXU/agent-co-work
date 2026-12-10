@@ -83,10 +83,8 @@ def report(root, args):
     fyi = records.pending_fyi(text)
     marker = ''
     if fyi:
-        shown = [payload.rsplit(';', 1)[0].strip() for _, payload in fyi[:3]]
-        rest = ' ...; rest in Receipts' if len(fyi) > 3 else ''
-        message += f' (+{len(fyi)} FYI: {" | ".join(shown)}{rest})'
-        marker = f' [fyi<={fyi[-1][0]}]'
+        suffix, marker = records.fyi_carry(fyi)
+        message += suffix
     delivered, detail = retry_report(address[0] if address else '-', message, args.text, deadline)
     if delivered:
         records.update_task(root, p, lambda current: records.receipt_append(current, f'REPORT (delivered): {args.text}{marker}', 'delivered'))

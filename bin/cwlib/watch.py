@@ -14,7 +14,7 @@ import subprocess
 import sys
 import time
 
-from . import approve, coords, core, herdr, monitor, seats
+from . import approve, coords, core, herdr, locks, monitor, seats
 from . import records as task_records
 
 
@@ -202,6 +202,67 @@ def runtime_cw_keys(root, screen, status):
     return approve.approval_keys(root, '\n'.join(active), 'agy', require_selected=True)
 
 
+LIMIT = re.compile(r'(?i)\b(?:usage limit|(?:hit|reached) your [\w -]{0,20}limit|limit reached|limit will reset)')
+RELATIVE = re.compile(r'(?i)\b(?:resets?|try again|available again)\s+in\s+'
+                      r'((?:\d+\s*(?:days?|hours?|hrs?|minutes?|mins?|[dhm])\b[,\s]*(?:and\s+)?)+)')
+ABSOLUTE = re.compile(r'(?i)\b(?:resets?(?:\s+at)?|try again at|available again at)\s+'
+                      r'(?:(?P<mon>jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(?P<day>\d{1,2})'
+                      r'(?:st|nd|rd|th)?,?\s*(?:(?P<year>\d{4}),?\s*)?(?:at\s+)?)?'
+                      r'(?P<hour>\d{1,2})(?::(?P<minute>\d{2}))?\s*(?P<ampm>[ap]\.?m\b\.?)?'
+                      r'(?:\s*\((?P<tz>UTC|[A-Za-z_]+(?:/[A-Za-z0-9_+-]+)+)\))?')
+MONTHS = 'jan feb mar apr may jun jul aug sep oct nov dec'.split()
+RESUME_NOTE = '[cw watch] usage limit reset; continue your Brief per skill cowork-worker.'
+
+
+def quota_reset(screen, now):
+    """Reset time of a usage-limit notice near the end of a screen, else None (unknown formats)."""
+    tail = [line.strip() for line in core.strip_ansi(screen).splitlines() if line.strip()][-15:]
+    for i in reversed([i for i, line in enumerate(tail) if LIMIT.search(line)]):
+        reset = notice_reset(' '.join(tail[i:i + 3]), now)
+        if reset is not None:
+            return reset
+    return None
+
+
+def notice_reset(text, now):
+    match = RELATIVE.search(text)
+    if match:
+        units = dict(d=86400, h=3600, m=60)
+        seconds = sum(int(n) * units[u[0].lower()] for n, u in re.findall(r'(\d+)\s*([a-zA-Z]+)', match[1]))
+        return now + dt.timedelta(seconds=seconds) if seconds else None
+    match = ABSOLUTE.search(text)
+    if not match or not (match['ampm'] or match['minute']):
+        return None
+    hour, minute = int(match['hour']), int(match['minute'] or 0)
+    if match['ampm']:
+        if not 1 <= hour <= 12:
+            return None
+        hour = hour % 12 + (12 if match['ampm'][0].lower() == 'p' else 0)
+    if hour > 23 or minute > 59:
+        return None
+    zone = now.tzinfo
+    if match['tz']:
+        try:
+            from zoneinfo import ZoneInfo
+            zone = ZoneInfo('UTC' if match['tz'].upper() == 'UTC' else match['tz'])
+        except (ImportError, ValueError, KeyError, OSError):
+            return None
+    local = now.astimezone(zone)
+    try:
+        if match['mon']:
+            year = int(match['year'] or local.year)
+            reset = local.replace(year=year, month=MONTHS.index(match['mon'].lower()) + 1, day=int(match['day']),
+                                  hour=hour, minute=minute, second=0, microsecond=0)
+            if not match['year'] and reset < local - dt.timedelta(days=1):
+                reset = reset.replace(year=year + 1)
+            return reset
+        reset = local.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    except ValueError:
+        return None
+    # A time-only reset is within a day; one passed less than 6 h ago has already happened.
+    return reset + dt.timedelta(days=1) if reset <= local - dt.timedelta(hours=6) else reset
+
+
 class WatchEvents:
     def __init__(self, root, notify_only):
         self.root = root
@@ -213,9 +274,17 @@ class WatchEvents:
         self.refresh_after = 0
         self.seq = -1
         self.heartbeat = False
+        self.reported = {}  # tid -> plain report lines when it went working after its last idle episode
+        self.idle_since = {}
+        self.lock_seen = {}
+        self.lock_alerted = set()
+        self.locks_due = 0
+        self.resumed = set()
 
     def forget(self, tid):
         self.facts.pop(tid, None)
+        self.reported.pop(tid, None)
+        self.idle_since.pop(tid, None)
         episode = self.episodes.pop(tid, None)
         if episode:
             episode[1].cancel()
@@ -225,15 +294,32 @@ class WatchEvents:
         reason = (facts.get('status') or {}).get('state')
         if facts.get('state') == 'finished':
             reason = 'finished' if facts.get('reason') not in ('killed', 'server_stop') else None
+        if reason in ('idle', 'done'):
+            reason = 'idle'
+            self.idle_since.setdefault(tid, time.monotonic())
+        else:
+            self.idle_since.pop(tid, None)
+        if reason == 'working' and tid not in self.reported:
+            self.reported[tid] = self.report_lines(tid, facts.get('name', ''))
         previous = self.episodes.get(tid)
         if previous and previous[0] != reason:
             previous[1].cancel()
             del self.episodes[tid]
-        if reason in ('blocked', 'finished', 'error') and tid not in self.episodes:
-            job = asyncio.create_task(self.handle(tid, reason))
+        if reason == 'idle' and (tid in self.episodes or tid not in self.reported):
+            return  # Only a working -> idle transition seen by this watcher starts an idle episode.
+        if reason in ('blocked', 'finished', 'error', 'idle') and tid not in self.episodes:
+            job = asyncio.create_task(self.handle(tid, reason, self.reported.pop(tid) if reason == 'idle' else None))
             self.episodes[tid] = reason, job
             self.jobs.add(job)
             job.add_done_callback(self.jobs.discard)
+
+    def report_lines(self, tid, name):
+        try:
+            path = self.record_path(tid, name)
+            return task_records.plain_reports(task_records.load_task(self.root, path)[1]) if path else set()
+        except (core.CWError, OSError, ValueError) as exc:
+            print(f'Watcher skipped report baseline for {tid}: {exc}', flush=True)
+            return set()
 
     def receive(self, obj):
         method = obj.get('method')
@@ -288,7 +374,7 @@ class WatchEvents:
         matches = {self.record_paths[key] for key in (tid, name) if key in self.record_paths}
         return matches.pop() if len(matches) == 1 else None
 
-    async def handle(self, tid, reason):
+    async def handle(self, tid, reason, baseline=None):
         await asyncio.sleep(2.5 if reason == 'blocked' else 1.5)
         path = None
         attempted = set()
@@ -326,7 +412,7 @@ class WatchEvents:
                 if reason == 'finished':
                     if live.get('state') != 'finished' or live.get('reason') in ('killed', 'server_stop'):
                         return
-                elif live.get('state') != 'live' or status.get('state') != reason:
+                elif live.get('state') != 'live' or status.get('state') not in (('idle', 'done') if reason == 'idle' else (reason,)):
                     return
                 if (reason == 'blocked' and not self.notify_only and status.get('app') == 'antigravity'
                         and status.get('kind') == 'permission'):
@@ -355,6 +441,11 @@ class WatchEvents:
                             continue  # A still-blocked command after Enter needs a coordinator.
                 if coords.coordinator_address(self.root, path)[0] != dest:
                     continue  # A handover during inspection must also re-evaluate parent suppression.
+                if reason == 'idle':
+                    await self.idle_note(tid, path, dest, baseline)
+                    return
+                if reason == 'error' and await self.quota_resume(tid):
+                    return
                 desc = {'blocked': 'is blocked on a prompt', 'error': 'reported an error', 'finished': 'exited'}[reason]
                 note = f'[cw watch] {tid} ({task_records.task_identity(self.root, path)}) {desc}; hc read {tid} and answer per skill cowork.'
                 await watch_hc('send', dest, note, '--json')
@@ -363,6 +454,91 @@ class WatchEvents:
             except (core.CWError, OSError, ValueError, asyncio.TimeoutError) as exc:
                 print(f'Watcher retry for {tid}: {exc}', flush=True)
                 await asyncio.sleep(3)
+
+    async def idle_note(self, tid, path, dest, baseline):
+        """Carry pending FYIs, else flag a turn that ended without a plain report; once per idle episode.
+
+        A task with an active cw monitor waits by design: its FYIs ride the next plain report."""
+        if monitor.active(self.root, path):
+            return
+        text = task_records.load_task(self.root, path)[1]
+        identity = task_records.task_identity(self.root, path)
+        fyi = task_records.pending_fyi(text)
+        if fyi:
+            suffix, marker = task_records.fyi_carry(fyi)
+            note = f'[cw watch] {tid} ({identity}) idle{suffix}'
+        elif task_records.plain_reports(text) - baseline:
+            return
+        else:
+            note = f'[cw watch] {tid} ({identity}) idle without a report; hc read {tid} and check its State.'
+        if await self.quota_resume(tid):
+            return
+        await watch_hc('send', dest, note, '--json')
+        if fyi:
+            receipt = f'REPORT (carried): watcher idle note to {dest}{marker}'
+            task_records.update_task(self.root, path, lambda current: task_records.receipt_append(current, receipt, 'carried'))
+        print(f'Notified {dest}: {note}', flush=True)
+
+    async def quota_resume(self, tid):
+        """Nudge a seat stopped by a usage limit shortly after its reset, once per reset.
+
+        False (the caller sends its usual note) when no new reset shows: unknown format or already nudged."""
+        screen = await watch_hc('read', tid, '--lines', '0', raw=True)
+        reset = quota_reset(screen, dt.datetime.now().astimezone())
+        key = (tid, reset.isoformat() if reset else None)
+        if reset is None or key in self.resumed:
+            return False
+        print(f'Watcher: {tid} hit a usage limit; resume nudge after {reset.isoformat()}.', flush=True)
+        await asyncio.sleep(max(0, reset.timestamp() - time.time()) + 120)
+        live = herdr.terminal(await watch_hc('get', tid, '--json'))
+        if live.get('state') == 'live' and (live.get('status') or {}).get('state') in ('error', 'idle', 'done'):
+            self.resumed.add(key)
+            await watch_hc('send', tid, RESUME_NOTE, '--json')
+            print(f'Nudged {tid}: {RESUME_NOTE}', flush=True)
+        return True
+
+    async def check_locks(self):
+        """Alert a project coordinator once per episode about an idle holder or a stalled queue head."""
+        now = time.monotonic()
+        if now < self.locks_due:
+            return
+        self.locks_due = now + 30
+        paths, seen = None, set()
+        rows = coords.coordinator_rows(self.root)
+        for path in sorted((self.root / 'cowork/locks').glob('*')):
+            if path.name.startswith('.') or not path.is_file():
+                continue
+            try:
+                holder, since, _, successor = locks.read_lock(core.inside(self.root, path))
+                owner = holder if holder != '-' else successor
+                if owner == '-':
+                    continue
+                paths = task_records.task_paths(self.root) if paths is None else paths
+                record = task_records.resolve_task(self.root, None, owner, paths)
+                dest = coords.coordinator_address(self.root, record)[0] if record else rows['*'][0]
+                if holder != '-':
+                    if record and monitor.active(self.root, record):
+                        continue  # A monitored holder waits on its job by design.
+                    tid = task_records.task_terminal(task_records.load_task(self.root, record)[2]) if record else '-'
+                    tid = next((key for key, facts in self.facts.items() if tid in (key, facts.get('name'))), tid)
+                    key = (path.name, holder, tid, self.idle_since.get(tid))
+                    start, note = key[3], f'lock {path.name} held by {holder} whose terminal {tid} is idle'
+                    if tid == dest:
+                        continue
+                else:
+                    key = (path.name, '-', successor, since)
+                    start, note = self.lock_seen.setdefault(key, now), f'lock {path.name} is free with next={successor}'
+                seen.add(key)
+                if start is None or now - start < 600 or key in self.lock_alerted or dest == '-':
+                    continue
+                note = f'[cw watch] {note} for >=10 min; check it per skill cowork.'
+                await watch_hc('send', dest, note, '--json')
+                self.lock_alerted.add(key)
+                print(f'Notified {dest}: {note}', flush=True)
+            except (core.CWError, OSError, ValueError, KeyError, asyncio.TimeoutError) as exc:
+                print(f'Watcher lock check {path.name}: {exc}', flush=True)
+        self.lock_seen = {key: value for key, value in self.lock_seen.items() if key in seen}
+        self.lock_alerted &= seen
 
     async def follow(self):
         delay = 1
@@ -409,7 +585,7 @@ async def watch_foreground(root, notify_only):
         loop, task = asyncio.get_running_loop(), asyncio.current_task()
         for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
             loop.add_signal_handler(sig, task.cancel)
-        timer = asyncio.create_task(monitor.run(root, watch_hc))
+        timer = asyncio.create_task(monitor.run(root, watch_hc, watcher.check_locks))
         try:
             await watcher.follow()
         except asyncio.CancelledError:

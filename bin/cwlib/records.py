@@ -431,15 +431,28 @@ def unresolved_reports(text, unread=False):
 
 
 def pending_fyi(text):
-    """FYI payloads after the highest cut a delivered plain report carried, in receipt order."""
+    """FYI payloads after the highest cut a delivered report or watcher flush carried, in receipt order."""
     cut, fyi = 0, []
     for line in (section(text, 'State') + section(text, 'Receipts')).splitlines():
-        match = re.fullmatch(r'- REPORT \((fyi|delivered|read)\): (.*?)(?: \[fyi<=(\d+)\])? \[receipt: (\d+)\]', line)
+        match = re.fullmatch(r'- REPORT \((fyi|delivered|read|carried)\): (.*?)(?: \[fyi<=(\d+)\])? \[receipt: (\d+)\]', line)
         if match and match[1] == 'fyi':
             fyi.append((int(match[4]), match[2]))
         elif match and match[3]:
             cut = max(cut, int(match[3]))
     return [(number, payload) for number, payload in sorted(fyi) if number > cut]
+
+
+def fyi_carry(fyi):
+    """Message suffix and receipt cut marker carrying pending FYIs."""
+    shown = [payload.rsplit(';', 1)[0].strip() for _, payload in fyi[:3]]
+    rest = ' ...; rest in Receipts' if len(fyi) > 3 else ''
+    return f' (+{len(fyi)} FYI: {" | ".join(shown)}{rest})', f' [fyi<={fyi[-1][0]}]'
+
+
+def plain_reports(text):
+    """Report and lock notice lines a seat sent; FYI and watcher-carried receipts excluded."""
+    return {line for line in (section(text, 'State') + section(text, 'Receipts')).splitlines()
+            if re.search(r'(?:^- |: )(?:REPORT(?! \((?:fyi|carried)\))|LOCK \S+ (?:released|expected))', line)}
 
 
 def state_blocked(text):

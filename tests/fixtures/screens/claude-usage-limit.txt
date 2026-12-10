@@ -1,0 +1,13 @@
+> Run the focused watcher tests and summarize failures.
+
+⏺ Bash(python3 -m unittest test_watch)
+  ⎿  Ran 23 tests in 8.8s
+     OK
+
+  ⎿  You've hit your 5-hour limit · resets 7pm (Asia/Hong_Kong)
+     /upgrade to increase your usage limit.
+
+╭──────────────────────────────────────────────────────────────────────────────╮
+│ >                                                                            │
+╰──────────────────────────────────────────────────────────────────────────────╯
+  ? for shortcuts

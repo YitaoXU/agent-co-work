@@ -108,6 +108,7 @@ Claude 的 effort 为 `low`、`medium`、`high`、`xhigh`、`max`；agy 列出�
 
 - **参考预计时间**：`cowork/cw lock expect <resource> <time>` 通知活跃的后继任务；没有后继或后继不活跃时只通知协调员。不写入 `State` 行。
 - **释放与过期恢复**：持锁方运行 `cowork/cw lock release <resource> [--evidence <path>] [--note <text>]`，先释放锁再发送通知，保留队首设置，并写入一条 `State` 行。带 `--evidence` 的释放即为该阶段汇报，无需另发 `cw report`。`cowork/cw status` 会为已关闭、缺失或已退出的持锁方标出 `! stale holder`（绝不自动释放）；仅默认（`*`）协调员可使用 `--force --holder <yyyymmdd/task>` 强制恢复。预期持有者在锁内校验和比较；缺失、格式错误或不匹配时退出码为 1，锁不改变。
+- **多卡主机**：作业只用单卡时每张卡一把锁（`gpu0`、`gpu1` ...）；作业占用整组卡时每组一把锁（`gpus-a`）。需要多张卡的作业按固定顺序获取各卡的锁。`cowork/cw lock next <resource> <task>` 指定下一个可以获取锁的队首任务。
 - **存储方式**：以无扩展名 TSV 文件存于 `cowork/locks/<resource>`，记录 `yyyymmdd/<task>` 标识，通过 `cowork/locks/.flock` 上的 `fcntl.flock` 串行化，并借助 `COWORK_ROOT` 在各 worktree 间共享。
 
 锁命令在变更前失败时返回 1，变更后通知或回执写入失败时返回 3（包括 `expect`）。遇到 3 或结果不明确时，重试前先用 `cw status` 检查 holder/since。`--holder` 能保护其他任务的获取，但不能区分同一任务后来再次获取。详见 [资源规则](../skills/cowork/SKILL.md#resources) 和 [席位锁规则](../skills/cowork-worker/SKILL.md#locks-and-jobs)。
@@ -118,7 +119,7 @@ Claude 的 effort 为 `low`、`medium`、`high`、`xhigh`、`max`；agy 列出�
 
 短 Brief 留在任务记录中。超过约 20 行、跨多个任务或需要作为项目文档保留的 Brief 放在 `docs/plans/<project>/`（无项目时为 `_misc`），任务记录引用它；根 README 索引这些目录，Brief 模板保留在根目录。计划使用 `NNN-<slug>.md`，Brief 使用 `NNN-<slug>-brief.md`，三位编号永不复用。每个项目或工作线目录各有 README，也可设下级子目录；编号按目录独立，除非父 README 声明共用编号。协调员在命名阶段转换和 Wrap-up/结项时更新计划 README 的 State 单元格，每格只写一句简短状态；执行细节保留在任务 State 和 `output/<project>/<yyyymmdd>/<task>/log.md`。计划文档以 `Status:` 和 `Summary` 开头（见“项目文档布局与重构”）。
 
-- `cw report "<conclusion>; <path>"` 向协调员发送带任务前缀的消息。`--to <task>` 优先解析发送方同日记录，否则使用最新同名记录，发送给活跃目标并抄送协调员；发送者就是当前协调员时跳过自己的抄送。目标缺失则只通知协调员，无收件方时退出码为 1；`--to` 不附带 FYI。每个直接收件方都有送达回执。`cw report --fyi "<conclusion>; <path>"` 不发送，只记录一条 `REPORT (fyi)` 回执（不可与 `--to` 同用）；该任务下一次送达的普通汇报附带待发 FYI：`(+N FYI: c1 | c2 | c3 ...; rest in Receipts)`。链中步骤（已提交、中间结果正常、监控检查）可用 `--fyi`；需要协调员或用户验收的关卡结果及资源交接（即 `cw lock release` 通知本身）仍用普通汇报。FYI 回执从不算作未送达或未读。
+- `cw report "<conclusion>; <path>"` 向协调员发送带任务前缀的消息。`--to <task>` 优先解析发送方同日记录，否则使用最新同名记录，发送给活跃目标并抄送协调员；发送者就是当前协调员时跳过自己的抄送。目标缺失则只通知协调员，无收件方时退出码为 1；`--to` 不附带 FYI。每个直接收件方都有送达回执。`cw report --fyi "<conclusion>; <path>"` 不发送，只记录一条 `REPORT (fyi)` 回执（不可与 `--to` 同用）；该任务下一次送达的普通汇报附带待发 FYI：`(+N FYI: c1 | c2 | c3 ...; rest in Receipts)`，监听器的空闲通知（见下文）同样附带。凡是其他席位、协调员或你需要据此行动的事项都用普通汇报：有人在等的已提交作业、同步、决策、阶段或关卡完成（包括 `cw lock release` 通知本身）、转入空闲或等待。`--fyi` 只用于无人需要据此行动的进展。FYI 回执从不算作未送达或未读；`cw status` 在 `FYI pending` 下列出有待发 FYI 的任务（条数和最新结论）。
 - 报告发送最多尝试三次，每次约 180 秒，整条命令共用 10 分钟预算（含 `--to` 的两个收件方）。每次重试前读取目标屏幕；正文已显示则视为送达，不再重发。进度写入 stderr，stdout 只输出一行最终送达结果（送达退出 0，失败退出 1），仅最终结果产生回执。任务投递、按键、启动及其他通知保持原有行为。
 - 未送达报告留在 `State`；送达、已读及已送达的交接确认写入 State 后按需创建的 `Receipts`，不计入长度。`cw status` 和 `cw ack` 读取两节，兼容旧 State 回执。协调员读完证据后运行 `cw ack <taskfile>`，确认未送达或送达但未读的报告；命令打印确认项，无待确认项时输出 `nothing pending`。仅追加的序号保留跨节顺序，再次失败会重新标记。已关闭记录只显示终端仍活跃或报告未送达的标记，status 不提示未读报告及已移除终端错误；未读仍阻止关闭。BLOCKED 只由头部 `blocked`，或去掉 `- ` 与可选日期时间前缀后以 `BLOCKED:` 开头的 State 行触发；后续 `UNBLOCKED:` 消除标记，引用他人的 BLOCKED 不触发。
 - `cw index` 生成以 60 行为建议长度的概览：按项目/线路分组的活跃 task/seat，以及近 7 天关闭的记录。step 汇总为父任务行上的计数（同日父任务优先，否则最新）；无父任务的 step 留在所属项目目录中。超出时仍写入概览并告警；应进行整理。
@@ -269,12 +270,12 @@ Claude 的 effort 为 `low`、`medium`、`high`、`xhigh`、`max`；agy 列出�
 - 未设置 `HC_TERMINAL_ID` 时，`cw init --apply` 会将 `cowork/coordinator.addr` 设为 `* - -`；记录类命令（`project new`、`new`、`set`、`seat set`、`index`、`lessons`、`lint` 以及锁状态操作）均可离线运行。
 - `cowork/cw start <taskfile>`（或随时加上 `--print`）会打印准确的 `hc` 启动命令，不实际启动也不修改记录；`cowork/cw check <taskfile>` 会打印 `hc get` 命令及最后 3 条 `State` 行。
 - `cowork/cw status` 列出活跃且已分配终端的任务，以及任何有未解决报告回执的任务，显示 `Herdr unavailable`，同时仍会标出其 `State` 中的 `BLOCKED:` 以及已关闭或缺失的过期锁持有者。
-- `cowork/cw status` 开头依次列出 `Needs you`（待你批准的任务草稿和待你拍板的 Wrap-up、BLOCKED 记录）、`Needs coordinator`（未读或未送达报告、已关闭但终端仍活跃的记录、过期锁持有者）和 `Running`（最新一条非回执 State 行，没有则为 `-`），其后在 `Details:` 下给出详细行。运行任务没有固定数量上限；`Needs you` 中同时保持约三项，后续 Brief 和 Wrap-up 排队，只在资源与上下文允许时启动新工作。`Needs you` 超过三项时，列表下方显示 `! N items wait for the user; queue further Briefs/Wrap-ups`。临时测试夹具放在 `.tmp/<task>/`。
+- `cowork/cw status` 开头依次列出 `Needs you`（待你批准的任务草稿和待你拍板的 Wrap-up、BLOCKED 记录）、`Needs coordinator`（未读或未送达报告、已关闭但终端仍活跃的记录、过期锁持有者）和 `Running`（最新一条非回执 State 行，没有则为 `-`），其后在 `Details:` 下给出详细行。运行任务没有固定数量上限；`Needs you` 中同时保持约三项，后续 Brief 和 Wrap-up 排队，只在资源与上下文允许时启动新工作。`Needs you` 超过三项时，列表下方显示 `! N items wait for the user; queue further Briefs/Wrap-ups`。运行中的长期席位若记录日期目录已有两天或更久，会标记 `running >1d; hand over at next natural break`。临时测试夹具放在 `.tmp/<task>/`。
 - `cowork/cw report` 会向 `State` 追加 `REPORT (undelivered): ...`、打印供人工转发的 `Relay to coordinator:` 行并以退出码 1 退出。启动继任者或转移地址需要 `HC_TERMINAL_ID`，只读的交接资料也可离线查看。
 
 ## 运行时提示通知
 
-在 Herdr 中成功启动席位后，监听器会出现在调用方的空间。它按项目根目录的任务记录识别终端，也能覆盖其他空间的席位。权限提示持续 2.5 秒后，它会通知当时负责该项目的协调员。遇到退出或错误时，它会等 1.5 秒，再检查任务状态和报告回执。协调员和讨论席位不触发通知。若短期席位的父终端就是当前协调员，则由 Herdr 负责通知。启动时的信任和更新提示由启动器处理。运行期间，监听器只会在 agy 的普通 `cowork/cw` 命令权限菜单中选择本会话授权，操作记录在监听终端。
+在 Herdr 中成功启动席位后，监听器会出现在调用方的空间。它按项目根目录的任务记录识别终端，也能覆盖其他空间的席位。权限提示持续 2.5 秒后，它会通知当时负责该项目的协调员。遇到退出或错误时，它会等 1.5 秒，再检查任务状态和报告回执。运行中任务的席位结束一轮后转为空闲时，监听器在每个空闲期发送一次：有待发 FYI 时发送 `[cw watch] <tid> (<task>) idle (+N FYI: ...)`，并记录 `REPORT (carried) ... [fyi<=N]`，之后的汇报不再重复；否则若该轮没有普通汇报，发送 `[cw watch] <tid> (<task>) idle without a report; hc read <tid> and check its State.`。存在未读报告、该任务有生效中的 `cw monitor`（其 FYI 留给下一条普通汇报携带）、处于启动窗口或适用父终端规则时不发送。若屏幕显示带重置时间的用量上限提示（例如 `hit your 5-hour limit · resets 7pm`），监听器改为在重置约 2 分钟后直接向该席位发送一次 `continue` 续跑提示，每次重置只发一次，因为协调员通常共用同一额度；无法识别的提示仍按原方式通知。监听器的定时器还会在锁持有者的终端空闲满 10 分钟（持有者任务有生效中的 `cw monitor` 时除外）、或空闲锁的 `next` 已设置满 10 分钟时，每个时段通知一次该锁所属项目的协调员。协调员、讨论和研究席位不触发通知。若短期席位的父终端就是当前协调员，则由 Herdr 负责通知。启动时的信任和更新提示由启动器处理。运行期间，监听器只会在 agy 的普通 `cowork/cw` 命令权限菜单中选择本会话授权，操作记录在监听终端。
 
 用 `cw watch start --notify-only` 让提示都由人处理。切换模式或升级后重启时，先运行 `cw watch stop`。设置 `COWORK_NO_WATCH=1` 可跳过自动启动。离线和仅打印启动命令时也会跳过。用 `cw status` 可从项目锁文件查看监听器状态。
 
@@ -307,7 +308,7 @@ Claude 的 effort 为 `low`、`medium`、`high`、`xhigh`、`max`；agy 列出�
 | `cw watch [start\|stop] [--notify-only]` | 在前台监听事件、启动可见的监听终端，或停止已登记的监听器 |
 | `cw check <taskfile>` | 显示终端 `hc get` 状态及最后 3 条 `State` 行 |
 | `cw approve <terminal>` | 自动响应可识别的根目录信任或 `agy` 的 `cowork/cw` 提示（否则退出码 2） |
-| `cw status` | 列出终端、未送达／未读报告和锁；标记已关闭但仍活跃的终端及过期锁持有者 |
+| `cw status` | 列出终端、未送达／未读报告、待发 FYI 和锁；标记已关闭但仍活跃的终端、过期锁持有者及运行超过 1 天的长期席位 |
 | `cw lock next <resource> <task\|->` | 协调员设置或清空唯一队首 |
 | `cw lock take <resource>` | 为调用方任务获取空闲或排队就绪的锁 |
 | `cw lock expect <resource> <time>` | 向活跃的后继任务发送参考释放时间，否则只发给协调员 |

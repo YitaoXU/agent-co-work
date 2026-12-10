@@ -131,6 +131,18 @@ def remove(root, taskfile):
     print(line)
 
 
+def active(root, task):
+    """True while a readable, unexpired monitor is installed for the task."""
+    try:
+        path = monitor_path(root, task)
+        if not path.exists():
+            return False
+        until = read(root, path).get('until')
+    except (core.CWError, OSError, ValueError, KeyError):
+        return False
+    return until is None or time.time() < until
+
+
 def refuse_close(root, task):
     path = monitor_path(root, task)
     if path.exists() or path.is_symlink():
@@ -247,11 +259,13 @@ async def tick(root, path, hc, now=None):
                     core.write(root, path, json.dumps(data, indent=2) + '\n')
 
 
-async def run(root, hc):
+async def run(root, hc, extra=None):
     while True:
         for path in sorted(directory(root).glob('*.json')):
             try:
                 await tick(root, path, hc)
             except (core.CWError, OSError, ValueError, KeyError) as exc:
                 print(f'Monitor {path.name}: {exc}', flush=True)
+        if extra:
+            await extra()
         await asyncio.sleep(1)

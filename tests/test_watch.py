@@ -11,7 +11,7 @@ import unittest
 from unittest import mock
 
 import test_cw
-from cwlib import cli, core, herdr, launch as launcher, records, watch
+from cwlib import cli, core, herdr, launch as launcher, monitor, records, watch
 
 
 class WatchTests(unittest.IsolatedAsyncioTestCase):
@@ -326,6 +326,179 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
         await self.tick()
         self.assertTrue(pending.cancelled())
         self.assertTrue(all('--force' not in c for c in self.requests))
+
+    def turn(self, end='done'):
+        self.event('status', status=dict(state='working'))
+        self.event('status', status=dict(state=end))
+
+    def receipt(self, line, outcome):
+        self.path.write_text(records.receipt_append(self.path.read_text(), line, outcome))
+
+    async def test_idle_carries_fyi_once_then_flags_turns_without_reports(self):
+        self.live['status'] = dict(state='done')
+        self.snapshot()
+        await self.tick()
+        self.assertFalse(self.requests)  # Idle at startup: no working -> idle transition seen.
+        self.receipt('REPORT (fyi): submitted; a', 'fyi')
+        self.receipt('REPORT (fyi): endpoint ok; b', 'fyi')
+        self.turn()
+        await self.tick(12)
+        self.assertEqual(self.verbs('send'), [('send', 't1', f'[cw watch] t8 ({self.identity}) idle '
+                                               '(+2 FYI: submitted | endpoint ok)', '--json')])
+        self.assertRegex(self.path.read_text(), r'- REPORT \(carried\): watcher idle note to t1 \[fyi<=2\] \[receipt: 3\]')
+        self.assertEqual(records.pending_fyi(self.path.read_text()), [])
+        self.assertEqual(records.unresolved_reports(self.path.read_text(), unread=True), set())
+        self.event('status', status=dict(state='idle'))  # Same episode.
+        await self.tick(12)
+        self.assertEqual(len(self.verbs('send')), 1)
+        self.turn()
+        await self.tick(12)
+        self.assertEqual(self.verbs('send')[1][2],
+                         f'[cw watch] t8 ({self.identity}) idle without a report; hc read t8 and check its State.')
+        # A turn that reported (already read), interrupted by a prompt, stays silent.
+        self.event('status', status=dict(state='working'))
+        self.receipt('REPORT (read): gate passed; out/g.md', 'read')
+        self.event('status', status=dict(state='blocked'))
+        self.turn()
+        await self.tick(12)
+        self.assertEqual(len(self.verbs('send')), 2)
+
+    async def test_idle_suppressed_for_unread_reports_chat_seats_and_coordinators(self):
+        self.live['status'] = dict(state='done')
+        self.receipt('REPORT (fyi): submitted; a', 'fyi')
+        self.receipt('REPORT (delivered): ready; out/r.md', 'delivered')
+        self.turn()
+        await self.tick(12)
+        self.assertFalse(self.verbs('send'))
+        self.receipt('REPORT (read): ready; out/r.md', 'read')
+        for seat in ('research', 'discussion', 'coordinator'):
+            self.change(seat=seat)
+            self.turn()
+            await self.tick(12)
+        self.change(seat='worker-heavy')
+        self.address.write_text('* t8 owner\n')
+        self.turn()
+        await self.tick(12)
+        self.assertFalse(self.verbs('send'))
+        self.assertEqual(len(records.pending_fyi(self.path.read_text())), 1)
+        self.address.write_text('* t1 coordinator\n')
+        self.turn()
+        await self.tick(12)
+        self.assertIn('idle (+1 FYI: submitted)', self.verbs('send')[0][2])  # Control: same record now notifies.
+
+    def install_monitor(self, until=None):
+        path = monitor.monitor_path(self.root, self.path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(dict(taskfile=str(self.path.relative_to(self.root)), every=7200, until=until,
+                                        target=None, next_due=time.time() + 7200, generation='g', alerted=None)))
+        return path
+
+    async def test_active_monitor_silences_idle_notes_and_holder_lock_alerts(self):
+        self.live['status'] = dict(state='done')
+        self.receipt('REPORT (fyi): submitted; a', 'fyi')
+        schedule = self.install_monitor()
+        self.turn()
+        await self.tick(12)
+        self.assertFalse(self.verbs('send'))
+        self.assertEqual(len(records.pending_fyi(self.path.read_text())), 1)  # Left for the next plain report.
+        folder = self.root / 'cowork/locks'
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / 'gpu').write_text(f'{self.identity}\t2026-12-10T00:00:00+00:00\t-\t-\n')
+        self.watcher.idle_since['t8'] -= 601
+        await self.watcher.check_locks()
+        self.assertFalse(self.verbs('send'))
+        (folder / 'gpu').write_text(f'-\t2026-12-10T00:00:00+00:00\t-\t{self.identity}\n')
+        self.watcher.locks_due = 0
+        await self.watcher.check_locks()
+        self.watcher.lock_seen = {key: value - 601 for key, value in self.watcher.lock_seen.items()}
+        self.watcher.locks_due = 0
+        await self.watcher.check_locks()
+        self.assertIn('is free with next=', self.verbs('send')[0][2])  # Queue-head stall still alerts.
+        schedule.unlink()
+        self.install_monitor(until=time.time() - 1)  # Expired schedules no longer silence.
+        self.turn()
+        await self.tick(12)
+        self.assertIn('idle (+1 FYI: submitted)', self.verbs('send')[-1][2])
+
+    def test_quota_reset_parses_known_notices_and_rejects_unknown(self):
+        import datetime as dt
+        from zoneinfo import ZoneInfo
+        now = dt.datetime(2026, 12, 10, 15, 30, tzinfo=ZoneInfo('Asia/Hong_Kong'))
+        claude = (test_cw.SCREENS / 'claude-usage-limit.txt').read_text()
+        codex = (test_cw.SCREENS / 'codex-usage-limit.txt').read_text()
+        self.assertEqual(watch.quota_reset(claude, now), now.replace(hour=19, minute=0))
+        self.assertEqual(watch.quota_reset(codex, now), now + dt.timedelta(hours=2, minutes=13))
+        cases = {
+            "You've hit your weekly limit · resets Dec 12, 9am (Asia/Hong_Kong)": now.replace(day=12, hour=9, minute=0),
+            'Limit reached · try again at 9:02 PM.': now.replace(hour=21, minute=2),
+            "You've hit your limit · resets 3pm": now.replace(hour=15, minute=0),  # Just passed: nudge now.
+            "You've hit your limit · resets 8am": now.replace(day=11, hour=8, minute=0),
+            "You've hit your limit · resets 7pm (Mars/Base)": None,
+            "You've hit your limit, please wait": None,
+            'resets 7pm': None,
+            'usage limit reached; resets 25:00': None,
+        }
+        for screen, expected in cases.items():
+            with self.subTest(screen=screen):
+                self.assertEqual(watch.quota_reset(screen, now), expected)
+        old = claude.replace('/upgrade', '\n'.join(['later output'] * 15))
+        self.assertIsNone(watch.quota_reset(old, now))  # Only the screen's tail counts.
+
+    async def test_usage_limit_nudges_the_seat_once_per_reset_instead_of_alerting(self):
+        self.screen = (test_cw.SCREENS / 'claude-usage-limit.txt').read_text()
+        self.live['status'] = dict(state='error')
+        self.snapshot()
+        await self.tick(12)
+        self.assertEqual(self.verbs('send'), [('send', 't8', watch.RESUME_NOTE, '--json')])
+        self.live['status'] = dict(state='done')
+        self.turn()  # Same reset still on screen: no second nudge; the usual idle note goes out.
+        await self.tick(12)
+        self.assertEqual(self.verbs('send')[-1][1:3], ('t1', f'[cw watch] t8 ({self.identity}) idle without a report; '
+                                                       'hc read t8 and check its State.'))
+        self.screen = self.screen.replace('7pm', '11pm')
+        self.turn()
+        await self.tick(12)
+        self.assertEqual([c[1] for c in self.verbs('send')], ['t8', 't1', 't8'])
+        self.screen = 'Error: connection reset by peer\n'  # Unknown format: existing error alert.
+        self.live['status'] = dict(state='error')
+        self.event('status', status=dict(state='working'))
+        self.event('status', status=dict(state='error'))
+        await self.tick(12)
+        self.assertEqual(self.verbs('send')[-1][1:3], ('t1', f'[cw watch] t8 ({self.identity}) reported an error; '
+                                                       'hc read t8 and answer per skill cowork.'))
+
+    async def test_lock_idle_holder_and_stalled_queue_alert_once_per_episode(self):
+        folder = self.root / 'cowork/locks'
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / 'gpu').write_text(f'{self.identity}\t2026-12-10T00:00:00+00:00\t-\t-\n')
+        self.live['status'] = dict(state='done')
+        self.snapshot()
+
+        async def check(shift=0):
+            for key in self.watcher.idle_since:
+                self.watcher.idle_since[key] -= shift
+            self.watcher.lock_seen = {key: value - shift for key, value in self.watcher.lock_seen.items()}
+            self.watcher.locks_due = 0
+            await self.watcher.check_locks()
+            return [call[2] for call in self.verbs('send') if '] lock ' in call[2]]
+
+        self.assertEqual(await check(), [])
+        notes = await check(601)
+        self.assertEqual(notes, [f'[cw watch] lock gpu held by {self.identity} whose terminal t8 is idle '
+                                 'for >=10 min; check it per skill cowork.'])
+        self.assertEqual(await check(), notes)
+        self.assertEqual(self.verbs('send')[0][1], 't1')
+        self.turn()
+        self.assertEqual(len(await check(601)), 2)  # New idle episode.
+        self.address.write_text('* t8 owner\n')
+        self.turn()
+        self.assertEqual(len(await check(601)), 2)  # Holder is the coordinator itself.
+        self.address.write_text('* t1 coordinator\n')
+        (folder / 'gpu').write_text(f'-\t2026-12-10T00:00:00+00:00\t-\t{self.identity}\n')
+        self.assertEqual(len(await check()), 2)
+        self.assertEqual(len(await check(601)), 3)
+        self.assertIn('lock gpu is free with next=', (await check())[-1])
+        self.assertEqual(len(await check()), 3)
 
     def test_start_stop_identity_and_status(self):
         path = self.root / 'cowork/.watch.lock'

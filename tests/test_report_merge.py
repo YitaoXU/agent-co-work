@@ -64,6 +64,16 @@ class ReportMergeTests(unittest.TestCase):
         self.cw('ack', p)
         self.assertEqual(records.unresolved_reports(p.read_text(), unread=True), set())
 
+    def test_watcher_carried_fyi_is_not_repeated_by_next_report(self):
+        self.install(live=True)
+        p = self.new()
+        self.report(p, '--fyi', 'first; a', live=True)
+        p.write_text(records.receipt_append(p.read_text(), 'REPORT (carried): watcher idle note to t1 [fyi<=1]', 'carried'))
+        self.assertEqual(records.unresolved_reports(p.read_text(), unread=True), set())
+        self.report(p, '--fyi', 'second; b', live=True)
+        self.report(p, 'done; out/impl.md', live=True)
+        self.assertEqual([c[2] for c in self.sends()], ['[work] done; out/impl.md (+1 FYI: second)'])
+
     def test_failed_delivery_keeps_fyi_for_next_report(self):
         self.install(live=True)
         p = self.new()

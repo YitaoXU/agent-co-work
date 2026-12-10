@@ -24,7 +24,7 @@ Follow AGENTS.md; run the CLI as `cowork/cw`.
 
 ## Reports and stops
 
-- `cowork/cw report [--to <task>] "<conclusion>; <path>"` only at stops, named phase transitions, completion; else State, or `--fyi` for chain steps (submitted, intermediate ok, monitor checks). Gate results and lock releases stay plain. Retry sandbox-blocked delivery unsandboxed.
+- Plain `cowork/cw report [--to <task>] "<conclusion>; <path>"` for anything a seat, coordinator or user acts on: stop, decision, sync, phase/gate done, completion, a job someone awaits, going idle/waiting. `--fyi` only for progress nobody acts on; else State. Retry sandbox-blocked delivery unsandboxed.
 - Stop: State line `BLOCKED: <reason>` (a later `UNBLOCKED:` clears it), then report.
 - Unexpected failure: state-changing work (launches, shared envs, moving/deleting data) stops and reports; re-runnable work fixes its code and continues to a decision gate, frozen value, shared dependency or budget limit.
 - A sandbox error never proves missing hardware or services: recheck in the real context, record where.

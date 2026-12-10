@@ -88,6 +88,28 @@ class StatusBoardTests(TestCase):
                 self.assertIn(warning + '\nRunning:\n', output)
         self.assertEqual(self.calls(), [])
 
+    def test_pending_fyi_row_and_long_running_handover_hint(self):
+        p = self.record('fyi', status='running')
+        text = p.read_text()
+        for payload in ('first; a', 'second ' + 'x' * 100 + '; b'):
+            text = records.receipt_append(text, f'REPORT (fyi): {payload}', 'fyi')
+        p.write_text(text)
+        old_day = (dt.date.today() - dt.timedelta(days=2)).strftime('%Y%m%d')
+        yesterday = (dt.date.today() - dt.timedelta(days=1)).strftime('%Y%m%d')
+        for name, day, seat in (('long', old_day, 'worker-heavy'), ('fresh', yesterday, 'worker-heavy'),
+                                ('short', old_day, 'advisor')):
+            path = self.record(name, status='running', day=day)
+            path.write_text(records.edit_header(path.read_text(), {'seat': seat}))
+        output = self.cw('status').stdout
+        self.assertIn(f'FYI pending:\n- {test_cw.DAY}/fyi | 2 FYI | latest: second {"x" * 70}...\nDetails:', output)
+        hint = 'running >1d; hand over at next natural break'
+        flagged = [line for line in output.splitlines() if hint in line]
+        self.assertEqual(len(flagged), 1)
+        self.assertIn(f'{old_day}/long.md', flagged[0])
+        p.write_text(records.receipt_append(p.read_text(), 'REPORT (carried): watcher idle note to t1 [fyi<=2]', 'carried'))
+        self.assertNotIn('FYI pending', self.cw('status').stdout)
+        self.assertEqual(self.calls(), [])
+
     def test_empty_board_omits_all_three_sections(self):
         self.assertEqual(self.cw('status').stdout.splitlines(), ['Details:', 'coordinator *: - -'])
 
