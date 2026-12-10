@@ -47,9 +47,9 @@ CHAT_SEATS = ('discussion', 'research')
 BUNDLED_TEMPLATES = ('seats.tsv', 'task.md', 'project.md', 'project-index.md', 'agents-block.md',
                      'start-prompt.txt', 'discuss-prompt.txt', 'research-prompt.txt', 'handover-prompt.txt', 'adopt-prompt.txt',
                      'lessons-day.md', 'lessons-readme.md', 'cowork-readme.md', 'plans-index.md',
-                     'plans-readme.md', 'brief-template.md', 'cowork-gitignore')
+                     'plans-readme.md', 'brief-template.md', 'docs-readme.md', 'cowork-gitignore')
 LINT_TEMPLATES = tuple(name for name in BUNDLED_TEMPLATES if name not in
-                       ('seats.tsv', 'project-index.md', 'plans-index.md', 'plans-readme.md', 'brief-template.md'))
+                       ('seats.tsv', 'project-index.md', 'plans-index.md', 'plans-readme.md', 'brief-template.md', 'docs-readme.md'))
 BEGIN = '<!-- agent-co-work:begin v2 -->'
 END = '<!-- agent-co-work:end -->'
 FIELDS = {'task', 'kind', 'project', 'line', 'parent', 'seat', 'agent', 'args', 'terminal', 'status', 'approved', 'worktree'}

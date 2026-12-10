@@ -153,7 +153,7 @@ class ProjectDirectoryTests(unittest.TestCase):
         self.install()
         shutil.rmtree(self.root / 'docs/plans')
         self.assert_project_new_plans_unchanged()
-        self.assertEqual(list((self.root / 'docs').iterdir()), [])
+        self.assertEqual(list((self.root / 'docs').iterdir()), [self.root / 'docs/README.md'])
 
     def test_project_new_skips_ambiguous_docs_or_plans_directories(self):
         for number, alternate in enumerate(('Docs', 'docs/Plans')):

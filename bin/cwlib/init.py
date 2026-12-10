@@ -137,17 +137,26 @@ def init(root, args):
         'cowork/.gitignore': assets['templates/cowork-gitignore'],
     })
     plans = None
+    docs_readme = None
     skip_plans = 'Note: plans unchanged (ambiguous, non-directory, symlinked, or unreadable docs entry).'
     try:
         docs = [p for p in root.iterdir() if p.name.casefold() == 'docs']
         if not docs:
             plans = 'docs/plans'
+            docs_readme = 'docs/README.md'
         elif len(docs) != 1 or docs[0].is_symlink() or not docs[0].is_dir():
             print(skip_plans)
-        elif not any(p.name.casefold() == 'plans' for p in docs[0].iterdir()):
-            plans = f'{docs[0].name}/plans'
+        else:
+            has_plans = any(p.name.casefold() == 'plans' for p in docs[0].iterdir())
+            docs_readme = f'{docs[0].name}/README.md'
+            if not has_plans:
+                plans = f'{docs[0].name}/plans'
     except OSError:
         print(skip_plans)
+    if docs_readme is not None:
+        path = root / docs_readme
+        if not path.exists() and not path.is_symlink():
+            contents[docs_readme] = assets['templates/docs-readme.md']
     if plans is not None:
         if fresh and not args.upgrade:
             contents[f'{plans}/README.md'] = assets['templates/plans-index.md']

@@ -241,6 +241,14 @@ def lint(root):
                 size = path.stat().st_size
                 if size > cap:
                     warnings.append(f'{rel}: {size} bytes (guideline {cap})')
+    for docs in sorted(p for p in root.iterdir() if p.name in ('docs', 'Docs') and p.is_dir()):
+        for path in sorted((docs / 'plans').glob('*.md')):
+            if path.name in ('README.md', 'INDEX.md', 'brief-template.md') or not path.is_file():
+                continue
+            lines = core.read(core.inside(root, path)).splitlines()[:30]
+            if not any(re.fullmatch(r'##[ \t]+Summary(?:[ \t]+#+)?[ \t]*', line)
+                       or line.startswith('Summary:') for line in lines):
+                warnings.append(f'{path.relative_to(root).as_posix()}: missing Summary in the first 30 lines')
     for violation in violations:
         print(violation)
     for warning in warnings:

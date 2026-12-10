@@ -7,7 +7,7 @@ description: Prepare and run a user-approved task queue while the user is away, 
 
 Use when the user says they will be away. The request and the user's go may come through the research seat, which quotes them in its report; record such approval as `user via research seat, quoted`. Read [cowork](../cowork/SKILL.md) for records, approval commands, audits, scheduled checks, and handover; each project coordinator owns its queue under the user; repo-wide work belongs to the default (`*`) coordinator.
 
-1. **Window first.** Ask roughly how long the user will be away, their expected return, and what ends the window. Estimate each task's duration, reserve about 20% buffer, and order the queue to leave the most finished work. Include optional extra tasks for an early finish. At the expected return time, finish the current step, start nothing new, and keep checks running.
+1. **Window first.** Ask roughly how long the user will be away, their expected return, and what ends the window (default: only when the user says they are back or ends away, directly or quoted via the research seat). Estimate each task's duration, reserve about 20% buffer, and order the queue to leave the most finished work. Include optional extra tasks for an early finish. At the expected return time, finish the current step, start nothing new, and keep checks running.
 2. **Before.** Ask all questions now. Create `cowork/projects/<project>/<date>/away.md` (`kind: task`, `seat: coordinator`, project as fits); its Brief is the away plan, with these sections:
 
 ```markdown
@@ -19,7 +19,7 @@ Limits: <tokens, GPU, time, cost>
 ```
 
 3. **Approve once.** Show the formatted task list and full plan. The user's single "go" approves the plan and every listed Brief, including optional extras; use `cw set` to record `approved: user, <date>` (note `away plan` in each State) and `status: approved` on the away record and queued tasks. Begin only after that approval; start nothing outside the approved queue.
-4. **During.** Ask no questions and request no approvals from the user. Apply a pre-answer and log `decided`. An unforeseen hard question (science, scope, budget, risk, a failed gate), or any deletion, data move, destructive Git, push, or external write not pre-authorized by name, parks the affected task: use `cw set` for `status: blocked`, write `BLOCKED:` in its State, and log `parked`. Continue independent queued tasks. For other unforeseen questions, take the reversible conservative choice and log `decided`.
+4. **During.** Ask no questions and request no approvals from the user. The window ends only when the user says they are back or ends away (directly or quoted via the research seat); answers the user gives during the window are pre-answers. Apply a pre-answer and log `decided`; continue the queue, no return summary. An unforeseen hard question (science, scope, budget, risk, a failed gate), or any deletion, data move, destructive Git, push, or external write not pre-authorized by name, parks the affected task: use `cw set` for `status: blocked`, write `BLOCKED:` in its State, and log `parked`. Continue independent queued tasks. For other unforeseen questions, take the reversible conservative choice and log `decided`.
    Keep State current. Scheduled checks and audit tiers apply unchanged; the coordinator accepts steps and drafts Wrap-ups. Accepted tasks without a pending user decision close as in skill cowork; the rest stop at `wrap-up`. Takeaways wait for the user.
    Append every decision, parked task, issue, completion, and check to `output/<project>/<yyyymmdd>/away/log.md`, one event per line:
 
@@ -27,7 +27,7 @@ Limits: <tokens, GPU, time, cost>
 - <time> [decided|parked|issue|done|check] <task>: <what>; <evidence>
 ```
 
-5. **Return.** On the user's next message, first send this summary in the user's language (per AGENTS.md), then continue. Translate the template headings for that response. Fill the away record's Wrap-up and set its status to `wrap-up` until the user answers; never infer their decisions.
+5. **Return.** When the user explicitly says they are back or ends away (directly or quoted via the research seat), first send this summary in the user's language (per AGENTS.md), then continue. Translate the template headings for that response. Fill the away record's Wrap-up and set its status to `wrap-up` until the user answers; never infer their decisions.
 
 ```markdown
 Window: <start to return>; Queue progress: <n/m completed>

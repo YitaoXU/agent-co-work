@@ -340,7 +340,8 @@ class CWTests(unittest.TestCase):
         self.assertEqual(self.calls(), [])
 
     def test_fresh_init_creates_plan_docs_from_bundled_templates(self):
-        targets = {'docs/plans/README.md': 'plans-index.md',
+        targets = {'docs/README.md': 'docs-readme.md',
+                   'docs/plans/README.md': 'plans-index.md',
                    'docs/plans/brief-template.md': 'brief-template.md'}
         before = self.snapshot()
         plan = self.cw('init').stdout
@@ -361,16 +362,46 @@ class CWTests(unittest.TestCase):
         (docs / 'retained.md').write_bytes(b'Project-owned docs\r\n')
         before = self.snapshot()
         plan = self.cw('init').stdout
+        self.assertIn('Docs/README.md: create', plan)
         self.assertIn('Docs/plans/README.md: create', plan)
         self.assertIn('Docs/plans/brief-template.md: create', plan)
         self.assertNotIn('docs/plans/', plan)
         self.assertEqual(before, self.snapshot())
         self.cw('init', '--apply')
+        self.assertEqual((docs / 'README.md').read_bytes(), (REPO / 'templates/docs-readme.md').read_bytes())
         for name, template in (('README.md', 'plans-index.md'), ('brief-template.md', 'brief-template.md')):
             self.assertEqual((docs / 'plans' / name).read_bytes(), (REPO / 'templates' / template).read_bytes())
         self.assertEqual([p.name for p in self.root.iterdir() if p.name.casefold() == 'docs'], ['Docs'])
         after = self.snapshot()
         self.assertEqual(before, {p: after[p] for p in before})
+        self.assertEqual(self.calls(), [])
+
+    def test_installed_init_and_upgrade_create_missing_docs_readme_from_bundle(self):
+        self.install()
+        readme = self.root / 'docs/README.md'
+        installed = self.root / 'cowork/cw'
+        for flags in ((), ('--upgrade',)):
+            with self.subTest(flags=flags):
+                readme.unlink()
+                before = self.snapshot()
+                self.assertIn('docs/README.md: create', self.cw('init', *flags, script=installed).stdout)
+                self.assertEqual(before, self.snapshot())
+                self.cw('init', *flags, '--apply', script=installed)
+                self.assertEqual(readme.read_bytes(), (REPO / 'templates/docs-readme.md').read_bytes())
+        self.assertEqual(self.calls(), [])
+
+    def test_init_and_upgrade_preserve_existing_docs_readme(self):
+        readme = self.root / 'Docs/README.md'
+        readme.parent.mkdir()
+        readme.write_bytes(b'Project-owned docs\r\n\xff\n')
+        readme.chmod(0o640)
+        before = (readme.read_bytes(), readme.stat().st_mtime_ns, readme.stat().st_mode)
+        for flags in ((), ('--apply',), ('--upgrade',), ('--upgrade', '--apply')):
+            with self.subTest(flags=flags):
+                output = self.cw('init', *flags).stdout
+                self.assertNotIn('Docs/README.md: create', output)
+                self.assertNotIn('Docs/README.md: replace', output)
+                self.assertEqual(before, (readme.read_bytes(), readme.stat().st_mtime_ns, readme.stat().st_mode))
         self.assertEqual(self.calls(), [])
 
     def assert_fresh_init_skips_plans(self):
@@ -470,8 +501,13 @@ class CWTests(unittest.TestCase):
                         output = self.cw('init', *flags).stdout
                         self.assertNotIn('no plans folder found', output)
                         self.assertNotIn('Note: plans unchanged', output)
-                        self.assertEqual(before, {p: value for p, value in self.snapshot().items()
-                                                  if p.split('/')[0].casefold() == 'docs'})
+                        after = self.snapshot()
+                        self.assertEqual(before, {p: after[p] for p in before})
+                        readme = self.root / docs / 'README.md'
+                        if flags:
+                            self.assertEqual(readme.read_bytes(), (REPO / 'templates/docs-readme.md').read_bytes())
+                        else:
+                            self.assertFalse(readme.exists())
                         self.assertEqual(entries, sorted(str(p.relative_to(folder)) for p in folder.rglob('*')))
                         self.assertEqual([p.name for p in self.root.iterdir() if p.name.casefold() == 'docs'], [docs])
         self.assertEqual(self.calls(), [])
@@ -498,7 +534,8 @@ class CWTests(unittest.TestCase):
         self.assertEqual(before, self.snapshot())
         output = self.cw('init', '--upgrade', '--apply').stdout
         self.assertEqual(output.count(note), 1)
-        self.assertFalse((self.root / 'docs').exists())
+        self.assertFalse((self.root / 'docs/plans').exists())
+        self.assertEqual((self.root / 'docs/README.md').read_bytes(), (REPO / 'templates/docs-readme.md').read_bytes())
         self.assertTrue((self.root / 'cowork/cw').is_file())
         self.assertEqual(self.calls(), [])
 
@@ -2673,6 +2710,38 @@ sys.exit(99)
         self.assertIn('Validation OK; 6 over guideline.', output)
         for finding in ('Goal has 4', 'State has 11', 'Handover has 21', 'guideline 60', 'guideline 40', 'Duplicate:'):
             self.assertIn(finding, output)
+
+    def test_lint_advises_on_plan_docs_without_an_early_summary(self):
+        self.install()
+        plans = self.root / 'docs/plans'
+        contents = {
+            'missing.md': '# Plan\nNo overview yet.\n',
+            'heading.md': '# Plan\n\n## Summary\nOverview.\n',
+            'inline.md': '# Plan\nSummary: Overview.\n',
+            'boundary.md': '\n' * 29 + '## Summary\nOverview.\n',
+            'late.md': '\n' * 30 + 'Summary: Too late.\n',
+            'README.md': '# Index\n',
+            'INDEX.md': '# Index\n',
+            'brief-template.md': '# Template\n',
+            'nested/missing.md': '# Nested plan\n',
+        }
+        for name, content in contents.items():
+            path = plans / name
+            path.parent.mkdir(exist_ok=True)
+            path.write_text(content)
+        (self.root / 'docs/other.md').write_text('# Other doc\n')
+        for docs in ('docs', 'Docs'):
+            with self.subTest(docs=docs):
+                if docs == 'Docs':
+                    (self.root / 'docs').rename(self.root / 'Docs')
+                before = self.snapshot()
+                output = self.cw('lint').stdout
+                self.assertEqual(before, self.snapshot())
+                warnings = [line for line in output.splitlines() if line.startswith('over guideline:')]
+                expected = [f'over guideline: {docs}/plans/{name}: missing Summary in the first 30 lines; consider cowork-consolidate'
+                            for name in ('late.md', 'missing.md')]
+                self.assertEqual(warnings, expected)
+                self.assertIn('Validation OK; 2 over guideline.', output)
 
     def test_lint_checks_skill_byte_budgets_for_installs_and_kit(self):
         self.install()
