@@ -5,25 +5,41 @@ from functools import cache
 import json
 import os
 import shlex
+import time
 
 from . import coords, core, git, herdr, index, locks, monitor, records, seats, watch
+
+
+def print_wrap_up(text, limit=None):
+    placeholder = '- Branches and worktrees: -'
+    placeholders = (placeholder, placeholder + '  (removed at merge, or each retained one with its reason)')
+    lines = [line for line in records.section(text, 'Wrap-up').splitlines()
+             if line.strip() and line not in placeholders]
+    if lines:
+        print('Wrap-up:', *lines[:limit], sep='\n')
+        if limit is not None and len(lines) > limit:
+            print('... (truncated)')
 
 
 def check(root, args):
     p, text, values = records.load_task(root, args.taskfile)
     tid = records.task_terminal(values)
-    if tid == '-':
-        print('No terminal assigned.')
-    elif not os.environ.get('HC_TERMINAL_ID'):
-        print(shlex.join(['hc', 'get', tid, '--json']))
-    else:
-        print(json.dumps(herdr.hc('get', tid, '--json')))
-    print('\n'.join([line for line in records.section(text, 'State').splitlines() if line.strip()][-3:]))
+    try:
+        if tid == '-':
+            print('No terminal assigned.')
+        elif not os.environ.get('HC_TERMINAL_ID'):
+            print(shlex.join(['hc', 'get', tid, '--json']))
+        else:
+            print(json.dumps(herdr.hc('get', tid, '--json')))
+    finally:
+        print('\n'.join([line for line in records.section(text, 'State').splitlines() if line.strip()][-3:]))
+        print_wrap_up(text, limit=10)
 
 
-def collect_status(root, for_handover=False):
+def collect_status(root, for_handover=False, compact=False):
     needs_user, needs_coordinator, running, fyi_rows, details = [], [], [], [], []
     observed_coordinators = set()
+    now_ms = time.time() * 1000 if compact and not for_handover else None
 
     @cache
     def observe(tid):
@@ -95,13 +111,21 @@ def collect_status(root, for_handover=False):
             flags = []
         if blocked:
             flags.append('BLOCKED: in State')
-        if status == 'running' and (dt.date.today() - dt.datetime.strptime(p.parent.name, '%Y%m%d').date()).days >= 2:
+        duration = None
+        if status == 'running':
+            if (dt.date.today() - dt.datetime.strptime(p.parent.name, '%Y%m%d').date()).days >= 2:
+                duration = '>1d'
+            elif live and now_ms is not None:
+                created = info.get('created_ms')
+                if type(created) in (int, float) and 0 < created <= now_ms and now_ms - created >= 12 * 3600 * 1000:
+                    duration = '>12h'
+        if duration:
             try:
                 long_life = seats.effective_seat(root, values['seat'], values.get('agent', '-'))['life'] == 'long'
             except core.CWError:
                 long_life = False
             if long_life:
-                flags.append('running >1d; hand over at next natural break')
+                flags.append(f'running {duration}; hand over at next natural break')
         flags.extend(action_flags)
         if for_handover and not live:
             continue
@@ -145,8 +169,8 @@ def collect_status(root, for_handover=False):
     return {**board, 'Details': details}
 
 
-def status(root):
-    board = collect_status(root)
+def status(root, compact=False):
+    board = collect_status(root, compact=compact)
     path = core.inside(root, 'cowork') / '.watch.lock'
     if path.exists():
         held, owner = watch.watch_lock_info(path)
@@ -160,8 +184,13 @@ def status(root):
         elif not owner.get('monitor_timers'):
             warning.append(watch.MONITOR_RESTART_WARNING)
         board['Monitors'] = monitored + warning
+    if compact:
+        board['Details'] = [line for line in board['Details'] if ' ! ' in line or line.startswith('lock ')]
+        if not any(board.values()):
+            print('Status: OK')
+            return
     for title, rows in board.items():
-        if rows or title == 'Details':
+        if rows or (title == 'Details' and not compact):
             print(f'{title}:', *rows, sep='\n')
             if title == 'Needs you' and len(rows) > 3:
                 print(f'! {len(rows)} items wait for the user; queue further Briefs/Wrap-ups')

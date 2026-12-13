@@ -66,9 +66,9 @@ cowork/cw lint
 
 打开 Herdr，用标签栏的 `+` 在项目文件夹打开终端。在其中启动协调员 CLI，粘贴[协调员提示词](../README.zh.md#协调员提示词)。
 
-启动席位时，`cowork/cw start` 把调用方的 `herdr.space=<id>` 标签传给 `hc run`，不设置 `herdr.tab`，请求在同一空间创建新标签页。长席位使用 `--no-parent`，短席位使用 `--parent <caller t-id>`。
+启动席位时，`cowork/cw start` 把调用方的 `herdr.space=<id>` 标签传给 `hc run`，不设置 `herdr.tab`，请求在同一空间创建新标签页。长席位使用 `--no-parent`；短席位使用 `--parent <caller t-id>`，且仅当 `COWORK_NO_WATCH != 1` 且启动时已有活跃监听器持有 `cowork/.watch.lock` 时追加 `--no-notify`（因此首次启动、`COWORK_NO_WATCH=1` 或监听器不可用时仍保留 Herdr 父终端回退通知）。
 
-首次 `init --apply`、已送达任务的启动（含交接）及 `handover --accept` 还会通过 `herdr-app` 设置前端 tab 名称。匹配终端 ID 及可用的 space/tab 标签，已同名时不操作；新后台 tab 最多查询三次，间隔 0.1 秒。每条 GUI 命令限时 5 秒，缺少程序或命名失败不影响主命令。调用方名称为空时先取 hc title，再回退到 init 的 `<today>-coordinator` 或接管记录的 `<yyyymmdd>-<task>` 标识。
+首次 `init --apply`、已送达任务的启动（含交接）、`handover --accept` 及 `cw rebind` 还会通过 `herdr-app` 设置前端 tab 名称。匹配终端 ID 及可用的 space/tab 标签，已同名时不操作；新后台 tab 最多查询三次，间隔 0.1 秒。每条 GUI 命令限时 5 秒，缺少程序或命名失败不影响主命令。调用方名称为空时先取 hc title，再回退到 init 的 `<today>-coordinator` 或接管记录的 `<yyyymmdd>-<task>` 标识。
 
 `agy` 启动顺序为 run → wait → 发送任务，不再发送开场轮次或 `/rename` 按键。首次 init/接管且 hc 识别调用方为 agy 时，或查询自身任务且记录中的终端与 `HC_TERMINAL_ID` 相符时（含 `cw report`，每次命令最多一次），通过本地 `UpdateConversation` 接口同步会话名称。需要同时存在 `ANTIGRAVITY_LS_ADDRESS`、`ANTIGRAVITY_CSRF_TOKEN` 和 `ANTIGRAVITY_CONVERSATION_ID`；地址仅接受回环 host:port（localhost、127.0.0.1、::1 或 [::1]，端口 1–65535），禁用代理与重定向，限时 2 秒，错误不阻断主命令。启动子席位或发起交接不会重命名调用方自己的会话。Codex 保留原 `/rename` 按键流程。
 
@@ -102,7 +102,7 @@ Claude 的 effort 为 `low`、`medium`、`high`、`xhigh`、`max`；agy 列出�
 
 ## 研究席位
 
-面向研究型项目的可选长期席位（`seat: research`，无父任务）：用户让协调员“开启研究模式”，协调员创建并启动它、告知标签页名称，然后留在后台。用户在该标签页与研究席位讨论科学问题；它拥有 `ideas` 与计划文档，直接阅读证据，不启动任何工作。普通项目只保留一个协调员，无需研究席位。单一入口下，用户只与研究席位交流（想法、结果、进展、Plan/Brief 批准、离席请求），它用 `cw report` 逐字转达用户的原话，由协调员记录；有研究席位在线时，协调员把每一项用户决定（失败与停止关卡、预算、删除、发布、推送）都用 `hc send` 交给它，由它用用户的语言如实转达问题（对照证据核对并附上自己的建议），并把用户的回答逐字带回；仅在没有在线研究席位时，协调员才直接联系用户。它仅在三个事件用普通 `cw report` 通知协调员：计划文档新增 `## Decisions` 条目、`Status: ready-for-brief`、最终 readout。计划文档的 Decisions 只记科学与设计；授权（发布、花费、Plan/Brief 批准）由协调员记录在项目 README 的 Decisions 中，并为每份计划只加一次链接。有研究席位时协调员不做科学判断：它检查证据完整性，并用 `hc send` 发送 `evidence ready: <path>`；工作席位只汇报数字；研究席位完整阅读证据、选定结果行并撰写 readout。默认模型为 opus（`claude claude-opus-5-5 high long`）；研究模式下协调员席位在下次交接时换用较轻的配置（由协调员请用户选择 Neon `agy gemini-4-neon-xhigh xhigh`（仅在装有 agy 时提供）或 Sonnet `claude claude-sonnet-5-5 high`），结束研究模式时恢复原配置。它不在判断所依赖的证据上省 token（省在聊天和重复阅读上）：批量视觉或日志证据（大量图片、长日志）交给子 agent 汇总成一张表，单个决定性证据由它亲自阅读；命名、布局、数量等约定在 `ready-for-brief` 前与用户一次敲定（后续变更记为新的 Decision 并注明返工成本）；一组用户决定定稿时，在同一条消息中提出下一步行动。共有两种交接：协调员交接时，新协调员告知在线的研究席位自己的名称（后者重发未送达的报告），并经它转达决定；研究席位在连续交流期间上下文可增长至约 60%，并在达到约 60%、被用户要求，或超过约 40% 后遇到自然断点（新增一批 Decisions、`ready-for-brief`、最终 readout、一天结束）且下次交流可能间隔超过一小时时（避免 1 小时缓存过期后冷启动）交接：在记录中写 ≤10 行的 `## Handover`，报告 `research handover needed`，由协调员启动接任的研究 step，它报告 `research handover accepted` 后关闭旧记录（`cw handover` 只覆盖协调员地址行）。`cw upgrade` 等仅协调员命令仍由协调员执行；研究席位把发布通知转交协调员。离席模式相互独立：用户可让研究席位发起，它把请求和用户“go”的原话转给协调员（见技能 `cowork-research`、`cowork-away`）；离席窗口仅在用户明确表示回来或结束离席时（直接说明或经研究席位原话转达）才结束，期间用户的回复只作预先答复（记为 `decided`、继续队列、不发归来汇总）。
+面向研究型项目的可选长期席位（`seat: research`，无父任务）：用户让协调员“开启研究模式”，协调员创建并启动它、告知标签页名称，然后留在后台。用户在该标签页与研究席位讨论科学问题；它拥有 `ideas` 与计划文档，直接阅读证据，不启动任何工作。普通项目只保留一个协调员，无需研究席位。单一入口下，用户只与研究席位交流（想法、结果、进展、Plan/Brief 批准、离席请求），它用 `cw report` 逐字转达用户的原话，由协调员记录；有研究席位在线时，协调员把紧急用户决定（失败与停止关卡、预算、删除、发布、推送）立即用 `hc send` 交给它（非紧急转达暂存于 `State` 批量发送，跳过 FYI，避免冷唤醒，并在交接时保留未送达项），由它用用户的语言如实转达问题（对照证据核对并附上自己的建议），并把用户的回答逐字带回；仅在没有在线研究席位时，协调员才直接联系用户。它仅在三个事件用普通 `cw report` 通知协调员：计划文档新增 `## Decisions` 条目、`Status: ready-for-brief`、最终 readout。在 `Status: ready-for-brief` 时，若报告一并携带用户对该冻结计划版本的执行批准原话（且已满足适用的顾问模式），协调员即可将该授权、日期与计划路径记入 README `Decisions`，写一行编号 Brief 引用确切计划小节（命令、选择、范围、预算、验收、停止条件、输出），运行 `cowork/cw set <taskfile> status=approved "approved=user, YYYY-MM-DD"` 并直接派发，省去第二次审批往返；任何缺口、参数变更、新增费用、删除、数据迁移或发布仍走常规审批。计划文档的 Decisions 只记科学与设计；授权（发布、花费、Plan/Brief 批准）由协调员记录在项目 README 的 Decisions 中，并为每份计划只加一次链接。有研究席位时协调员不做科学判断：它检查运行关卡与证据完整性，并用 `hc send` 发送 `evidence ready: <path>`，不再重复全文阅读决定性科学产出（仍保留运行验收与必需的独立审计）；工作席位只汇报数字；研究席位完整阅读证据、选定结果行并撰写 readout。默认模型为 opus（`claude claude-opus-5-5 high long`）；研究模式下协调员席位在下次交接时换用较轻的配置（由协调员请用户选择 Neon `agy gemini-4-neon-xhigh xhigh`（仅在装有 agy 时提供）或 Sonnet `claude claude-sonnet-5-5 high`），结束研究模式时恢复原配置。它不在判断所依赖的证据上省 token（省在聊天和重复阅读上）：批量视觉或日志证据（大量图片、长日志）交给子 agent 汇总成一张表，单个决定性证据由它亲自阅读；命名、布局、数量等约定在 `ready-for-brief` 前与用户一次敲定（后续变更记为新的 Decision 并注明返工成本）；一组用户决定定稿时，在同一条消息中提出下一步行动。共有两种交接：协调员交接时，新协调员告知在线的研究席位自己的名称（后者重发未送达的报告），并经它转达决定；研究席位在上下文偏重（约 50–60% 窗口，或在 1M 级 CLI 上约 150–200k token／连续多轮汇报）或用户要求时触发交接，并在自然断点（新增一批 Decisions、`ready-for-brief`、最终 readout、一天结束）刷新 ≤10 行的 `## Handover`。若预计空窗超过 1 小时且上下文偏重，请用户热执行 `/compact`，或将 `research handover needed` 延后到回归后再发（因为该报告会立即触发启动；绝不为执行 `/compact` 唤醒已变冷的重上下文标签页）。正式交接时报告 `research handover needed`，由协调员启动接任的研究 step，它报告 `research handover accepted` 后关闭旧记录（`cw handover` 只覆盖协调员地址行；旧终端退出后的同会话恢复使用 `cw rebind <taskfile>`）。`cw upgrade` 等仅协调员命令仍由协调员执行；研究席位把发布通知转交协调员。离席模式相互独立：用户可让研究席位发起，它把请求和用户“go”的原话转给协调员（见技能 `cowork-research`、`cowork-away`）；离席窗口仅在用户明确表示回来或结束离席时（直接说明或经研究席位原话转达）才结束，期间用户的回复只作预先答复（记为 `decided`、继续队列、不发归来汇总）。
 
 ## 资源与锁
 
@@ -119,9 +119,9 @@ Claude 的 effort 为 `low`、`medium`、`high`、`xhigh`、`max`；agy 列出�
 
 短 Brief 留在任务记录中。超过约 20 行、跨多个任务或需要作为项目文档保留的 Brief 放在 `docs/plans/<project>/`（无项目时为 `_misc`），任务记录引用它；根 README 索引这些目录，Brief 模板保留在根目录。计划使用 `NNN-<slug>.md`，Brief 使用 `NNN-<slug>-brief.md`，三位编号永不复用。每个项目或工作线目录各有 README，也可设下级子目录；编号按目录独立，除非父 README 声明共用编号。协调员在命名阶段转换和 Wrap-up/结项时更新计划 README 的 State 单元格，每格只写一句简短状态；执行细节保留在任务 State 和 `output/<project>/<yyyymmdd>/<task>/log.md`。计划文档以 `Status:` 和 `Summary` 开头（见“项目文档布局与重构”）。
 
-- `cw report "<conclusion>; <path>"` 向协调员发送带任务前缀的消息。`--to <task>` 优先解析发送方同日记录，否则使用最新同名记录，发送给活跃目标并抄送协调员；发送者就是当前协调员时跳过自己的抄送。目标缺失则只通知协调员，无收件方时退出码为 1；`--to` 不附带 FYI。每个直接收件方都有送达回执。`cw report --fyi "<conclusion>; <path>"` 不发送，只记录一条 `REPORT (fyi)` 回执（不可与 `--to` 同用）；该任务下一次送达的普通汇报附带待发 FYI：`(+N FYI: c1 | c2 | c3 ...; rest in Receipts)`，监听器的空闲通知（见下文）同样附带。凡是其他席位、协调员或你需要据此行动的事项都用普通汇报：有人在等的已提交作业、同步、决策、阶段或关卡完成（包括 `cw lock release` 通知本身）、转入空闲或等待。`--fyi` 只用于无人需要据此行动的进展。FYI 回执从不算作未送达或未读；`cw status` 在 `FYI pending` 下列出有待发 FYI 的任务（条数和最新结论）。
-- 报告发送最多尝试三次，每次约 180 秒，整条命令共用 10 分钟预算（含 `--to` 的两个收件方）。每次重试前读取目标屏幕；正文已显示则视为送达，不再重发。进度写入 stderr，stdout 只输出一行最终送达结果（送达退出 0，失败退出 1），仅最终结果产生回执。任务投递、按键、启动及其他通知保持原有行为。
-- 未送达报告留在 `State`；送达、已读及已送达的交接确认写入 State 后按需创建的 `Receipts`，不计入长度。`cw status` 和 `cw ack` 读取两节，兼容旧 State 回执。协调员读完证据后运行 `cw ack <taskfile>`，确认未送达或送达但未读的报告；命令打印确认项，无待确认项时输出 `nothing pending`。仅追加的序号保留跨节顺序，再次失败会重新标记。已关闭记录只显示终端仍活跃或报告未送达的标记，status 不提示未读报告及已移除终端错误；未读仍阻止关闭。BLOCKED 只由头部 `blocked`，或去掉 `- ` 与可选日期时间前缀后以 `BLOCKED:` 开头的 State 行触发；后续 `UNBLOCKED:` 消除标记，引用他人的 BLOCKED 不触发。
+- `cw report "<conclusion>; <path>"` 向协调员发送带任务前缀的消息（未设置 `COWORK_TASK` 且调用方不持有协调员地址行时，`cw report` 也会匹配分配给 `HC_TERMINAL_ID` 的唯一未关闭 `research`/`discussion` 步骤）。请在沙盒外运行 `cowork/cw report` 和 `cowork/cw lock release/expect`。`--to <task>` 优先解析发送方同日记录，否则使用最新同名记录，发送给活跃目标并抄送协调员；发送者就是当前协调员时跳过自己的抄送。目标缺失则只通知协调员，无收件方时退出码为 1；`--to` 不附带 FYI。每个直接收件方都有送达回执。`cw report --fyi "<conclusion>; <path>"` 不发送，只记录一条 `REPORT (fyi)` 回执（不可与 `--to` 同用）；该任务下一次送达的普通汇报附带待发 FYI：`(+N FYI: c1 | c2 | c3 ...; rest in Receipts)`，监听器的空闲通知（见下文）同样附带。凡是其他席位、协调员或你需要据此行动的事项都用普通汇报：有人在等的已提交作业、同步、决策、阶段或关卡完成（包括 `cw lock release` 通知本身）、转入空闲或等待。`--fyi` 只用于无人需要据此行动的进展。FYI 回执从不算作未送达或未读；`cw status` 在 `FYI pending` 下列出有待发 FYI 的任务（条数和最新结论）。
+- 报告发送最多尝试三次，每次约 180 秒，整条命令共用 10 分钟预算（含 `--to` 的两个收件方）。每次重试前读取目标屏幕；正文已显示则视为送达，不再重发。但若首次本地拉起 `hc` 在发送任何消息前就因确认的本地 `EPERM`（`Errno 1`，含 `--to` 查找目标）被拒绝，`cw report` 会立即快速失败（不重试、不写入 `REPORT (undelivered)` 或误判的 `skipped` 回执、保留待发 FYI），提示在沙盒外重跑 `cowork/cw report`；若 `--to` 已送达对端而仅协调员抄送遇到 `EPERM`（或之前尝试结果不明），则保留已送达回执并仅提示补救未送达副本，不重发整次扇出。进度写入 stderr，stdout 只输出一行最终送达结果（送达退出 0，失败退出 1），仅最终结果产生回执。任务投递、按键、启动、交接及锁通知保持原有行为。
+- 未送达报告留在 `State`；送达、已读及已送达的交接确认写入 State 后按需创建的 `Receipts`，不计入长度。`cw status` 和 `cw ack` 读取两节，兼容旧 State 回执。协调员先用 `cw check` 查看完成情况再按需读完整记录，读完证据后可用 `cw set <taskfile> status=closed --ack` 一步确认已送达但未读的报告并关闭验收通过的工作席位（但会拒绝 `undelivered` 项）；需保持记录开启或清除已复核的 `undelivered` 报告时，运行独立的 `cw ack <taskfile>`；`cw ack` 打印确认项，无待确认项时输出 `nothing pending`。仅追加的序号保留跨节顺序，再次失败会重新标记。已关闭记录只显示终端仍活跃或报告未送达的标记，status 不提示未读报告及已移除终端错误；未读仍阻止关闭。BLOCKED 只由头部 `blocked`，或去掉 `- ` 与可选日期时间前缀后以 `BLOCKED:` 开头的 State 行触发；后续 `UNBLOCKED:` 消除标记，引用他人的 BLOCKED 不触发。
 - `cw index` 生成以 60 行为建议长度的概览：按项目/线路分组的活跃 task/seat，以及近 7 天关闭的记录。step 汇总为父任务行上的计数（同日父任务优先，否则最新）；无父任务的 step 留在所属项目目录中。超出时仍写入概览并告警；应进行整理。
 - `cw lessons [yyyymmdd]` 从 Wrap-up/旧 Debrief 刷新每日 From tasks，保留 Takeaways。
 - `cw lint` 打印安装版本、校验头部和项目状态，并检查非空节行数：Goal <=3、State <=10、Handover <=20、项目 Decisions <=20。文件建议长度为教训 README <=40、概览 <=60；项目历史归档不受 Decisions 检查。长度超出与超过 40 字符的完全重复行输出 `over guideline: ...; consider cowork-consolidate`，退出码为 0。已关闭的任务记录不参与长度和重复行建议检查。保持简洁，超出时整理。项目/任务头部、名称、席位格式与路径/符号链接越界仍以退出码 1 失败。
@@ -130,9 +130,9 @@ Claude 的 effort 为 `low`、`medium`、`high`、`xhigh`、`max`；agy 列出�
 
 `cw start` 执行审批检查：任务须有用户批准且状态为 approved/running/blocked（running 或 blocked 的任务可重新启动）；有父任务的 worker 步骤要求父任务满足同样条件；advisor 步骤可在批准前运行，用于准备 Plan 和 Brief；独立步骤和席位不受此限。新产出默认放在 `output/<project>/<yyyymmdd>/<task>/`；项目可在 `AGENTS.md` 标记块之外声明一行 `cowork-outputs: <template>`（`{project}`、`{yyyymmdd}`、`{task}`），`cw start` 会打印解析后的默认路径。`AGENTS.md` 可声明各类文件的位置而不移动已有文件；声明的布局优先，Brief 指定的路径始终优先。
 
-`cw new` 拒绝非协调员的 `COWORK_SEAT`，未设置时允许。任务模板包含 `args: -`，仍可读取旧记录的 `size:` 字段和 `## Debrief` 经验条目。用 `cw set` 修改头部。
+`cw new` 拒绝非协调员的 `COWORK_SEAT`，未设置时允许。精简后的 `templates/task.md` 保留 `args: -`，省略了 frontmatter 行内注释与末尾的分支占位括号说明；仍可读取旧记录的 `size:` 字段和 `## Debrief` 经验条目。用 `cw set` 修改头部。
 
-执行 `cw set <taskfile> status=closed` 会以 `hc kill`、`hc rm` 结束活跃工作席位终端，并在 State 记录时间和结果。终端已被移除（`not_found`）时无需操作或新增回执，记录照常关闭。终端工作中或存在未送达／未读报告时，拒绝且不修改头部；应先阅读并 ack。`--keep-terminal` 跳过终端处理，`wrap-up` 不触碰终端。协调员记录须先交出所有地址行才能关闭；其终端默认保留并提示需用户同意；传入 `--user-approved` 才结束并记录授权。`cw status` 标记 `! closed, live terminal`，席位生命周期仍沿用配置。
+执行 `cw set <taskfile> status=closed` 会以 `hc kill`、`hc rm` 结束活跃工作席位终端，并在 State 记录时间和结果。终端已被移除（`not_found`）时无需操作或新增回执，记录照常关闭。终端工作中或存在未送达／未读报告时，拒绝且不修改头部；传入 `--ack`（仅与 `status=closed` 同用，遵循与 `cw ack` 相同的协调员身份校验）可在关闭终端后一次原子写入同时确认已读送达报告并关闭记录（仍拒绝 `undelivered` 报告——已复核的未送达项须先用独立 `cw ack` 清除——以及生效中的监控、仍持行的协调员、工作中终端及缺少 `--user-approved`；关闭期间若有新报告或重复报告到达则中止、不写入已读并保持记录开启），成功时输出新确认的 `REPORT (read)` 行及非占位符 `Wrap-up:` 行。`--keep-terminal` 跳过终端处理，`wrap-up` 不触碰终端。协调员记录须先交出所有地址行才能关闭；其终端默认保留并提示需用户同意；传入 `--user-approved` 才结束并记录授权。`cw status` 标记 `! closed, live terminal`，席位生命周期仍沿用配置。
 
 `cw index` 同时生成 `cowork/projects/<project>/INDEX.md`：Active 列出未关闭记录，By date 按日期倒序完整列出 task、seat、step（含 parent）、席位、状态与终端，链接为 `<yyyymmdd>/<task>.md`；不改写手写项目 README。项目 README 与总览链接至索引；`project new` 与首次 `init`（`_misc`）创建初始索引。生成的 INDEX 不参与 lint 头部、长度或重复行检查。
 
@@ -213,7 +213,7 @@ Claude 的 effort 为 `low`、`medium`、`high`、`xhigh`、`max`；agy 列出�
 
 ### 入口与归属
 
-在根 `AGENTS.md` 的 kit 标记块之外保留简短的“开始前必读”（Read before doing）路由表。让所有 agent 按工作类型找到对应指南，而不是重复写入指南内容。例如（仅引用项目实际存在的文件）：
+kit 自身的 4 行 `AGENTS.md` 标记块（`<!-- agent-co-work:begin v2 -->` 至 `<!-- agent-co-work:end -->`）指向 `cowork/`（`seats.tsv`），简述启动名、写入归属与 `cowork/cw report`，并引导各席位在启动及压缩、恢复或交接后加载 `cowork` 或其启动技能。在根 `AGENTS.md` 的 kit 标记块之外保留简短的“开始前必读”（Read before doing）路由表。让所有 agent 按工作类型找到对应指南，而不是重复写入指南内容。例如（仅引用项目实际存在的文件）：
 
 | 开始前 | 必读 |
 |---|---|
@@ -260,22 +260,23 @@ Claude 的 effort 为 `low`、`medium`、`high`、`xhigh`、`max`；agy 列出�
 每个项目有一位协调员，其上只有用户。地址表的 `*` 行负责 `_misc`、无项目及无专属行项目的报告，以及全仓升级、席位表、AGENTS.md 标记块、经验提炼、`cw index` 和强制回收过期锁。`cw project new` 从 `*` 复制地址到项目行；同一地址可持有多行。报告与锁通知优先走发送任务的项目行，再回退到 `*`。总览列出所有行，status 标记没有活跃且未关闭协调员记录的行。
 
 - 随时运行只读命令 `cowork/cw handover pack` 查看交接资料。默认选取当前终端持有的地址行；新终端可自动找到唯一持有地址的未关闭协调员记录。遇到多个候选，用 `--from <记录路径或 yyyymmdd/task>` 选择。输出包括地址行、离任方的 State 和 Handover、任务看板、活跃终端和锁、各项目的 Direction（其后一行 `Must read:` 列出 Direction 引用的本地文档，不存在的标 `(missing)`）和最后五行 Decisions，以及 Git 状态。交接资料省略 Handover 中继承的记录路径、启动提示词和自动生成的原因，手写原因原样显示。Git 先列出全部已跟踪的改动，重命名会显示新旧两个路径。未跟踪条目按顶层目录计数，单个条目显示完整路径。根目录文件最多逐项列出十个，其余显示数量。原终端在线时，`pack` 和 `adopt` 最多显示屏幕末尾 40 行，`--accept` 最多显示 10 行。
-- 滚动更新的 State 有一行工作进展即可交接，也可在 Handover 写摘要。记录结果与证据、决策、活跃席位、未提交路径的归属和下一步。Handover 建议在 20 行以内，更长内容可引用文件。运行 `cw handover context` 保持原席位，`cw handover tokens` 切换协调员席位，或 `cw handover project <name>` 移交单个项目。启动提示词会打印并保存在继任记录中。
+- 滚动更新的 State 有一行工作进展即可交接，也可在 Handover 写摘要。记录结果与证据、决策、活跃席位、未提交路径的归属、待转达事项和下一步。Handover 建议在 20 行以内，更长内容可引用文件。上下文偏重（约 50–60% 窗口，或在 1M 级 CLI 上约 150–200k token／连续多轮汇报）时触发交接。预计将出现超过 1 小时的空窗前（运行中的离席队列仍按原上限继续），先归档 `State`（≤3 行）并刷新 `Handover`，不提前启动空闲继任者；回归后，轻上下文可继续使用，1 小时缓存 CLI 的重上下文则在新标签页冷接管 `adopt`。需要立即交接时，运行 `cw handover context` 保持原席位，`cw handover tokens` 切换协调员席位，或 `cw handover project <name>` 移交单个项目。启动提示词会打印并保存在继任记录中。
 - 已启动的继任者运行 `cw handover --accept`，接收选定的地址行，更新自身终端和状态，通知前任并记录回执。`--accept --no-notify` 会跳过通知并记录 skipped 回执。两种方式都会打印交接资料，其中地址行显示新归属，摘要来自离任方。继任者按需查阅其他记录，向用户复述结论后继续协调。
-- 需要冷接管时，将[冷接管提示词](../templates/adopt-prompt.txt)粘贴到新建的 Herdr 标签页。`cw handover adopt [--from <记录>] [--project <项目>] [--seat coordinator|coordinator-alt]` 创建继任记录，在地址表锁内转移选定行，保存跳过通知的回执并打印交接资料。默认沿用前任的席位。若前任正在工作，须请用户先停止它。关闭旧终端也须征得用户同意。
+- 旧终端已退出（`finished` 或 `not_found`，绝不接受仍 `live` 的终端，即使处于空闲）并在新标签页恢复同一会话时，在恢复后的 shell 中运行 `cowork/cw rebind [taskfile]`（若继承了过期的 `COWORK_TASK`，先执行 `unset COWORK_TASK`）。省略 `taskfile` 自动匹配唯一持行的未关闭协调员席位；显式传入路径也支持不持地址行的未关闭 `research` 与 `discussion` 步骤。命令在锁内更新 `terminal:`、追加 UTC `TERMINAL rebind <old> -> <new>` 行（保持状态不变）、转移旧 ID 仍持有的地址行（带提交点回滚），尽力同步标签页／会话名，并在存在显式指向旧终端的活跃监控时提醒；恢复后复查完整 `cw status` 并重发未送达项。
+- 需要从新 Herdr 标签页冷接管协调员（或在不唤醒的情况下接替活跃但空闲的前任）时，将[冷接管提示词](../templates/adopt-prompt.txt)粘贴到新建的 Herdr 标签页。`cw handover adopt [--from <记录>] [--project <项目>] [--seat coordinator|coordinator-alt]` 仅限协调员：创建继任记录，在地址表锁内转移选定行，保存跳过通知的回执并打印交接资料。默认沿用前任的席位。若前任正在工作，须请用户先停止它。关闭旧终端也须征得用户同意。（活跃的 `research`/`discussion` 席位继续使用原标签页或走各自交接。）
 - 接管范围内只有一个具名项目时，继任记录放在该项目下；有零个或多个具名项目时放在 `_misc`。单项目移交使用指定项目的目录。协调员不再持有地址行后即可关闭其记录。
 
 ## 无 Herdr 模式
 
 - 未设置 `HC_TERMINAL_ID` 时，`cw init --apply` 会将 `cowork/coordinator.addr` 设为 `* - -`；记录类命令（`project new`、`new`、`set`、`seat set`、`index`、`lessons`、`lint` 以及锁状态操作）均可离线运行。
-- `cowork/cw start <taskfile>`（或随时加上 `--print`）会打印准确的 `hc` 启动命令，不实际启动也不修改记录；`cowork/cw check <taskfile>` 会打印 `hc get` 命令及最后 3 条 `State` 行。
+- `cowork/cw start <taskfile>`（或随时加上 `--print`）会打印准确的 `hc` 启动命令，不实际启动也不修改记录；`cowork/cw check <taskfile>` 会打印 `hc get` 命令（或状态，即使终端为 `-` 或 `not_found`）、最后 3 条 `State` 行，以及至多 10 条非占位符的非空 `Wrap-up` 行（超出时显示 `... (truncated)`，绝不输出 `Brief` 或 `Receipts`）。
 - `cowork/cw status` 列出活跃且已分配终端的任务，以及任何有未解决报告回执的任务，显示 `Herdr unavailable`，同时仍会标出其 `State` 中的 `BLOCKED:` 以及已关闭或缺失的过期锁持有者。
-- `cowork/cw status` 开头依次列出 `Needs you`（待你批准的任务草稿和待你拍板的 Wrap-up、BLOCKED 记录）、`Needs coordinator`（未读或未送达报告、已关闭但终端仍活跃的记录、过期锁持有者）和 `Running`（最新一条非回执 State 行，没有则为 `-`），其后在 `Details:` 下给出详细行。运行任务没有固定数量上限；`Needs you` 中同时保持约三项，后续 Brief 和 Wrap-up 排队，只在资源与上下文允许时启动新工作。`Needs you` 超过三项时，列表下方显示 `! N items wait for the user; queue further Briefs/Wrap-ups`。运行中的长期席位若记录日期目录已有两天或更久，会标记 `running >1d; hand over at next natural break`。临时测试夹具放在 `.tmp/<task>/`。
+- `cowork/cw status` 开头依次列出 `Needs you`（待你批准的任务草稿和待你拍板的 Wrap-up、BLOCKED 记录）、`Needs coordinator`（未读或未送达报告、已关闭但终端仍活跃的记录、过期锁持有者）和 `Running`（最新一条非回执 State 行，没有则为 `-`），其后在 `Details:` 下给出详细行。运行任务没有固定数量上限；`Needs you` 中同时保持约三项，后续 Brief 和 Wrap-up 排队，只在资源与上下文允许时启动新工作。`Needs you` 超过三项时，列表下方显示 `! N items wait for the user; queue further Briefs/Wrap-ups`。运行中的长期席位若记录日期目录已有两天或更久，会标记 `running >1d; hand over at next natural break`。例行巡检使用 `cowork/cw status --compact`：仅保留非空的 `Needs you`、`Needs coordinator`、`Running`、`FYI pending` 与 `Monitors` 区块，以及 `Details` 中带 `! ` 或以 `lock ` 开头的行（全为空时输出单行 `Status: OK`），并仅在 `--compact` 模式下对尚未触发 `>1d` 且活跃终端已运行 `>=12h` 的长期席位追加提示 `running >12h; hand over at next natural break`。需要完整监听器、Git 与终端诊断时运行普通 `cowork/cw status`。临时测试夹具放在 `.tmp/<task>/`。
 - `cowork/cw report` 会向 `State` 追加 `REPORT (undelivered): ...`、打印供人工转发的 `Relay to coordinator:` 行并以退出码 1 退出。启动继任者或转移地址需要 `HC_TERMINAL_ID`，只读的交接资料也可离线查看。
 
 ## 运行时提示通知
 
-在 Herdr 中成功启动席位后，监听器会出现在调用方的空间。它按项目根目录的任务记录识别终端，也能覆盖其他空间的席位。权限提示持续 2.5 秒后，它会通知当时负责该项目的协调员。遇到退出或错误时，它会等 1.5 秒，再检查任务状态和报告回执。运行中任务的席位结束一轮后转为空闲时，监听器在每个空闲期发送一次：有待发 FYI 时发送 `[cw watch] <tid> (<task>) idle (+N FYI: ...)`，并记录 `REPORT (carried) ... [fyi<=N]`，之后的汇报不再重复；否则若该轮没有普通汇报，发送 `[cw watch] <tid> (<task>) idle without a report; hc read <tid> and check its State.`。存在未读报告、该任务有生效中的 `cw monitor`（其 FYI 留给下一条普通汇报携带）、处于启动窗口或适用父终端规则时不发送。若屏幕显示带重置时间的用量上限提示（例如 `hit your 5-hour limit · resets 7pm`），监听器改为在重置约 2 分钟后直接向该席位发送一次 `continue` 续跑提示，每次重置只发一次，因为协调员通常共用同一额度；无法识别的提示仍按原方式通知。监听器的定时器还会在锁持有者的终端空闲满 10 分钟（持有者任务有生效中的 `cw monitor` 时除外）、或空闲锁的 `next` 已设置满 10 分钟时，每个时段通知一次该锁所属项目的协调员。协调员、讨论和研究席位不触发通知。若短期席位的父终端就是当前协调员，则由 Herdr 负责通知。启动时的信任和更新提示由启动器处理。运行期间，监听器只会在 agy 的普通 `cowork/cw` 命令权限菜单中选择本会话授权，操作记录在监听终端。
+在 Herdr 中成功启动席位后，监听器会出现在调用方的空间。它按项目根目录的任务记录识别终端，也能覆盖其他空间的席位。权限提示持续 2.5 秒后，它会通知当时负责该项目的协调员。遇到退出或错误时，它会等 1.5 秒，再检查任务状态和报告回执。运行中任务的席位结束一轮后转为空闲时，监听器等待 12 秒防抖（并在等待读屏后复核最新报告基线与归属），每个空闲期发送一次：有待发 FYI 时发送 `[cw watch] <tid> (<task>) idle (+N FYI: ...)`，并记录 `REPORT (carried) ... [fyi<=N]`，之后的汇报不再重复；否则若该轮没有普通汇报，发送 `[cw watch] <tid> (<task>) idle without a report; hc read <tid> and check its State.`。存在未读报告、该任务有生效中的 `cw monitor`（其 FYI 留给下一条普通汇报携带）、处于启动窗口或适用父终端规则时不发送。若屏幕显示带重置时间的用量上限提示（例如 `hit your 5-hour limit · resets 7pm`），监听器改为在重置约 2 分钟后直接向该席位发送一次 `continue` 续跑提示，每次重置只发一次，因为协调员通常共用同一额度；无法识别的提示仍按原方式通知。监听器的定时器还会在锁持有者的终端空闲满 10 分钟（持有者任务有生效中的 `cw monitor` 时除外）、或空闲锁的 `next` 已设置满 10 分钟时，每个时段通知一次该锁所属项目的协调员。协调员、讨论和研究席位不触发通知。若启动时已有活跃监听器（且未设 `COWORK_NO_WATCH=1`），`cw start` 会对短期席位附加 `--no-notify` 以避免 Herdr 重复发父终端通知，监听器也会检查实时 `notify` 元数据自行接管；否则仍由 Herdr 提供父终端回退通知。启动时的信任和更新提示由启动器处理。运行期间，监听器只会在 agy 的普通 `cowork/cw` 命令权限菜单中选择本会话授权，操作记录在监听终端。
 
 用 `cw watch start --notify-only` 让提示都由人处理。切换模式或升级后重启时，先运行 `cw watch stop`。设置 `COWORK_NO_WATCH=1` 可跳过自动启动。离线和仅打印启动命令时也会跳过。用 `cw status` 可从项目锁文件查看监听器状态。
 
@@ -283,7 +284,7 @@ Claude 的 effort 为 `low`、`medium`、`high`、`xhigh`、`max`；agy 列出�
 
 - **跨项目 `COWORK_ROOT`**：变量指向其他项目时，执行本项目的 `cowork/cw` 会拒绝继续。显式传入 `--root` 或取消该变量；指向同一项目的合法 worktree 不受影响。
 
-- **恢复 Claude Code 后终端身份错误**：恢复的会话可能使用另一个会话的 `HC_TERMINAL_ID` 运行工具。用 `echo $HC_TERMINAL_ID` 与 `cowork/coordinator.addr` 核对；若你确实是记录中的协调员，请固定正确值，例如 `HC_TERMINAL_ID=t22 cowork/cw start <taskfile>`。未设置 `COWORK_TASK` 的调用方会在 `start`、`lock next`、协调员的 `lock take` / `release --force`、`handover context|tokens` 和 `seat set` 前接受身份检查。席位调用方、`handover --accept`、`report` 及无 Herdr 的操作不受影响。
+- **恢复会话后终端身份错误**：若旧终端已退出（`finished` 或 `not_found`）并在新 Herdr 标签页恢复了同一个协调员、`research` 或 `discussion` 会话，请在恢复后的 shell 中运行 `cowork/cw rebind`（或 `cowork/cw rebind <taskfile>`；若继承了过期的 `COWORK_TASK`，先执行 `unset COWORK_TASK`），随后复查 `cowork/cw status` 并重发未送达项。若只是活跃会话误用另一会话的 `HC_TERMINAL_ID` 运行工具，用 `echo $HC_TERMINAL_ID` 与 `cowork/coordinator.addr` 核对并固定正确值（例如 `HC_TERMINAL_ID=t22 cowork/cw start <taskfile>`），或从新标签页用 `cowork/cw handover adopt` 接管活跃但空闲的协调员。未设置 `COWORK_TASK` 的调用方会在 `start`、`lock next`、协调员的 `lock take` / `release --force`、`handover context|tokens`、`set --ack` 和 `seat set` 前接受身份检查。席位调用方、`handover --accept`、`report` 及无 Herdr 的操作不受影响。
 - **信任与权限提示**：`cw start` 和 `cw handover` 仅在以下两种情况调用 `cw approve`：(a) 路径与项目根目录精确匹配的文件夹信任提示（`cw start` 中也可为任务指定的 worktree）；(b) `agy` 对普通 `cowork/cw ...` 命令的权限提示（选择 "always allow in this conversation"）。独立 `cw approve` 仍只接受根目录，同级目录不获准。其他任何提示或重复出现的不匹配提示都会输出屏幕末尾内容并以退出码 2 中止，不会按键；可用 `hc read <t> --lines 0` 查看并手动处理，或对可识别提示运行 `cowork/cw approve <t>`。唯一的启动例外：`cw start` 或 `cw handover` 启动 Codex 席位时若出现 Codex 精确的 `Update available` 菜单（`Update now` / `Skip` / `Skip until next version`），会选择一次 `Skip` 并在 State 记一行 `startup: skipped codex update prompt`；其他任何更新画面同样停下。
 - **Brief 内命令的权限提示**：经 Herdr 启动的席位，若为其已批准 Brief 内的命令（包括写入你指定的项目外文件夹）弹出权限提示，你已预先同意（2026-12-02）选择会话级选项（如“Yes, and always allow in this conversation”），协调员读屏后可代为按下。Git 写操作、破坏性或删除命令、推送／对外发布以及 Brief 外的命令仍交给你；文件夹信任与 `cowork/cw` 提示规则不变。
 - **Codex 启动因账号错误退出**：若 Codex（或其他 agent）在任务确认尚未送达时提前退出（例如启动时出现账号或路由错误），`cw start` 会读取并打印屏幕末尾内容、移除该失败终端记录，并在原 120 秒启动时限内以相同名称重新启动一次。若第二次仍提前退出（或清理失败），则会打印屏幕末尾并停止，不更新任务头部；请检查打印的尾部输出（若第二个终端仍在，也可运行 `hc read <name> --lines 0`）、排查 Codex 登录/账号状态，再重新执行 `cowork/cw start <taskfile>`。已送达或送达状态不明确的任务绝不会自动重启，且 `cw handover` 不会自动重启。
@@ -303,20 +304,21 @@ Claude 的 effort 为 `low`、`medium`、`high`、`xhigh`、`max`；agy 列出�
 | `cw seat swap <old-model> <new-model> [--agent A] [--effort E] [--args='...'] [--all] [--apply]` | 按模型预览；可应用到本地并请求已登记项目的协调员执行 |
 | `cw project new <name>` | 创建 `cowork/projects/<name>/README.md`，符合条件时同时创建计划目录索引 |
 | `cw new <task> --seat <seat> --kind task\|step [--project <name>] [--line main\|side\|-] [--parent <task>] [--agent agent:model:effort[:life]] [--args='...'] [--worktree]` | 创建 `cowork/projects/<project>/<today>/<task>.md`（及可选的 `.worktrees/<task>`）。stdout 输出记录路径，stderr 输出角色、生效配置，以及项目任务的 advisor 模式。 |
-| `cw set <taskfile> key=value ... [--keep-terminal] [--user-approved]` | 编辑经校验的任务字段并执行上述终端关闭策略 |
-| `cw start <taskfile> [--print]` | 在 Herdr 中启动经关卡检查的任务/步骤，或仅打印启动命令 |
+| `cw set <taskfile> key=value ... [--ack] [--keep-terminal] [--user-approved]` | 编辑经校验的任务字段并执行上述终端关闭策略（`--ack` 须配合 `status=closed`，原子确认已读报告、关闭并输出 `Wrap-up`） |
+| `cw start <taskfile> [--print]` | 在 Herdr 中启动经关卡检查的任务/步骤（监听器活跃时对短期席位附带 `--no-notify`），或仅打印启动命令 |
 | `cw watch [start\|stop] [--notify-only]` | 在前台监听事件、启动可见的监听终端，或停止已登记的监听器 |
-| `cw check <taskfile>` | 显示终端 `hc get` 状态及最后 3 条 `State` 行 |
+| `cw check <taskfile>` | 显示终端 `hc get` 状态、最后 3 条 `State` 行及至多 10 条非占位符 `Wrap-up` 行 |
 | `cw approve <terminal>` | 自动响应可识别的根目录信任或 `agy` 的 `cowork/cw` 提示（否则退出码 2） |
-| `cw status` | 列出终端、未送达／未读报告、待发 FYI 和锁；标记已关闭但仍活跃的终端、过期锁持有者及运行超过 1 天的长期席位 |
+| `cw status [--compact]` | 列出终端、未送达／未读报告、待发 FYI 和锁；标记已关闭但仍活跃的终端、过期锁持有者及运行超过 1 天的长期席位（`--compact`：精简看板、无异常输出 `Status: OK`，并附带仅 compact 模式下的 `>12h` 活跃终端提示） |
 | `cw lock next <resource> <task\|->` | 协调员设置或清空唯一队首 |
 | `cw lock take <resource>` | 为调用方任务获取空闲或排队就绪的锁 |
 | `cw lock expect <resource> <time>` | 向活跃的后继任务发送参考释放时间，否则只发给协调员 |
 | `cw lock release <resource> [--evidence <path>] [--note <text>] [--force --holder <yyyymmdd/task>]` | 释放锁、通知后继任务与协调员并写入一条 `State` 行（`--force --holder` 仅限协调员；变更后失败返回 3） |
-| `cw report [--to <task>] "<conclusion>; <path>"` | 向协调员汇报（可选同时发给活跃任务终端）；`--fyi` 只记录，随下一次普通汇报发送 |
+| `cw report [--to <task>] "<conclusion>; <path>"` | 向协调员汇报（可选同时发给活跃任务终端）；`--fyi` 只记录，随下一次普通汇报发送；本地发送前 `EPERM` 拒绝时快速失败且不留脏回执 |
 | `cw ack <taskfile>` | 协调员确认从 State 和 Receipts 读过的待确认报告，保留回执历史 |
+| `cw rebind [taskfile]` | 旧终端退出（`finished`/`not_found`）后，将恢复的 `coordinator`、`research` 或 `discussion` 标签页重新绑定到原记录 |
 | `cw handover [context\|tokens \| project <name> \| --accept [--no-notify]]` | 启动继任协调员或接管 `coordinator.addr` |
-| `cw handover pack [--from RECORD]` / `cw handover adopt [--from RECORD] [--project NAME] [--seat SEAT]` | 查看交接资料，或在新 Herdr 终端冷接管 |
+| `cw handover pack [--from RECORD]` / `cw handover adopt [--from RECORD] [--project NAME] [--seat SEAT]` | 查看交接资料，或在新 Herdr 终端冷接管协调员 |
 | `cw index` | 重新生成 `cowork/README.md` 和各项目 `INDEX.md` |
 | `cw lessons [yyyymmdd]` | 将 Wrap-up/Debrief 中的 `- lesson:` 汇总到 `cowork/lessons/<date>.md` |
 | `cw lint` | 输出已安装的 `cowork/kit-version`；校验项目/任务/席位结构，提示长度与重复行 |

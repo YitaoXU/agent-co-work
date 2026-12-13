@@ -15,7 +15,7 @@ def held_rows(rows, tid, project=None):
             if tid != '-' and row[0] == tid and (project is None or project == key)}
 
 
-def outgoing_record(root, rows, caller, reference):
+def outgoing_record(root, rows, caller, reference, choice='--from RECORD'):
     paths = records.task_paths(root)
     if reference:
         probe = root / f'cowork/projects/_misc/{core.today()}/coordinator.md'
@@ -33,7 +33,7 @@ def outgoing_record(root, rows, caller, reference):
     if len(candidates) != 1:
         if candidates:
             names = ', '.join(str(record[0].relative_to(root)) for record in candidates)
-            raise core.CWError(f'Ambiguous outgoing coordinator. Choose --from RECORD: {names}')
+            raise core.CWError(f'Ambiguous outgoing coordinator. Choose {choice}: {names}')
         raise core.CWError('No non-closed coordinator seat holding rows matches ' + (reference or 'the address table') + '.')
     return candidates[0]
 
@@ -151,6 +151,118 @@ def check_adopt_source(previous, deadline):
         raise core.CWError('The outgoing coordinator is working; ask the user to stop it first.')
 
 
+def require_unassigned(root, caller, operation):
+    for record in records.task_paths(root):
+        values = records.load_task(root, record)[2]
+        if values['status'] != 'closed' and records.task_terminal(values) == caller:
+            raise core.CWError(f'{operation} needs a fresh terminal. The caller is assigned to {record.relative_to(root)}.')
+
+
+def rename_caller(caller, name, info):
+    labels = info.get('labels') or {}
+    herdr.rename_herdr_tab(caller, name, labels.get('herdr.space'), labels.get('herdr.tab'))
+    if herdr.caller_is_agy(info):
+        herdr.rename_agy_conversation(name)
+
+
+def commit_assignment(root, path, original, updated, rows, previous, caller):
+    """Called under the table lock. Replacement commits before staging cleanup."""
+    address = 'cowork/coordinator.addr'
+    committed = set()
+    try:
+        core.write(root, path, updated, on_commit=lambda: committed.add(path))
+        if rows is not None:
+            core.write(root, address, coords.coordinator_text(rows), on_commit=lambda: committed.add(address))
+    except Exception as exc:
+        if path not in committed:
+            raise
+        if rows is None or address in committed:
+            raise core.CWError(f'Assignment {previous} -> {caller} committed; cleanup failed: {exc}') from exc
+        try:
+            if original is None:
+                path.unlink()  # Adopt created this successor.
+            else:
+                core.write(root, path, original)
+        except Exception as rollback:
+            raise core.CWError(f'{exc}; rollback failed: {rollback}. Inspect {path} and {address} '
+                               f'for {previous} -> {caller}.') from rollback
+        raise
+
+
+def rebind_source(root, rows, taskfile, caller):
+    if held_rows(rows, caller):
+        raise core.CWError('Rebind needs a terminal that does not already hold coordinator rows.')
+    if taskfile is None:
+        record = outgoing_record(root, rows, None, None, choice='cowork/cw rebind <taskfile>')
+    else:
+        records.task_identity(root, taskfile)
+        record = records.load_task(root, taskfile)
+    values = record[2]
+    coordinator = records.is_coordinator_seat(values)
+    chat = values['kind'] == 'step' and values.get('seat') in core.CHAT_SEATS
+    if values['status'] == 'closed' or not (coordinator or chat):
+        raise core.CWError('Rebind requires a non-closed coordinator seat or discussion/research step.')
+    if os.environ.get('COWORK_SEAT') not in (None, '', values['seat']):
+        raise core.CWError('Conflicting COWORK_SEAT; unset COWORK_SEAT in the resumed shell.')
+    previous = records.task_terminal(values)
+    terminal = values.get('terminal', '-')
+    named = re.fullmatch(rf'(.+) \({core.TID_RE}\)', terminal)
+    if (not re.fullmatch(core.TID_RE, previous) or previous == caller
+            or (terminal != previous and (not named or re.search(rf'\({core.TID_RE}\)', named[1])))):
+        raise core.CWError('Rebind requires a single valid old terminal ID different from the caller.')
+    held = held_rows(rows, previous)
+    if coordinator != bool(held):
+        raise core.CWError('A coordinator must still hold rows; a chat step must hold none.')
+    return record, previous, held, named[1] if named else None
+
+
+def rebind(root, args):
+    caller = os.environ.get('HC_TERMINAL_ID', '')
+    if not re.fullmatch(core.TID_RE, caller):
+        raise core.CWError('Rebind needs a valid HC_TERMINAL_ID from the resumed terminal.')
+    if os.environ.get('COWORK_TASK'):
+        raise core.CWError('Stale launch environment; unset COWORK_TASK in the resumed shell before running cowork/cw rebind.')
+    (path, _, pinned), previous, _, _ = rebind_source(root, coords.coordinator_rows(root), args.taskfile, caller)
+    deadline = time.monotonic() + core.STARTUP_TIMEOUT
+    info = herdr.terminal(herdr.hc('get', caller, '--json', deadline=deadline))
+    if info.get('state') != 'live' or info.get('address', caller) != caller:
+        raise core.CWError(f'Cannot verify live caller {caller}.')
+    try:
+        old = herdr.terminal(herdr.hc('get', previous, '--json', deadline=deadline))
+    except core.HCError as exc:
+        if exc.error.get('kind') != 'not_found':
+            raise
+    else:
+        if old.get('state') != 'finished' or old.get('address') != previous:
+            hint = (' Use cowork/cw handover adopt for a live idle coordinator.'
+                    if old.get('state') == 'live' and records.is_coordinator_seat(pinned) else '')
+            raise core.CWError(f'Cannot verify that {previous} exited.{hint}')
+
+    # Serialize caller assignment with adopt, shutdown with close, and edits with report.
+    with coords.coordinator_table_lock(root), monitor.task_lock(root, path), core.directory_lock(root / 'cowork'):
+        rows = coords.coordinator_rows(root)
+        (current, text, values), tid, held, prefix = rebind_source(root, rows, args.taskfile, caller)
+        if (current, values['seat'], tid) != (path, pinned['seat'], previous):
+            raise core.CWError('Rebind source changed during inspection; check the current record.')
+        require_unassigned(root, caller, 'Rebind')
+        name = prefix or info.get('name') or records.task_identity(root, path).replace('/', '-')
+        updated = records.edit_header(text, {'terminal': f'{name} ({caller})'}, path)
+        if records.task_terminal(records.header(updated, path)[0]) != caller:
+            raise core.CWError('Cannot represent the resumed terminal name in this record.')
+        updated = records.state_append(updated, f'{monitor.timestamp(time.time())}: TERMINAL rebind {previous} -> {caller}')
+        rows.update(dict.fromkeys(held, (caller, name)))
+        commit_assignment(root, path, text, updated, rows if held else None, previous, caller)
+
+    print(f'Rebound {path.relative_to(root)}: {previous} -> {caller}')
+    rename_caller(caller, name, info)
+    try:
+        for _, data in monitor.entries(root):
+            if data.get('target') == previous and (data.get('until') is None or time.time() < data['until']):
+                print(f'Warning: monitor for {data["taskfile"]} still targets {previous}; review --target.', file=sys.stderr)
+    except (core.CWError, OSError, KeyError, ValueError) as exc:
+        print(f'Warning: could not check monitor overrides for {previous}: {exc}', file=sys.stderr)
+
+
 def accept_handover(root, args, caller, outgoing, scope, successor=None):
     """Pin the source before locking. Check ownership, reserve the record and transfer together."""
     previous = records.task_terminal(outgoing[2])
@@ -164,10 +276,7 @@ def accept_handover(root, args, caller, outgoing, scope, successor=None):
                 raise core.CWError('Adopt needs a fresh terminal that does not already hold coordinator rows.')
             if not held:
                 raise core.CWError('Parent no longer holds the requested coordinator rows.')
-            for record in records.task_paths(root):
-                values = records.load_task(root, record)[2]
-                if values['status'] != 'closed' and records.task_terminal(values) == caller:
-                    raise core.CWError(f'Adopt needs a fresh terminal. The caller is assigned to {record.relative_to(root)}.')
+            require_unassigned(root, caller, 'Adopt')
             check_adopt_source(previous, deadline)
             live = herdr.terminals(herdr.hc('ls', '--json', deadline=deadline))
             seat = args.seat or outgoing[2]['seat']
@@ -191,24 +300,12 @@ def accept_handover(root, args, caller, outgoing, scope, successor=None):
                 updated = records.receipt_append(updated, line, 'skipped')
             handover_rows = dict.fromkeys(held, (caller, name))
             rows.update(handover_rows)
-            core.write(root, path, updated)
-            try:
-                core.write(root, 'cowork/coordinator.addr', coords.coordinator_text(rows))
-            except (core.CWError, OSError):
-                # Atomic file replacements leave the original address table intact on failure.
-                if adopting:
-                    path.unlink()
-                else:
-                    core.write(root, path, text)
-                raise
+            commit_assignment(root, path, None if adopting else text, updated, rows, previous, caller)
 
     delivered = True
     if held:
         print(f'Accepted coordinator rows {", ".join(held)}: {caller} {name}')
-        labels = info.get('labels') or {}
-        herdr.rename_herdr_tab(caller, name, labels.get('herdr.space'), labels.get('herdr.tab'))
-        if herdr.caller_is_agy(info):
-            herdr.rename_agy_conversation(name)
+        rename_caller(caller, name, info)
         if not skipped:
             message = f'[{path.stem}] {conclusion}'
             delivered, detail = report.send_report(previous, message, deadline=deadline)

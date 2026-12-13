@@ -215,6 +215,16 @@ class NamingTests(unittest.TestCase):
                     env={**env, 'COWORK_TASK': str(p), 'HC_TERMINAL_ID': 't2'})
             self.assertEqual(requests, [])
 
+    def test_rebind_only_renames_the_resumed_agy_conversation(self):
+        self.install(live=True)
+        with self.conversation_server() as (env, requests):
+            self.configure(get={'t1': {'state': 'finished'}})
+            self.cw('rebind', env=dict(env, HC_TERMINAL_ID='t2'))
+            self.assertFalse(requests)
+            self.configure(get={'t2': {'state': 'finished'}, 't3': {'name': 'other', 'status': {'app': 'antigravity'}}})
+            self.cw('rebind', env=dict(env, HC_TERMINAL_ID='t3'))
+            self.assertEqual([r[2]['annotations']['title'] for r in requests], ['caller'])
+
     def test_invalid_addresses_and_incomplete_environment_never_connect(self):
         env = dict(zip(('ANTIGRAVITY_LS_ADDRESS', 'ANTIGRAVITY_CSRF_TOKEN', 'ANTIGRAVITY_CONVERSATION_ID'),
                        ('127.0.0.1:1234', 'fixture-value', 'fixture-conversation')))

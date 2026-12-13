@@ -374,8 +374,30 @@ class WatchEvents:
         matches = {self.record_paths[key] for key in (tid, name) if key in self.record_paths}
         return matches.pop() if len(matches) == 1 else None
 
+    def notice_context(self, path, tid, name, reason, baseline):
+        """Read ownership, routing and pending work together, including after screen I/O."""
+        _, text, values = task_records.load_task(self.root, path)
+        if (task_records.task_terminal(values) not in (tid, name) or values['status'] == 'closed'
+                or values['seat'] in (*core.COORDINATOR_SEATS, *core.CHAT_SEATS)):
+            return None
+        if reason != 'blocked' and (values['status'] != 'running' or task_records.unresolved_reports(text, unread=True)):
+            return None
+        rows = coords.coordinator_rows(self.root)
+        if tid in {row[0] for row in rows.values()}:
+            return None
+        dest = rows.get(task_records.resolved_project(self.root, path, values), rows['*'])[0]
+        fyi = []
+        if reason == 'idle':
+            # A monitored seat waits by design. Its FYIs ride the next plain report.
+            if monitor.active(self.root, path):
+                return None
+            fyi = task_records.pending_fyi(text)
+            if not fyi and task_records.plain_reports(text) - baseline:
+                return None
+        return values, dest, fyi
+
     async def handle(self, tid, reason, baseline=None):
-        await asyncio.sleep(2.5 if reason == 'blocked' else 1.5)
+        await asyncio.sleep(2.5 if reason == 'blocked' else (12.0 if reason == 'idle' else 1.5))
         path = None
         attempted = set()
         while True:
@@ -389,24 +411,32 @@ class WatchEvents:
                     path = self.record_path(tid, name)
                 if path is None:
                     return
-                _, text, values = task_records.load_task(self.root, path)
-                seat = values['seat']
-                if (task_records.task_terminal(values) not in (tid, name) or values['status'] == 'closed'
-                        or seat in (*core.COORDINATOR_SEATS, *core.CHAT_SEATS)):
+                def context():
+                    return self.notice_context(path, tid, name, reason, baseline)
+
+                def owns_terminal(record, terminal):
+                    live_name = terminal.get('name')
+                    return (terminal.get('address') == tid
+                            and record.get('terminal') in (tid, live_name, f'{live_name} ({tid})'))
+
+                def parent_notified(terminal):
+                    facts = self.facts[tid]
+                    return (life == 'short' and facts.get('parent', terminal.get('parent')) == dest
+                            and facts.get('notify', terminal.get('notify', True)))
+
+                initial = context()
+                if not initial:
                     return
-                if reason != 'blocked' and (values['status'] != 'running' or task_records.unresolved_reports(text, unread=True)):
-                    return
-                rows = coords.coordinator_rows(self.root)
-                dest = rows.get(task_records.resolved_project(self.root, path, values), rows['*'])[0]
-                if tid in {row[0] for row in rows.values()}:
-                    return
-                life = seats.effective_seat(self.root, seat, values.get('agent', '-'))['life']
-                if dest == '-' or (life == 'short' and info.get('parent') == dest and info.get('notify', True)):
+                values, dest, _ = initial
+                life = seats.effective_seat(self.root, values['seat'], values.get('agent', '-'))['life']
+                if dest == '-' or (life == 'short' and info.get('parent') == dest and info.get('notify') is True):
                     await asyncio.sleep(5)
                     continue
                 live = herdr.terminal(await watch_hc('get', tid, '--json'))
-                live_name = live.get('name')
-                if live.get('address') != tid or values.get('terminal') not in (tid, live_name, f'{live_name} ({tid})'):
+                if parent_notified(live):
+                    await asyncio.sleep(5)
+                    continue
+                if not owns_terminal(values, live):
                     return
                 status = live.get('status') or {}
                 if reason == 'finished':
@@ -426,6 +456,12 @@ class WatchEvents:
                                 screen = await watch_hc('read', tid, '--lines', '0', raw=True)
                                 keys = runtime_cw_keys(self.root, screen, status)
                             current = herdr.terminal(await watch_hc('get', tid, '--json'))
+                            fresh = context()
+                            if fresh is None or not owns_terminal(fresh[0], current):
+                                return
+                            reconsider = fresh[:2] != (values, dest) or parent_notified(current)
+                            if reconsider:
+                                break
                             if current.get('state') != 'live' or (current.get('status') or {}).get('state') != 'blocked':
                                 return
                             cwd = (current.get('foreground') or {}).get('cwd', current.get('cwd'))
@@ -439,12 +475,17 @@ class WatchEvents:
                             print(f'Answered {tid} cowork/cw permission dialog.', flush=True)
                             await asyncio.sleep(2.5)
                             continue  # A still-blocked command after Enter needs a coordinator.
-                if coords.coordinator_address(self.root, path)[0] != dest:
+                        if reconsider:
+                            continue
+                if reason in ('idle', 'error') and await self.quota_resume(tid, context):
+                    return
+                latest = context()
+                if not latest:
+                    return
+                if latest[:2] != (values, dest):
                     continue  # A handover during inspection must also re-evaluate parent suppression.
                 if reason == 'idle':
-                    await self.idle_note(tid, path, dest, baseline)
-                    return
-                if reason == 'error' and await self.quota_resume(tid):
+                    await self.idle_note(tid, path, dest, latest[2])
                     return
                 desc = {'blocked': 'is blocked on a prompt', 'error': 'reported an error', 'finished': 'exited'}[reason]
                 note = f'[cw watch] {tid} ({task_records.task_identity(self.root, path)}) {desc}; hc read {tid} and answer per skill cowork.'
@@ -455,31 +496,21 @@ class WatchEvents:
                 print(f'Watcher retry for {tid}: {exc}', flush=True)
                 await asyncio.sleep(3)
 
-    async def idle_note(self, tid, path, dest, baseline):
-        """Carry pending FYIs, else flag a turn that ended without a plain report; once per idle episode.
-
-        A task with an active cw monitor waits by design: its FYIs ride the next plain report."""
-        if monitor.active(self.root, path):
-            return
-        text = task_records.load_task(self.root, path)[1]
+    async def idle_note(self, tid, path, dest, fyi):
+        """Carry pending FYIs or flag a turn that ended without a plain report, once per idle episode."""
         identity = task_records.task_identity(self.root, path)
-        fyi = task_records.pending_fyi(text)
         if fyi:
             suffix, marker = task_records.fyi_carry(fyi)
             note = f'[cw watch] {tid} ({identity}) idle{suffix}'
-        elif task_records.plain_reports(text) - baseline:
-            return
         else:
             note = f'[cw watch] {tid} ({identity}) idle without a report; hc read {tid} and check its State.'
-        if await self.quota_resume(tid):
-            return
         await watch_hc('send', dest, note, '--json')
         if fyi:
             receipt = f'REPORT (carried): watcher idle note to {dest}{marker}'
             task_records.update_task(self.root, path, lambda current: task_records.receipt_append(current, receipt, 'carried'))
         print(f'Notified {dest}: {note}', flush=True)
 
-    async def quota_resume(self, tid):
+    async def quota_resume(self, tid, context):
         """Nudge a seat stopped by a usage limit shortly after its reset, once per reset.
 
         False (the caller sends its usual note) when no new reset shows: unknown format or already nudged."""
@@ -491,7 +522,8 @@ class WatchEvents:
         print(f'Watcher: {tid} hit a usage limit; resume nudge after {reset.isoformat()}.', flush=True)
         await asyncio.sleep(max(0, reset.timestamp() - time.time()) + 120)
         live = herdr.terminal(await watch_hc('get', tid, '--json'))
-        if live.get('state') == 'live' and (live.get('status') or {}).get('state') in ('error', 'idle', 'done'):
+        if (live.get('state') == 'live' and (live.get('status') or {}).get('state') in ('error', 'idle', 'done')
+                and context()):
             self.resumed.add(key)
             await watch_hc('send', tid, RESUME_NOTE, '--json')
             print(f'Nudged {tid}: {RESUME_NOTE}', flush=True)

@@ -63,7 +63,8 @@ def guard_coordinator_identity(root):
     if addresses and caller not in addresses:
         expected = ', '.join(sorted(addresses))
         raise core.CWError(f'HC_TERMINAL_ID={caller} but cowork/coordinator.addr is {expected}; '
-                      f'if you are {expected}, rerun with HC_TERMINAL_ID={expected}')
+                           f'if you are {expected}, rerun with HC_TERMINAL_ID={expected}; '
+                           f'if {expected} exited and this tab resumed it, run cowork/cw rebind')
 
 
 def guard_default_coordinator(root):
@@ -78,7 +79,7 @@ def guard_default_coordinator(root):
         raise core.CWError('Only the default (*) coordinator may perform repo-wide work.')
 
 
-def own_task(root, sync=True):
+def own_task(root, sync=True, allow_chat=False):
     global _AGY_SELF_SYNCED
     env = os.environ.get('COWORK_TASK')
     if env:
@@ -94,6 +95,15 @@ def own_task(root, sync=True):
     rows = coordinator_rows(root)
     caller = os.environ.get('HC_TERMINAL_ID') or rows['*'][0]
     if caller != '-' and caller not in {row[0] for row in rows.values()}:
+        if allow_chat:
+            matches = []
+            for p in records.task_paths(root):
+                path, _, values = records.load_task(root, p)
+                if (values['kind'] == 'step' and values.get('seat') in core.CHAT_SEATS
+                        and values['status'] != 'closed' and records.task_terminal(values) == caller):
+                    matches.append(path)
+            if len(matches) == 1:
+                return matches[0]
         raise core.CWError('Caller is not a coordinator address; set COWORK_TASK.')
     for p in reversed(records.task_paths(root)):
         values = records.header(core.read(p), p)[0]

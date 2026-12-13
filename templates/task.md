@@ -1,19 +1,19 @@
 ---
 task: {task}
-kind: {kind}            # task | step | seat
-project: {project}      # <name> | -
-line: {line}            # main | side | -
+kind: {kind}
+project: {project}
+line: {line}
 parent: {parent}
 seat: {seat}
 agent: -
 args: -
 terminal: -
 worktree: -
-status: draft           # draft | approved | running | blocked | wrap-up | closed
+status: draft
 approved: -
 ---
 ## Goal
 ## Brief
 ## State
 ## Wrap-up
-- Branches and worktrees: -  (removed at merge, or each retained one with its reason)
+- Branches and worktrees: -

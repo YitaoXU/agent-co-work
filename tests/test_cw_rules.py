@@ -1,5 +1,6 @@
 """Offline regressions for task arguments, receipt history and lock/trust safety."""
 import contextlib
+import errno
 import io
 import os
 import shlex
@@ -450,3 +451,86 @@ class RuleTests(unittest.TestCase):
             self.assertEqual(report.send_report('t1', 'lock notice')[0], False)
         self.assertEqual(hc.call_count, 1)
         self.assertEqual(hc.call_args.args[:2], ('send', 't1'))
+
+    def denied_report(self, sender, *args, fail_at, ambiguous=False):
+        calls = []
+        def transport(argv, **kwargs):
+            pair = tuple(argv[1:3])
+            calls.append(pair)
+            if pair == fail_at:
+                raise PermissionError(errno.EPERM, 'Operation not permitted', 'hc')
+            if ambiguous and pair[0] == 'send':
+                raise subprocess.TimeoutExpired(argv, kwargs['timeout'])
+            return subprocess.CompletedProcess(argv, 0, '{"state":"live"}', '')
+        command = ['cw', '--root', str(self.root), 'report', *args, 'tested; evidence']
+        with mock.patch.dict(os.environ, HC_TERMINAL_ID='t2', COWORK_TASK=str(sender)), \
+                mock.patch.object(sys, 'argv', command), mock.patch.object(subprocess, 'run', side_effect=transport), \
+                contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(cli.main(), 1)
+        return calls, out.getvalue(), err.getvalue()
+
+    def test_first_local_spawn_denial_never_retries_or_records_failure_or_skip(self):
+        self.install(live=True)
+        sender, peer = self.record('sender'), self.record('peer')
+        self.cw('set', peer, 'terminal=peer (t7)')
+        self.cw('report', '--fyi', 'progress; evidence', env={'COWORK_TASK': str(sender)})
+        before = sender.read_bytes()
+        for flags, expected in (([], [('send', 't1')]), (['--to', 'peer'], [('get', 't7')]),
+                                (['--to', 'peer'], [('get', 't7'), ('send', 't7')]),
+                                (['--to', 'missing'], [('send', 't1')])):
+            with self.subTest(flags=flags, expected=expected):
+                calls, out, err = self.denied_report(sender, *flags, fail_at=expected[-1])
+                self.assertEqual(calls, expected)
+                self.assertEqual(out, '')
+                self.assertIn('Cannot run hc: [Errno 1]', err)
+                self.assertIn('rerun cowork/cw report unsandboxed', err)
+                self.assertEqual(sender.read_bytes(), before)
+                self.assertEqual(records.pending_fyi(sender.read_text()), [(1, 'progress; evidence')])
+
+    def test_local_denial_on_copy_preserves_peer_without_fanout_retry(self):
+        self.install(live=True)
+        sender, peer = self.record('sender'), self.record('peer')
+        self.cw('set', peer, 'terminal=peer (t7)')
+        calls, out, err = self.denied_report(sender, '--to', 'peer', fail_at=('send', 't1'))
+        self.assertEqual(calls, [('get', 't7'), ('send', 't7'), ('send', 't1')])
+        self.assertIn('REPORT to peer (t7) (delivered)', sender.read_text())
+        self.assertIn('REPORT to coordinator (t1) (undelivered)', sender.read_text())
+        self.assertEqual(records.unresolved_reports(sender.read_text()), {('coordinator', 'tested; evidence')})
+        self.assertIn('relay only the coordinator copy unsandboxed', out)
+        self.assertIn('Relay to coordinator: [sender] tested; evidence', out)
+        self.assertNotIn('rerun cowork/cw report', out + err)
+
+    def test_local_denial_after_ambiguous_send_retains_inspection_and_failure(self):
+        self.install(live=True)
+        sender = self.record('sender')
+        calls, out, err = self.denied_report(sender, fail_at=('read', 't1'), ambiguous=True)
+        self.assertEqual(calls, [('send', 't1'), ('read', 't1')])
+        self.assertIn('inspect hc read t1', err)
+        self.assertIn('timed out', err)
+        self.assertNotIn('rerun cowork/cw report', out + err)
+        self.assertIn('REPORT (undelivered): tested; evidence', sender.read_text())
+
+    def test_remote_errno_and_other_local_denials_keep_retries_and_one_shot_contract(self):
+        self.install(live=True)
+        sender = self.record('sender')
+        args = cli.parser().parse_args(['report', 'tested; evidence'])
+        for failure in (PermissionError(errno.EACCES, 'Permission denied'),
+                        subprocess.CompletedProcess([], 1, '', 'Cannot run hc: [Errno 1] remote error')):
+            with self.subTest(failure=failure):
+                def transport(argv, **kwargs):
+                    if argv[1] == 'read':
+                        return subprocess.CompletedProcess(argv, 0, '', '')
+                    if isinstance(failure, Exception):
+                        raise failure
+                    return failure
+                with mock.patch.dict(os.environ, HC_TERMINAL_ID='t2', COWORK_TASK=str(sender)), \
+                        mock.patch.object(subprocess, 'run', side_effect=transport) as run, \
+                        contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
+                    self.assertEqual(report.report(self.root, args), 1)
+                self.assertEqual([c.args[0][1] for c in run.call_args_list], ['send', 'read', 'send', 'read', 'send'])
+                self.assertNotIn('rerun cowork/cw report', err.getvalue())
+        self.assertEqual(sender.read_text().count('REPORT (undelivered)'), 2)
+        with mock.patch.dict(os.environ, HC_TERMINAL_ID='t2'), mock.patch.object(
+                subprocess, 'run', side_effect=PermissionError(errno.EPERM, 'Operation not permitted')) as run:
+            self.assertFalse(report.send_report('t1', 'committed lock notice')[0])
+            self.assertEqual(run.call_count, 1)

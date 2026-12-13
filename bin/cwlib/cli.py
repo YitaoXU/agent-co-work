@@ -72,10 +72,11 @@ def parser():
     q.add_argument('fields', nargs='+')
     q.add_argument('--keep-terminal', action='store_true', help='Close the record without inspecting or ending its terminal')
     q.add_argument('--user-approved', action='store_true', help='Record explicit user consent to end a coordinator terminal')
+    q.add_argument('--ack', action='store_true', help='Acknowledge reviewed reports when closing successfully')
     q = command('start', 'Launch a task, or print the exact launch commands')
     q.add_argument('taskfile')
     q.add_argument('--print', action='store_true')
-    q = command('check', 'Show one terminal and its last three State lines')
+    q = command('check', 'Show one terminal, its last three State lines and Wrap-up preview')
     q.add_argument('taskfile')
     q = command('approve', 'Answer a recognized project trust or cowork/cw permission prompt')
     q.add_argument('terminal')
@@ -92,7 +93,8 @@ def parser():
     r = actions.add_parser('rm')
     r.add_argument('taskfile')
     actions.add_parser('ls')
-    command('status', 'Show active task terminals and problems')
+    q = command('status', 'Show active task terminals and problems')
+    q.add_argument('--compact', action='store_true', help='Show queues, flagged details, locks and monitors')
     q = command('report', 'Send a conclusion; path to the coordinator')
     q.add_argument('text')
     q.add_argument('--to', help='Also report to a task terminal; copy the coordinator')
@@ -107,6 +109,8 @@ def parser():
     q.add_argument('--seat', choices=core.COORDINATOR_SEATS, help='Successor seat for adopt')
     q.add_argument('--accept', action='store_true')
     q.add_argument('--no-notify', action='store_true', help='Accept without notifying the previous coordinator')
+    q = command('rebind', 'Reconnect a resumed coordinator or chat session after its old terminal exited')
+    q.add_argument('taskfile', nargs='?')
     command('index', 'Regenerate the task overview')
     q = command('lessons', 'Collect daily Wrap-up/legacy Debrief lessons; preserve Takeaways')
     q.add_argument('date', nargs='?')
@@ -166,14 +170,45 @@ def cmd_set(root, args):
         raise core.CWError('Project is fixed at creation; cw set project is not allowed.')
     records.edit_header(text, changes, p)  # Validate before terminal actions.
     closing = changes.get('status') == 'closed'
-    prepared = launch.prepare_close(root, p, text, values, args) if closing else None
+    if args.ack:
+        if not closing:
+            raise core.CWError('--ack requires status=closed.')
+        report.guard_ack(root)
+        if values['status'] == 'closed':
+            raise core.CWError('Task already closed; use cowork/cw ack to acknowledge later reports.')
+        snapshot = report.report_lines(text)
+    if closing:
+        prepared = launch.prepare_close(root, p, text, values, args, allow_unread=args.ack)
+    receipts = []
+
+    def check_close(current, header):
+        # A plain close may revisit an already closed, kept terminal with consent.
+        if (header.get('seat') != values.get('seat') or records.task_terminal(header) != records.task_terminal(values)
+                or (header['status'] == 'closed') != (values['status'] == 'closed')):
+            raise core.CWError('Task changed during close; inspect and rerun.')
+        if args.ack and report.report_lines(current) != snapshot:
+            raise core.CWError('New report arrived during close; inspect and rerun.')
+
+    def update(current):
+        nonlocal receipts
+        if closing:
+            check_close(current, records.header(current, p)[0])
+        if args.ack:
+            current, receipts = report.acknowledge(current)
+        return records.edit_header(current, changes, p)
 
     with monitor.task_lock(root, p) if closing else nullcontext():
         if closing:
             monitor.refuse_close(root, p)
+            _, current, header = records.load_task(root, p)
+            check_close(current, header)
             launch.close_terminal(root, p, prepared)
-        updated = records.update_task(root, p, lambda current: records.edit_header(current, changes, p))
-    if changes.get('status') == 'closed':
+        updated = records.update_task(root, p, update)
+    if args.ack:
+        for line in receipts:
+            print(line)
+        status.print_wrap_up(updated)
+    if closing:
         git.warn_closed_worktree(root, records.header(updated, p)[0])
 
 
@@ -230,13 +265,15 @@ def main(entry=None):
             else:
                 print('\n'.join(monitor.lines(root)) or 'No monitors installed.')
         elif cmd == 'status':
-            status.status(root)
+            status.status(root, compact=args.compact)
         elif cmd == 'report':
             return report.report(root, args)
         elif cmd == 'ack':
             report.ack(root, args)
         elif cmd == 'handover':
             return handover.handover(root, args)
+        elif cmd == 'rebind':
+            handover.rebind(root, args)
         elif cmd == 'index':
             core.write(root, 'cowork/README.md', index.overview(root))
             for path, text in index.project_indexes(root).items():

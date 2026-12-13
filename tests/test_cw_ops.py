@@ -4,7 +4,7 @@ import unittest
 from unittest import mock
 
 import test_cw
-from cwlib import records
+from cwlib import cli, core, records
 
 
 class OpsTests(unittest.TestCase):
@@ -137,6 +137,112 @@ class OpsTests(unittest.TestCase):
         self.assertIn('status: draft', p.read_text())
         self.assertIn('TERMINAL t7: kill; failed:', p.read_text())
         self.assertEqual([c[0] for c in self.calls()], ['get', 'kill', 'rm'])
+
+    def reviewed_worker(self):
+        self.install(live=True)
+        path = self.new(kind='step')
+        text = records.edit_header(path.read_text(), dict(terminal='worker (t7)', status='running'))
+        text = records.receipt_append(text, 'REPORT (fyi): started; log', 'fyi')
+        text = records.receipt_append(text, 'REPORT (delivered): done; path [fyi<=1]', 'delivered')
+        text = records.receipt_append(text, 'REPORT to peer (t6) (delivered): sent; [detail: "literal"] '
+                                           '[detail: ""]', 'delivered')
+        path.write_text(text)
+        return path
+
+    def test_ack_close_prints_reads_and_complete_wrap_up_after_commit(self):
+        path = self.reviewed_worker()
+        wrap = ['- result ' + str(i) for i in range(11)] + ['- Branches and worktrees: feature retained for review']
+        path.write_text(records.replace_section(path.read_text(), 'Wrap-up', '\n'.join(wrap) + '\n'))
+        result = self.cw('set', path, 'status=closed', '--ack', live=True, env={'COWORK_TASK': str(self.coordinator())})
+        self.assertEqual(result.stdout.splitlines(), ['REPORT (read): done; path',
+                         'REPORT to peer (read): sent; [detail: "literal"] [detail: ""]', 'Wrap-up:', *wrap])
+        _, text, header = records.load_task(self.root, path)
+        self.assertEqual(header['status'], 'closed')
+        self.assertEqual(records.pending_fyi(text), [])
+        self.assertFalse(records.unresolved_reports(text, unread=True))
+        self.assertIn('TERMINAL t7: kill and rm succeeded', text)
+        self.assertEqual([c[0] for c in self.calls()], ['get', 'kill', 'rm'])
+        empty = self.new('nothing', kind='step')
+        self.assertEqual(self.cw('set', empty, 'status=closed', '--ack').stdout, '')
+        self.assertNotIn('## Receipts', empty.read_text())
+
+    def test_ack_close_guards_before_terminal_actions_and_offline_keep(self):
+        path = self.reviewed_worker()
+        before = path.read_bytes()
+        self.assertIn('--ack requires status=closed.', self.cw('set', path, 'status=blocked', '--ack', code=1).stderr)
+        fake = self.new('task', seat='coordinator')
+        for env in ({'HC_TERMINAL_ID': 't9'}, {'COWORK_TASK': str(fake)},
+                    {'COWORK_TASK': str(path), 'COWORK_SEAT': 'coordinator'},
+                    {'COWORK_TASK': str(self.coordinator()), 'HC_TERMINAL_ID': 't9'},
+                    {'COWORK_TASK': str(self.coordinator()), 'COWORK_SEAT': 'coordinator-alt'},
+                    {'COWORK_SEAT': 'worker-heavy'}):
+            with self.subTest(env=env):
+                self.cw('set', path, 'status=closed', '--ack', live=True, env=env, code=1)
+                self.cw('ack', path, live=True, env=env, code=1)
+                self.assertEqual(before, path.read_bytes())
+        self.cw('set', path, 'status=closed', '--ack', code=1)
+        self.assertEqual(before, path.read_bytes())
+        self.cw('set', path, 'status=closed', '--ack', '--keep-terminal')
+        self.assertFalse(records.unresolved_reports(path.read_text(), unread=True))
+        self.assertIn('status: closed', path.read_text())
+        self.assertIn('already closed', self.cw('set', path, 'status=closed', '--ack', live=True, code=1).stderr)
+        self.assertFalse(self.calls())
+
+    def test_ack_close_still_requires_delivery_no_monitor_released_rows_and_consent(self):
+        path = self.reviewed_worker()
+        close = ('status=closed', '--ack')
+        text = path.read_text()
+        path.write_text(records.receipt_append(text, 'REPORT (undelivered): failed; log', 'undelivered'))
+        for extra in ((), ('--keep-terminal',)):
+            result = self.cw('set', path, *close, *extra, live=True, code=1)
+            self.assertIn('undelivered', result.stderr)
+            self.assertNotIn('REPORT (read)', path.read_text())
+        path.write_text(text)
+        self.cw('monitor', 'add', path, '--every', '1m', code=1)  # Offline watcher startup.
+        self.assertIn('monitor installed', self.cw('set', path, *close, live=True, code=1).stderr)
+        self.assertNotIn('REPORT (read)', path.read_text())
+        coord = self.coordinator()
+        self.assertIn('holds rows', self.cw('set', coord, *close, '--user-approved', live=True, code=1).stderr)
+        (self.root / 'cowork/coordinator.addr').write_text('* t8 successor\n')
+        self.assertIn('--user-approved', self.cw('set', coord, *close, env={'HC_TERMINAL_ID': 't8'}, code=1).stderr)
+        self.assertNotIn('status: closed', coord.read_text())
+        self.assertFalse(self.calls())
+
+    def test_ack_close_working_or_failed_rm_does_not_acknowledge(self):
+        path = self.reviewed_worker()
+        before = path.read_text()
+        self.configure(get={'t7': {'status': {'state': 'working'}}})
+        result = self.cw('set', path, 'status=closed', '--ack', live=True, code=1)
+        self.assertIn('working', result.stderr)
+        self.assertEqual(path.read_text(), before)
+        self.configure(fail=['rm'])
+        result = self.cw('set', path, 'status=closed', '--ack', live=True, code=1)
+        self.assertIn('header unchanged', result.stderr)
+        _, text, header = records.load_task(self.root, path)
+        self.assertIn('TERMINAL t7: kill; failed:', text)
+        self.assertEqual(header['status'], 'running')
+        self.assertEqual(records.section(text, 'Receipts'), records.section(before, 'Receipts'))
+        self.assertNotIn('REPORT (read)', result.stdout + text)
+
+    def test_ack_close_final_write_failure_leaves_only_terminal_outcome(self):
+        path = self.reviewed_worker()
+        write = core.write
+        writes = []
+        def fail_final(root, target, text, **kwargs):
+            writes.append(text)
+            if 'status: closed' in text:
+                raise OSError('final write failed')
+            write(root, target, text, **kwargs)
+        args = cli.parser().parse_args(['set', str(path), 'status=closed', '--ack'])
+        with mock.patch.dict(os.environ, {'HC_TERMINAL_ID': 't1'}), mock.patch.object(
+                core, 'write', side_effect=fail_final), self.assertRaisesRegex(OSError, 'final write failed'):
+            cli.cmd_set(self.root, args)
+        self.assertEqual(len(writes), 2)
+        self.assertEqual(path.read_text(), writes[0])
+        self.assertIn('kill and rm succeeded', writes[0])
+        self.assertIn('status: running', writes[0])
+        self.assertNotIn('REPORT (read)', writes[0])
+        self.assertIn('REPORT (read)', writes[1])
 
     def test_status_closed_live_and_precise_blockers(self):
         self.install(live=True)

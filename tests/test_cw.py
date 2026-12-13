@@ -18,7 +18,7 @@ from unittest import mock
 REPO = Path(__file__).resolve().parents[1]
 CW = REPO / 'bin/cw'
 sys.path.insert(0, str(CW.parent))
-from cwlib import approve, core as cw_core, handover, herdr, launch as launcher, records, seats as seat_table
+from cwlib import approve, core as cw_core, handover, herdr, launch as launcher, records, seats as seat_table, watch
 SCRATCH = REPO / '.tmp'
 SCREENS = REPO / 'tests/fixtures/screens'
 DAY = dt.date.today().strftime('%Y%m%d')
@@ -297,7 +297,7 @@ class CWTests(unittest.TestCase):
 
     def test_help_lists_commands(self):
         output = self.cw('--help').stdout
-        for command in ('init', 'upgrade', 'seats', 'seat', 'new', 'set', 'start', 'approve', 'check', 'watch', 'status', 'report', 'ack', 'handover', 'index', 'lessons', 'lint'):
+        for command in ('init', 'upgrade', 'seats', 'seat', 'new', 'set', 'start', 'approve', 'check', 'watch', 'status', 'report', 'ack', 'handover', 'rebind', 'index', 'lessons', 'lint'):
             self.assertIn(command, output)
 
     def test_readme_links_to_core_task_loop_rules(self):
@@ -1074,6 +1074,7 @@ class CWTests(unittest.TestCase):
                 result = self.cw(*command, env={'HC_TERMINAL_ID': 't99'}, code=1)
                 self.assertIn('HC_TERMINAL_ID=t99 but cowork/coordinator.addr is t1; '
                               'if you are t1, rerun with HC_TERMINAL_ID=t1', result.stderr)
+                self.assertIn('if t1 exited and this tab resumed it, run cowork/cw rebind', result.stderr)
                 self.assertEqual(before, self.snapshot())
                 self.assertEqual(self.calls(), [])
         self.cw('start', p, '--print', env={'HC_TERMINAL_ID': 't1'})
@@ -1123,6 +1124,7 @@ class CWTests(unittest.TestCase):
                     self.assertEqual(launch[launch.index('--name') + 1], name)
                     self.assertEqual(launch[launch.index('--cwd') + 1], str(self.root))
                     self.assertNotIn('--outlive-parent', launch)
+                    self.assertNotIn('--no-notify', launch)  # Auto-watch disabled in the isolated adapter fixture.
                     self.assertEqual('--no-parent' in launch, life == 'long')
                     self.assertEqual('--parent' in launch, life == 'short')
                     if life == 'short':
@@ -1148,6 +1150,28 @@ class CWTests(unittest.TestCase):
                     elif agent == 'claude':
                         self.assertEqual(payload[4:11], ['claude', '-n', name, '--model', 'test-model', '--effort', 'high'])
                     self.assertIn(f'terminal: {name} (t42)', p.read_text())
+
+    def test_no_notify_requires_parent_and_already_held_watcher_lock(self):
+        self.install(live=True)
+        short = self.new('short', seat='advisor', kind='step')
+        long = self.new('long', seat='worker-heavy', kind='step')
+        lock = self.root / 'cowork/.watch.lock'
+        def preview(task, disabled='0'):
+            return first_command(self.cw('start', task, '--print', live=True, env={'COWORK_NO_WATCH': disabled}).stdout)
+        self.assertNotIn('--no-notify', preview(short))
+        lock.write_text('{"tid": "t90"}')
+        self.assertNotIn('--no-notify', preview(short))  # A stale file alone proves nothing.
+        with watch.watch_lease(lock, 'busy'):
+            self.assertNotIn('--no-notify', preview(short, '1'))
+            long_launch = preview(long)
+            self.assertNotIn('--no-notify', long_launch)
+            self.assertIn('--no-parent', long_launch)
+            launch = preview(short)
+            self.assertEqual(launch[launch.index('--parent'):launch.index('--parent')+3],
+                             ['--parent', 't1', '--no-notify'])
+            self.assertLess(launch.index('--no-notify'), launch.index('--'))
+        lock.symlink_to(self.root / 'cowork/seats.tsv')
+        self.assertNotIn('--no-notify', preview(short))
 
     def test_print_and_no_herdr_are_read_only(self):
         self.install()
@@ -2621,12 +2645,14 @@ sys.exit(cli.main(entry=entry))
         p = self.new('first')
         q = self.new('second')
         template = 'Debrief contains result, where, 1–3 `- lesson:` lines, proposed next, and user decision.'
-        # The generated task status line and literal marked-block instruction
-        # are longer than forty characters; only actual repeated prose counts.
+        # Keep frontmatter exclusion observable even with a compact template.
+        header = 'status: approved  # a long comment shared only by these test records'
         literal = next(line for line in (REPO / 'templates/agents-block.md').read_text().splitlines() if len(line) > 40)
         for task in (p, q):
-            self.assertIn('## Wrap-up\n- Branches and worktrees: -', task.read_text())
-            task.write_text(task.read_text() + literal + '\n' + template + '\n')
+            body = task.read_text()
+            self.assertEqual(records.section(body, 'Wrap-up'), '- Branches and worktrees: -\n')
+            task.write_text(body.replace('status: approved\n', header + '\n') + literal + '\n' + template + '\n')
+            self.assertIn(header, task.read_text())
         output = self.cw('lint').stdout
         self.assertNotIn('Duplicate: status:', output)
         self.assertNotIn('Duplicate: ' + literal, output)
@@ -2850,11 +2876,31 @@ sys.exit(99)
         output = self.cw('check', p, live=True).stdout
         self.assertNotIn('oldest', output)
         self.assertIn('second', output)
+        self.assertNotIn('Wrap-up:', output)
         output = self.cw('status', live=True).stdout
         for flag in ('finished/unknown', 'exited', 'BLOCKED: in State'):
             self.assertIn(flag, output)
         self.cw('set', p, 'status=closed', live=True)
         self.assertNotIn('work.md', self.cw('status', live=True).stdout)
+
+    def test_check_previews_only_state_and_real_wrap_up_even_if_terminal_missing(self):
+        self.install(live=True)
+        p = self.new()
+        body = records.replace_section(p.read_text(), 'Brief', 'hidden brief\n')
+        body = records.replace_section(body, 'State', '- first\n- second\n- third\n- fourth\n')
+        body = records.receipt_append(body, 'REPORT (delivered): hidden receipt; evidence', 'delivered')
+        for suffix in ('', '  (removed at merge, or each retained one with its reason)'):
+            p.write_text(records.replace_section(body, 'Wrap-up', '- Branches and worktrees: -' + suffix + '\n'))
+            self.assertEqual(self.cw('check', p).stdout.splitlines(),
+                             ['No terminal assigned.', '- second', '- third', '- fourth'])
+        lines = ['- Branches and worktrees: - retained until audit'] + [f'- line {n}' for n in range(10)]
+        body = records.replace_section(body, 'Wrap-up', '\n\n'.join(lines) + '\n')
+        p.write_text(records.edit_header(body, {'terminal': 'worker (t7)'}))
+        self.configure(errors={'get': [{'kind': 'not_found'}]})
+        result = self.cw('check', p, live=True, code=1)
+        self.assertIn('not_found', result.stderr)
+        self.assertEqual(result.stdout.splitlines(),
+                         ['- second', '- third', '- fourth', 'Wrap-up:', *lines[:10], '... (truncated)'])
 
     def test_status_flags_nested_blocked_and_error_states(self):
         self.install()

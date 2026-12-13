@@ -198,6 +198,10 @@ class MonitorTests(unittest.IsolatedAsyncioTestCase):
         result = self.cw('status')
         self.assertIn('Monitors:', result.stdout)
         self.assertIn('! watcher stopped', result.stdout)
+        compact = self.cw('status', '--compact').stdout
+        self.assertIn('Monitors:', compact)
+        self.assertIn('! watcher stopped', compact)
+        self.assertNotIn('watcher:', compact)
         self.assertIn('target t8 (header)', self.cw('monitor', 'ls').stdout)
         with redirect_stdout(io.StringIO()) as out, mock.patch.dict(os.environ, HC_TERMINAL_ID=''):
             handover.handover_pack(self.root, records.load_task(self.root, self.path), {})
@@ -249,7 +253,7 @@ class MonitorTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.wait_for(pending, timeout=0.2)
         self.assertIn('cancelled during delivery/inspection', self.monitor_log.read_text())
 
-    def delayed_close(self, command='get'):
+    def delayed_close(self, command='get', *flags):
         monitor.remove(self.root, self.path)
         marker, release = self.work / 'close-entered', self.work / 'close-release'
         fake = self.work / 'fake-bin/hc'
@@ -269,7 +273,7 @@ cmd = args[0]""")
         fake.write_text(source)
         env = dict(self.env, HC_TERMINAL_ID='t1', CLOSE_MARKER=str(marker), CLOSE_RELEASE=str(release), CLOSE_COMMAND=command)
         proc = subprocess.Popen([sys.executable, str(test_cw.CW), '--root', str(self.root),
-                                 'set', str(self.path), 'status=closed'], env=env,
+                                 'set', str(self.path), 'status=closed', *flags], env=env,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         def cleanup():
             release.touch()
@@ -373,6 +377,55 @@ cmd = args[0]""")
         self.assertFalse(records.unresolved_reports(self.path.read_text(), unread=True))
         self.assertIn('REPORT (read): concurrent result; evidence', self.path.read_text())
 
+    def repeat_during_close(self, command):
+        payload = 'same result; evidence'
+        def deliver():
+            self.cw('report', payload, env={'HC_TERMINAL_ID': 't8', 'COWORK_TASK': str(self.path)})
+        deliver()
+        proc, release = self.delayed_close(command, '--ack')
+        deliver()
+        release.touch()
+        out, err = proc.communicate(timeout=5)
+        self.assertEqual(proc.returncode, 1, out + err)
+        self.assertIn('New report arrived during close; inspect and rerun.', err)
+        _, text, header = records.load_task(self.root, self.path)
+        self.assertEqual(header['status'], 'running')
+        self.assertNotIn('REPORT (read)', text)
+        for number in (1, 2):
+            self.assertIn(f'REPORT (delivered): {payload} [receipt: {number}]', text)
+        self.assertEqual(records.unresolved_reports(text, unread=True), {('coordinator', payload)})
+        self.assertEqual('TERMINAL t8: kill and rm succeeded' in text, command == 'kill')
+        self.assertEqual([c[0] for c in self.calls() if c[0] in ('kill', 'rm')],
+                         ['kill', 'rm'] if command == 'kill' else [])
+
+    def test_ack_rechecks_numbered_payload_before_dispatch(self):
+        self.repeat_during_close('get')
+
+    def test_ack_rechecks_numbered_payload_after_dispatch(self):
+        self.repeat_during_close('kill')
+
+    def rebind_during_inspection(self, finished):
+        self.change(kind='step', seat='discussion')
+        if finished:
+            self.configure(get={'t8': {'state': 'finished'}})
+        proc, release = self.delayed_close()
+        self.configure(get={'t8': {'state': 'finished'}})
+        self.cw('rebind', self.path, env={'HC_TERMINAL_ID': 't9'})
+        release.touch()
+        out, err = proc.communicate(timeout=5)
+        self.assertEqual(proc.returncode, 1, out + err)
+        self.assertIn('Task changed during close', err)
+        _, text, header = records.load_task(self.root, self.path)
+        self.assertEqual((header['status'], header['terminal']), ('running', 'sample (t9)'))
+        self.assertIn('TERMINAL rebind t8 -> t9', text)
+        self.assertFalse([call for call in self.calls() if call[0] in ('kill', 'rm')])
+
+    def test_chat_rebind_during_close_inspection_invalidates_prepared_noop(self):
+        self.rebind_during_inspection(True)
+
+    def test_chat_rebind_during_close_inspection_invalidates_prepared_kill(self):
+        self.rebind_during_inspection(False)
+
     def test_monitor_added_during_inspection_refuses_close_before_kill(self):
         proc, release = self.delayed_close()
         self.add()
@@ -437,6 +490,7 @@ cmd = args[0]""")
             result = self.cw('monitor', 'add', self.path, '--every', '2h')
             self.assertEqual(result.stdout.count(watch.MONITOR_RESTART_WARNING), 1)
             self.assertIn(watch.MONITOR_RESTART_WARNING, self.cw('status').stdout)
+            self.assertIn(watch.MONITOR_RESTART_WARNING, self.cw('status', '--compact').stdout)
             self.assertFalse(self.calls())
             guard.seek(0)
             guard.truncate()

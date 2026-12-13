@@ -71,7 +71,9 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
         patch = mock.patch.object(watch, 'watch_hc', side_effect=self.call)
         patch.start()
         self.addCleanup(patch.stop)
+        self.delays = []
         async def fast_sleep(delay):
+            self.delays.append(delay)
             await self.real_sleep(0)
         patch = mock.patch.object(asyncio, 'sleep', side_effect=fast_sleep)
         patch.start()
@@ -132,6 +134,66 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([c[0] for c in self.requests[:7]], ['get', 'read', 'get', 'keys', 'read', 'get', 'keys'])
         self.assertEqual(self.path.read_bytes(), before)
         self.assertEqual(len(self.verbs('send')), 1)  # The fake did not dismiss the dialog.
+
+    async def test_permission_rechecks_open_record_before_each_key_batch(self):
+        self.live.update(parent='t1', notify=False)
+        self.change(seat='advisor')
+        original, initial = self.path.read_text(), self.screen
+        for close_at, expected in ((None, ['down', 'enter']), (1, []), (2, ['down'])):
+            with self.subTest(close_at=close_at):
+                self.watcher.forget('t8')
+                self.path.write_text(original)
+                self.screen = initial
+                self.requests.clear()
+
+                async def during_read(verb, *args, **kwargs):
+                    result = await self.call(verb, *args, **kwargs)
+                    if verb == 'read' and len(self.verbs('read')) == close_at:
+                        self.cw('set', self.path, 'status=closed', '--keep-terminal', '--ack', live=True)
+                    return result
+
+                with mock.patch.object(watch, 'watch_hc', side_effect=during_read):
+                    self.snapshot()
+                    await self.tick()
+                self.assertEqual([call[2] for call in self.verbs('keys')], expected)
+                self.assertEqual(len(self.verbs('send')), int(close_at is None))
+                self.assertEqual(records.load_task(self.root, self.path)[2]['status'],
+                                 'closed' if close_at else 'running')
+
+    async def test_permission_rechecks_ownership_and_parent_at_final_get(self):
+        self.change(seat='advisor')
+        original, initial = self.path.read_text(), self.screen
+        for change in ('owner', 'seat', 'handover', 'notify'):
+            with self.subTest(change=change):
+                self.watcher.forget('t8')
+                self.path.write_text(original)
+                self.screen = initial
+                self.address.write_text('* t1 coordinator\n')
+                self.requests.clear()
+                self.live.update(parent='t2' if change == 'handover' else 't1', notify=change == 'handover')
+
+                async def during_get(verb, *args, **kwargs):
+                    result = await self.call(verb, *args, **kwargs)
+                    if verb == 'get' and len(self.verbs('get')) == 2:
+                        if change == 'owner':
+                            self.change(terminal='other (t9)')
+                        elif change == 'seat':
+                            self.change(seat='discussion')
+                        elif change == 'handover':
+                            self.address.write_text('* t2 successor\n')
+                        else:
+                            self.event('status', notify=True)
+                    return result
+
+                with mock.patch.object(watch, 'watch_hc', side_effect=during_get):
+                    self.snapshot()
+                    await self.tick()
+                    self.assertEqual(len(self.verbs('get')), 2)
+                    self.assertFalse(self.verbs('keys') or self.verbs('send'))
+                    if change in ('handover', 'notify'):
+                        self.address.write_text('* t3 successor\n')
+                        await self.tick()
+                        self.assertEqual([c[1] for c in self.verbs('send')], ['t3'])
 
     async def test_navigation_must_highlight_session_allow_on_the_same_prompt(self):
         initial = self.screen
@@ -274,7 +336,7 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_parent_suppression_handover_and_excluded_seats(self):
         self.watcher.notify_only = True
-        self.live['parent'] = 't1'
+        self.live.update(parent='t1', notify=True)
         self.change(seat='advisor')
         self.snapshot()
         await self.tick()
@@ -293,6 +355,94 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
         self.watcher.receive(dict(seq=self.seq, terminals=[{**self.live, 'address':'t99'}]))
         await self.tick()
         self.assertEqual(len(self.verbs('get')), 1)
+
+    async def test_no_notify_and_legacy_parent_fallback_for_partial_events(self):
+        self.watcher.notify_only = True
+        self.change(seat='advisor')
+        self.live['parent'] = 't1'
+        for event, live, expected in ((False, None, 1), (None, False, 1), (False, True, 1),
+                                      (None, True, 0), (None, None, 0), (True, False, 0)):
+            with self.subTest(event=event, live=live):
+                self.watcher.forget('t8')
+                self.requests.clear()
+                self.live.pop('notify', None)
+                if live is not None:
+                    self.live['notify'] = live
+                fields = {} if event is None else {'notify': event}
+                self.event('created', parent='t1', name='sample', **fields)
+                self.event('status', status=self.status)
+                await self.tick()
+                self.assertEqual(len(self.verbs('send')), expected)
+                self.assertEqual(bool(self.verbs('get')), event is not True)
+        self.watcher.forget('t8')
+        self.live.update(notify=False)
+        self.snapshot()
+        await self.tick()
+        self.assertEqual([call[1] for call in self.verbs('send')], ['t1'])
+
+    async def test_debounce_durations_and_interleaved_report_or_work(self):
+        self.watcher.notify_only = True
+        self.snapshot()
+        await self.tick()
+        self.assertEqual(self.delays, [2.5])
+        self.live['status'] = dict(state='error')
+        self.snapshot()
+        await self.tick()
+        self.live.update(state='finished', reason='exited', status=None)
+        self.snapshot()
+        await self.tick()
+        self.assertEqual(self.delays, [2.5, 1.5, 1.5])
+        self.requests.clear()
+        self.live.update(state='live', status=dict(state='done'))
+        for state in ('idle', 'done'):
+            self.turn(state)
+            await self.tick(1)
+            self.assertEqual(self.delays[-1], 12.0)
+            if state == 'idle':
+                self.event('status', status=dict(state='working'))
+            else:
+                self.receipt('REPORT (delivered): during debounce; log', 'delivered')
+            await self.tick()
+            self.assertFalse(self.verbs('send'))
+        self.assertEqual(self.delays.count(12.0), 2)
+
+    async def test_idle_read_rechecks_latest_report_ownership_monitor_and_destination(self):
+        self.live['status'] = dict(state='done')
+        original = self.path.read_text()
+        for change in ('report', 'owner', 'monitor', 'handover', 'fyi'):
+            with self.subTest(change=change):
+                self.watcher.forget('t8')
+                self.path.write_text(original)
+                self.address.write_text('* t1 coordinator\n')
+                self.requests.clear()
+                async def during_read(verb, *args, **kwargs):
+                    result = await self.call(verb, *args, **kwargs)
+                    if verb == 'read' and len(self.verbs('read')) == 1:
+                        if change == 'report':
+                            self.receipt('REPORT (delivered): completed; log', 'delivered')
+                            self.receipt('REPORT (read): completed; log', 'read')
+                        elif change == 'owner':
+                            self.change(terminal='other (t9)')
+                        elif change == 'monitor':
+                            self.install_monitor()
+                        elif change == 'handover':
+                            self.address.write_text('* t2 successor\n')
+                        else:
+                            self.receipt('REPORT (fyi): new; log', 'fyi')
+                    return result
+                with mock.patch.object(watch, 'watch_hc', side_effect=during_read):
+                    self.turn()
+                    await self.tick(12)
+                self.assertTrue(self.verbs('read'))
+                if change == 'handover':
+                    self.assertEqual([call[1] for call in self.verbs('send')], ['t2'])
+                elif change == 'fyi':
+                    self.assertIn('(+1 FYI: new)', self.verbs('send')[0][2])
+                    self.assertFalse(records.pending_fyi(self.path.read_text()))
+                else:
+                    self.assertFalse(self.verbs('send'))
+                if change == 'monitor':
+                    monitor.monitor_path(self.root, self.path).unlink()
 
     async def test_research_exit_and_error_do_not_notify(self):
         self.change(seat='research')

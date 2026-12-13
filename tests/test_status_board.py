@@ -4,7 +4,7 @@ import os
 from unittest import TestCase, mock
 
 import test_cw
-from cwlib import records
+from cwlib import herdr, records, status
 
 
 class StatusBoardTests(TestCase):
@@ -112,6 +112,61 @@ class StatusBoardTests(TestCase):
 
     def test_empty_board_omits_all_three_sections(self):
         self.assertEqual(self.cw('status').stdout.splitlines(), ['Details:', 'coordinator *: - -'])
+        self.assertEqual(self.cw('status', '--compact').stdout, 'Status: OK\n')
+
+    def test_compact_keeps_queues_warnings_flags_and_even_healthy_locks(self):
+        for i in range(4):
+            self.record(f'draft-{i}')
+        self.record('holder', status='running', terminal='worker (t8)')
+        self.record('blocked', kind='step', status='blocked')
+        report = self.record('report', status='approved')
+        text = records.receipt_append(report.read_text(), 'REPORT (delivered): ready; log', 'delivered')
+        report.write_text(records.receipt_append(text, 'REPORT (fyi): later; log', 'fyi'))
+        locks = self.root / 'cowork/locks'
+        locks.mkdir(exist_ok=True)
+        (locks / 'cpu').write_text(f'{test_cw.DAY}/holder\t-\t-\t-\n')
+        (self.root / 'cowork/.watch.lock').write_text('{}')
+        output = self.cw('status', '--compact', live=True).stdout
+        for label in ('Needs you:', '! 5 items wait for the user', 'Needs coordinator:', 'Running:',
+                      'FYI pending:', '1 FYI | latest: later', ' ! BLOCKED: in State', ' ! unread report',
+                      f'lock cpu: holder={test_cw.DAY}/holder'):
+            self.assertIn(label, output)
+        for hidden in ('watcher:', 'coordinator *:', 'holder.md', 'Status: OK'):
+            self.assertNotIn(hidden, output)
+        self.assertEqual(self.calls(), [['get', 't8', '--json']])
+
+    def test_compact_age_threshold_uses_one_live_sample_and_effective_long_life(self):
+        now = 1_800_000_000
+        threshold = (now - 12 * 3600) * 1000
+        old_day = (dt.date.today() - dt.timedelta(days=2)).strftime('%Y%m%d')
+        def worker(name, tid, life='long', day=test_cw.DAY, state='running'):
+            path = self.record(name, status=state, terminal=tid, day=day)
+            path.write_text(records.edit_header(path.read_text(), {'agent': 'codex:model:high:' + life}))
+        worker('boundary', 't1')
+        worker('short', 't1', 'short')
+        worker('old', 't1', day=old_day)
+        worker('blocked', 't1', state='blocked')
+        info = {'t1': dict(state='live', created_ms=threshold),
+                't2': dict(state='live', created_ms=threshold - 0.5),
+                't3': dict(state='live'), 't4': dict(state='finished', created_ms=threshold)}
+        for i, created in enumerate((threshold + 1, True, None, -1, 0, '1', now * 1000 + 1), 5):
+            info[f't{i}'] = dict(state='live', created_ms=created)
+        for tid in list(info)[1:]:
+            worker('worker-' + tid, tid)
+        with mock.patch.dict(os.environ, HC_TERMINAL_ID='t99'), mock.patch.object(
+                herdr, 'hc', side_effect=lambda _, tid, flag: info[tid]) as hc:
+            with mock.patch.object(status, 'time') as clock:
+                clock.time.return_value = now
+                details = status.collect_status(self.root, compact=True)['Details']
+                clock.time.assert_called_once_with()
+            self.assertEqual(hc.call_count, len(info))
+            hint = 'running >12h; hand over at next natural break'
+            self.assertCountEqual([line.split('.md:')[0].split('/')[-1] for line in details if hint in line],
+                                  ['boundary', 'worker-t2'])
+            self.assertEqual(len([line for line in details if 'running >1d' in line]), 1)
+            for options in ({}, {'compact': True, 'for_handover': True}):
+                self.assertNotIn('>12h', str(status.collect_status(self.root, **options)))
+        self.assertNotIn('>12h', self.cw('status', '--compact').stdout)
 
     def test_coordinator_flags_and_shared_terminal_observation(self):
         day = test_cw.DAY

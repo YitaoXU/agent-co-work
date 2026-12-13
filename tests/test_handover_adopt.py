@@ -128,10 +128,10 @@ class HandoverAdoptTests(unittest.TestCase):
 
     def test_address_write_failure_rolls_back_new_seat_before_retry(self):
         original = core.write
-        def fail_address(root, path, text):
+        def fail_address(root, path, text, **kwargs):
             if path == 'cowork/coordinator.addr':
                 raise OSError('address write failed')
-            original(root, path, text)
+            original(root, path, text, **kwargs)
         before = self.snapshot()
         with mock.patch.dict(os.environ, self.fresh), mock.patch.object(core, 'write', side_effect=fail_address):
             with self.assertRaisesRegex(OSError, 'address write failed'):

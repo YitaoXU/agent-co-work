@@ -19,6 +19,12 @@ def launch_plan(root, path, values, seat, name, prompt, caller_info, handover=Fa
         args += ['--no-parent']
     elif os.environ.get('HC_TERMINAL_ID'):
         args += ['--parent', os.environ['HC_TERMINAL_ID']]
+        if os.environ.get('COWORK_NO_WATCH') != '1':
+            try:
+                if watch.watch_lock_info(core.inside(root, 'cowork') / '.watch.lock')[0]:
+                    args += ['--no-notify']
+            except (OSError, core.CWError):
+                pass  # Keep parent notes if the watcher cannot be verified.
     label = (caller_info.get('labels') or {}).get('herdr.space')
     if label:
         args += ['--label', f'herdr.space={label}']
@@ -231,7 +237,7 @@ def start(root, args):
             print(f'Task launched; watcher startup failed: {exc}', file=sys.stderr)
 
 
-def prepare_close(root, path, original, values, args):
+def prepare_close(root, path, original, values, args, allow_unread=False):
     """Inspect the terminal before taking the task lock for shutdown."""
     with core.directory_lock(root / 'cowork'):
         monitor.refuse_close(root, path)
@@ -239,13 +245,17 @@ def prepare_close(root, path, original, values, args):
             if tid != '-' and tid == records.task_terminal(values)]
     if records.is_coordinator_seat(values) and held:
         raise core.CWError('Cannot close coordinator seat while it holds rows: ' + ', '.join(held))
+    if allow_unread and records.unresolved_reports(original):
+        raise core.CWError('Cannot close with --ack: undelivered reports; inspect them first.')
     if args.keep_terminal:
         return
     coordinator = values['seat'] in core.COORDINATOR_SEATS
     if coordinator and not args.user_approved:
+        if allow_unread:
+            raise core.CWError('Ending a coordinator terminal needs --user-approved; use --keep-terminal to keep it.')
         print("Coordinator terminal kept; ending it needs the user's consent (--user-approved).")
         return
-    if records.unresolved_reports(original, unread=True):
+    if not allow_unread and records.unresolved_reports(original, unread=True):
         raise core.CWError('Cannot close: undelivered or unread reports; read them and run cw ack first, or use --keep-terminal.')
     tid = records.task_terminal(values)
     if tid == '-':
