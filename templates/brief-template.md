@@ -15,7 +15,7 @@ List exact paths, existing entry points, commits, and budgets; leave nothing the
 1. **<location and path>** <action with the exact command>. Done when <observable condition has been used or verified>.
 2. **<location and path>** <next action with the exact command>. Done when <observable condition has been used or verified>.
 
-Write one action per step; name phase transitions and reports. Avoid "if needed", "as appropriate", and "consider"; decide every choice or give a default. Each gate states what it rules out and what happens on failure; calibrate stop thresholds against a control in the same setting.
+Write one action per step. Name phase transitions, who acts and which reports are required. Report gates (including early acceptance), awaited phases/jobs, stops, decisions, sync, completion and idle/waiting immediately. Lock release with evidence is its phase report. Keep internal progress in State. Use `--fyi` only when nobody acts. Avoid "if needed", "as appropriate", and "consider"; decide every choice or give a default. Each gate states what it rules out and what happens on failure; calibrate stop thresholds against a control in the same setting.
 
 ## Non-goals and constraints
 
@@ -33,7 +33,7 @@ List conditions whose outcome changes a conclusion or what runs next. At a stop,
 
 ## Outputs
 
-List exact paths of all files this task writes, including records and durable evidence (default `output/<project>/<yyyymmdd>/<task>/`, subject to the AGENTS.md layout). These exact Brief paths take precedence over defaults; preserve existing citations.
+For sweeps, name a compact readout (<50 lines) with counts, exclusions, failures, units, outcome rows and raw paths/row IDs alongside raw data. List exact paths of all files this task writes, including records and durable evidence (default `output/<project>/<yyyymmdd>/<task>/`, subject to the AGENTS.md layout). These exact Brief paths take precedence over defaults; preserve existing citations.
 A `worker-light` Brief names every file to touch. A `worker-text` Brief names the sources, target deliverable and audience. Include an example when the output format is unclear.
 
 ## Completion summary

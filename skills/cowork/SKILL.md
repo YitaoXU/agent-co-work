@@ -5,7 +5,7 @@ description: Coordinator seats only: plan, dispatch, approve, accept and hand ov
 
 # Coordinator rules
 
-Load `cowork-worker` first (skill tool, else `.agents/skills/cowork-worker/SKILL.md`); it applies here. Before Herdr, read `hc --skill` (lifecycle/messages) and `herdr-app --skill` (user-visible UI).
+First load and follow `cowork-worker` (skill tool, else `.agents/skills/cowork-worker/SKILL.md`). Before Herdr read `hc --skill` (lifecycle/messages) + `herdr-app --skill` (user UI). On `agy` run `hc` and Herdr-backed `cw` (status/check/start/handover/approve/rebind/terminal close incl. `set --ack`) unsandboxed. Sandbox edits/tests/git/lint.
 
 ## Seats
 
@@ -49,12 +49,12 @@ Repos commit code, data, living `docs/`; `cowork/`, `output/`, `.scratch/`, `.tm
 Records: `cowork/projects/<project>/<yyyymmdd>/<task>.md` (header project, else parent's, else `_misc`, incl. seats/standalone discussions); steps share parent folder; project fixed at creation, names unique/day, ID `yyyymmdd/<task>`, never moved.
 Integrate shared living indexes from worker deltas unless a Brief names one writer.
 Launch task/step seats with `cw start`, never raw `hc run`.
-Wait for `cw report`, not terminal `done` (lags/fires early on `agy`). Check completion via `cw check` before full record reads; read reports conclusion-first and evidence by Summary/head, opening full files only if decision depends on them. Close accepted workers with `cw set <taskfile> status=closed --ack` (`cw ack` if keeping open).
+If only waiting, end turn for `cw report`/watch. Don't poll (`hc wait`, sleep, ssh) or trust `done` (early/late on `agy`). Confirm completion via `cw check` before full records. Read conclusions and evidence Summary/head first, full files only as decisions require. Close per step 5 or `cw ack` if keeping open.
 
 ## Escalation and review
 
 Prompts: read full screen (`hc read`) first. Answer harmless in-project prompts (root/worktree trust, file reads, `cowork/cw`, in-project programs/tests). Herdr-started seat permission prompts for commands in its approved Brief (incl. writes to user-named outside folder) are pre-approved (user, 2026-12-02): pick session option. Destructive/deletion cmds, data moves, Git writes, pushes/publication, other external writes, out-of-Brief cmds, risky/unrecognized prompts go to user, no keys pressed. CLI auto-answers: guide.
-Unresolved hard advisor disagreements go to user. With live `research`: check operational gates/completeness and send `evidence ready: <path>` without double-reading full deciding science outputs (retain operational acceptance/required audits); send urgent decisions/failed gates/blockers immediately via `hc send` (it relays; ask user directly only if none live); batch non-urgent relays in `State` (skip FYIs) to avoid cold wakes, keeping undelivered relays across handover.
+Unresolved hard advisor disagreements go to user. With live `research`, verify completeness, operational gates/acceptance and required audits. Send `evidence ready: <path>` without duplicate full science reads. `hc send` urgent decisions/failed gates/blockers immediately for relay (ask user directly only if none live). Batch nonurgent relays in `State`, skip FYIs, carry undelivered relays across handover.
 Match audit rigor to risk; accept without rerunning passed audits:
 - Records/docs/routine plans: verify links, facts, citations yourself (fresh auditor only for high-risk plans/claims).
 - Ordinary code: worker runs tests; you review diff + test output.
@@ -66,4 +66,4 @@ Keep 1 trunk, other branches short-lived steps. Prefer scope separation (resourc
 ## Size limits, consolidation, and handover
 
 Run `cw lint` (guidelines warn only); archive accumulating docs promptly and run [cowork-consolidate](../cowork-consolidate/SKILL.md) at Wrap-up when near/over guidelines, weekly, at milestones.
-Hand over on heavy context (~50-60% window, or ~150-200k / long report streak on 1M-class CLIs like Claude). Before likely >1h idle gaps (active queues continue under limits), archive `State` (<=3 lines) and refresh `Handover` without launching an idle successor; on return, continue if light or cold-`adopt` in a fresh tab if heavy on 1h-cache CLIs ([cowork-seat](../cowork-seat/SKILL.md) steps 6-7).
+Hand over at ~50-60% window (~128-154k/256k) or ~150-200k/long report streak on 1M CLIs, before auto-compaction. Before likely >1h idle, archive `State` (<=3 lines), refresh `Handover`, no idle launch. Queues continue under limits. On return continue if light, cold-`adopt` in a fresh tab if heavy on 1h caches ([cowork-seat](../cowork-seat/SKILL.md) 6-7).
