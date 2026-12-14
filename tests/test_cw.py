@@ -2556,28 +2556,29 @@ sys.exit(cli.main(entry=entry))
         self.cw('set', p, 'kind=seat', 'parent=coordinator')
         self.cw('handover', '--accept', live=True, env={'HC_TERMINAL_ID': 't2', 'COWORK_TASK': str(p)})
         self.assertEqual((self.root / 'cowork/coordinator.addr').read_text(), '* t2 caller\n')
-        self.assertIn(['send', 't1', f'[successor] Coordinator handover accepted; {p}', '--json'], self.calls())
-        self.assertIn('HANDOVER acceptance to t1 (delivered)', p.read_text())
+        self.assertFalse(any(call[0] == 'send' for call in self.calls()))
+        self.assertIn(f'HANDOVER acceptance to t1 (skipped): Coordinator handover accepted; {p} [no-notify]',
+                      records.section(p.read_text(), 'Receipts'))
         self.cw('handover', 'context', live=True, env={'COWORK_TASK': str(p)}, code=1)
         worker = self.new()
         self.cw('handover', '--accept', live=True, env={'COWORK_TASK': str(worker)}, code=1)
         self.cw('handover', '--accept', env={'COWORK_TASK': str(p)}, code=1)
 
-    def test_handover_accept_records_delivery_in_own_state_only(self):
+    def test_handover_accept_notify_records_delivery_in_own_receipts_only(self):
         self.install(live=True)
         outgoing = self.root / f'cowork/projects/_misc/{DAY}/coordinator.md'
         previous = outgoing.read_bytes()
         successor = self.new('successor', seat='coordinator-alt', kind='step')
         self.cw('set', successor, 'kind=seat', 'parent=coordinator')
         env = {'HC_TERMINAL_ID': 't2', 'COWORK_TASK': str(successor)}
-        self.cw('handover', '--accept', live=True, env=env)
+        self.cw('handover', '--accept', '--notify', live=True, env=env)
         self.assertEqual([call for call in self.calls() if call[0] not in ('get', 'read')],
                          [['send', 't1', f'[successor] Coordinator handover accepted; {successor}', '--json']])
-        self.assertIn('HANDOVER acceptance to t1 (delivered)', successor.read_text())
+        self.assertIn('HANDOVER acceptance to t1 (delivered)', records.section(successor.read_text(), 'Receipts'))
         self.assertEqual(outgoing.read_bytes(), previous)
         state = successor.read_bytes()
         self.clear_calls()
-        again = self.cw('handover', '--accept', live=True, env=env)
+        again = self.cw('handover', '--accept', '--notify', live=True, env=env)
         self.assertIn('Outgoing:', again.stdout)
         self.assertTrue(all(call[0] in ('get', 'read') for call in self.calls()))
         self.assertEqual(successor.read_bytes(), state)
@@ -2587,7 +2588,7 @@ sys.exit(cli.main(entry=entry))
         successor = self.new('successor', seat='coordinator', kind='step')
         self.cw('set', successor, 'kind=seat', 'parent=coordinator')
         self.configure(fail=['send'])
-        result = self.cw('handover', '--accept', live=True,
+        result = self.cw('handover', '--accept', '--notify', live=True,
                          env={'HC_TERMINAL_ID': 't2', 'COWORK_TASK': str(successor)}, code=1)
         self.assertEqual((self.root / 'cowork/coordinator.addr').read_text(), '* t2 caller\n')
         self.assertIn('HANDOVER acceptance to t1 (undelivered)', successor.read_text())

@@ -5,7 +5,6 @@ from functools import cache
 import json
 import os
 import shlex
-import time
 
 from . import coords, core, git, herdr, index, locks, monitor, records, seats, watch
 
@@ -36,10 +35,9 @@ def check(root, args):
         print_wrap_up(text, limit=10)
 
 
-def collect_status(root, for_handover=False, compact=False):
+def collect_status(root, for_handover=False):
     needs_user, needs_coordinator, running, fyi_rows, details = [], [], [], [], []
     observed_coordinators = set()
-    now_ms = time.time() * 1000 if compact and not for_handover else None
 
     @cache
     def observe(tid):
@@ -111,21 +109,13 @@ def collect_status(root, for_handover=False, compact=False):
             flags = []
         if blocked:
             flags.append('BLOCKED: in State')
-        duration = None
-        if status == 'running':
-            if (dt.date.today() - dt.datetime.strptime(p.parent.name, '%Y%m%d').date()).days >= 2:
-                duration = '>1d'
-            elif live and now_ms is not None:
-                created = info.get('created_ms')
-                if type(created) in (int, float) and 0 < created <= now_ms and now_ms - created >= 12 * 3600 * 1000:
-                    duration = '>12h'
-        if duration:
+        if status == 'running' and (dt.date.today() - dt.datetime.strptime(p.parent.name, '%Y%m%d').date()).days >= 2:
             try:
                 long_life = seats.effective_seat(root, values['seat'], values.get('agent', '-'))['life'] == 'long'
             except core.CWError:
                 long_life = False
             if long_life:
-                flags.append(f'running {duration}; hand over at next natural break')
+                flags.append('running >1d; hand over at next natural break')
         flags.extend(action_flags)
         if for_handover and not live:
             continue
@@ -170,7 +160,7 @@ def collect_status(root, for_handover=False, compact=False):
 
 
 def status(root, compact=False):
-    board = collect_status(root, compact=compact)
+    board = collect_status(root)
     path = core.inside(root, 'cowork') / '.watch.lock'
     if path.exists():
         held, owner = watch.watch_lock_info(path)

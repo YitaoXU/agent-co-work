@@ -259,9 +259,9 @@ kit 自身的 4 行 `AGENTS.md` 标记块（`<!-- agent-co-work:begin v2 -->` �
 
 每个项目有一位协调员，其上只有用户。地址表的 `*` 行负责 `_misc`、无项目及无专属行项目的报告，以及全仓升级、席位表、AGENTS.md 标记块、经验提炼、`cw index` 和强制回收过期锁。`cw project new` 从 `*` 复制地址到项目行；同一地址可持有多行。报告与锁通知优先走发送任务的项目行，再回退到 `*`。总览列出所有行，status 标记没有活跃且未关闭协调员记录的行。
 
-- 随时运行只读命令 `cowork/cw handover pack` 查看交接资料。默认选取当前终端持有的地址行；新终端可自动找到唯一持有地址的未关闭协调员记录。遇到多个候选，用 `--from <记录路径或 yyyymmdd/task>` 选择。输出包括地址行、离任方的 State 和 Handover、任务看板、活跃终端和锁、各项目的 Direction（其后一行 `Must read:` 列出 Direction 引用的本地文档，不存在的标 `(missing)`）和最后五行 Decisions，以及 Git 状态。交接资料省略 Handover 中继承的记录路径、启动提示词和自动生成的原因，手写原因原样显示。Git 先列出全部已跟踪的改动，重命名会显示新旧两个路径。未跟踪条目按顶层目录计数，单个条目显示完整路径。根目录文件最多逐项列出十个，其余显示数量。原终端在线时，`pack` 和 `adopt` 最多显示屏幕末尾 40 行，`--accept` 最多显示 10 行。
-- 滚动更新的 State 有一行工作进展即可交接，也可在 Handover 写摘要。记录结果与证据、决策、活跃席位、未提交路径的归属、待转达事项和下一步。Handover 建议在 20 行以内，更长内容可引用文件。上下文偏重（约 50–60% 窗口，或在 1M 级 CLI 上约 150–200k token／连续多轮汇报）时触发交接。预计将出现超过 1 小时的空窗前（运行中的离席队列仍按原上限继续），先归档 `State`（≤3 行）并刷新 `Handover`，不提前启动空闲继任者；回归后，轻上下文可继续使用，1 小时缓存 CLI 的重上下文则在新标签页冷接管 `adopt`。需要立即交接时，运行 `cw handover context` 保持原席位，`cw handover tokens` 切换协调员席位，或 `cw handover project <name>` 移交单个项目。启动提示词会打印并保存在继任记录中。
-- 已启动的继任者运行 `cw handover --accept`，接收选定的地址行，更新自身终端和状态，通知前任并记录回执。`--accept --no-notify` 会跳过通知并记录 skipped 回执。两种方式都会打印交接资料，其中地址行显示新归属，摘要来自离任方。继任者按需查阅其他记录，向用户复述结论后继续协调。
+- 随时运行只读命令 `cowork/cw handover pack` 查看交接资料。默认选取当前终端持有的地址行；新终端可自动找到唯一持有地址的未关闭协调员记录。遇到多个候选，用 `--from <记录路径或 yyyymmdd/task>` 选择。输出包括地址行、离任方的 State 和 Handover、任务看板、活跃终端和锁、每个持有项目的 `Direction`（其后一行 `Must read:` 列出 Direction 引用的本地文档，不存在的标 `(missing)`）、`Active plans:`（取项目 README `## Plan` 中最多 8 条非 `Closed`／非 `Superseded` 行，无时省略）、可选有界 `Status doc (<rel>):`（存在非空 `docs/STATUS.md` 或 `Docs/STATUS.md` 时输出，最多 25 行 / 1.5 KiB，超出标 `... (truncated)`，不存在或为空时省略）和最后 3 行 `Decisions`（`decisions[-3:]`），以及 `Git:` 状态。交接资料省略 Handover 中继承的记录路径、启动提示词和自动生成的原因，手写原因原样显示。`Git:` 省略本地 `cowork/`、`output/`、`.scratch/`、`.tmp/` 噪声（含已跟踪改动与未跟踪条目），若无剩余改动则打印 `Clean.`；其余已跟踪改动全部先列出（重命名显示新旧两个路径），剩余未跟踪条目按顶层目录计数（单个条目显示完整路径），根目录文件最多逐项列出十个并给出超出数量。离任记录已有实质 `## Handover` 摘要（除自动生成行以外的内容）时，`--accept` 省略 `Screen:`；冷接管 `adopt`、`pack` 或 `## Handover` 为空时，原终端在线则保留最多 40 行屏幕内容。
+- 滚动更新的 State 有一行工作进展即可交接，也可在 Handover 写摘要。推荐紧凑四段式 `## Handover` 结构（`Now`、`Active`、`Open decisions`、`Next & guardrails`，≤12 行；lint 软上限仍为 20 行，更长内容可引用文件），覆盖结果与证据、决策、活跃席位、未提交路径的归属、待转达事项和下一步。留在同一 CLI 时优先使用热 `/compact` 而非频繁冷交接；在上下文偏重（约 50–60% 窗口，或在 1M 级 CLI 上约 150–200k token／连续多轮汇报）、切换 CLI 或超过 1 小时缓存变冷时交接。预计将出现超过 1 小时的空窗前（运行中的离席队列仍按原上限继续），先归档 `State`（≤3 行）并刷新 `Handover`，不提前启动空闲继任者；回归后，轻上下文可继续使用，1 小时缓存 CLI 的重上下文则在新标签页冷接管 `adopt`。需要立即交接时，运行 `cw handover context` 保持原席位，`cw handover tokens` 切换协调员席位，或 `cw handover project <name>` 移交单个项目。启动提示词会打印并保存在继任记录中。
+- 已启动的继任者运行 `cw handover --accept`，接收选定的地址行，更新自身终端和状态，并默认跳过通知前任（在 Receipts 记入 `HANDOVER acceptance to <previous> (skipped): ... [no-notify]`），以避免唤醒重上下文的离任协调员。继续兼容 `--no-notify`，传入 `--notify` 可显式唤醒前任并记录送达回执（`--notify` 与 `--no-notify` 互斥，且均需配合 `--accept`）。两种方式都会打印交接资料，其中地址行显示新归属，摘要来自离任方（离任方已有实质 `## Handover` 摘要时省略 `Screen:`）。继任者按需查阅其他记录，向用户复述结论后继续协调。
 - 旧终端已退出（`finished` 或 `not_found`，绝不接受仍 `live` 的终端，即使处于空闲）并在新标签页恢复同一会话时，在恢复后的 shell 中运行 `cowork/cw rebind [taskfile]`（若继承了过期的 `COWORK_TASK`，先执行 `unset COWORK_TASK`）。省略 `taskfile` 自动匹配唯一持行的未关闭协调员席位；显式传入路径也支持不持地址行的未关闭 `research` 与 `discussion` 步骤。命令在锁内更新 `terminal:`、追加 UTC `TERMINAL rebind <old> -> <new>` 行（保持状态不变）、转移旧 ID 仍持有的地址行（带提交点回滚），尽力同步标签页／会话名，并在存在显式指向旧终端的活跃监控时提醒；恢复后复查完整 `cw status` 并重发未送达项。
 - 需要从新 Herdr 标签页冷接管协调员（或在不唤醒的情况下接替活跃但空闲的前任）时，将[冷接管提示词](../templates/adopt-prompt.txt)粘贴到新建的 Herdr 标签页。`cw handover adopt [--from <记录>] [--project <项目>] [--seat coordinator|coordinator-alt]` 仅限协调员：创建继任记录，在地址表锁内转移选定行，保存跳过通知的回执并打印交接资料。默认沿用前任的席位。若前任正在工作，须请用户先停止它。关闭旧终端也须征得用户同意。（活跃的 `research`/`discussion` 席位继续使用原标签页或走各自交接。）
 - 接管范围内只有一个具名项目时，继任记录放在该项目下；有零个或多个具名项目时放在 `_misc`。单项目移交使用指定项目的目录。协调员不再持有地址行后即可关闭其记录。
@@ -271,7 +271,7 @@ kit 自身的 4 行 `AGENTS.md` 标记块（`<!-- agent-co-work:begin v2 -->` �
 - 未设置 `HC_TERMINAL_ID` 时，`cw init --apply` 会将 `cowork/coordinator.addr` 设为 `* - -`；记录类命令（`project new`、`new`、`set`、`seat set`、`index`、`lessons`、`lint` 以及锁状态操作）均可离线运行。
 - `cowork/cw start <taskfile>`（或随时加上 `--print`）会打印准确的 `hc` 启动命令，不实际启动也不修改记录；`cowork/cw check <taskfile>` 会打印 `hc get` 命令（或状态，即使终端为 `-` 或 `not_found`）、最后 3 条 `State` 行，以及至多 10 条非占位符的非空 `Wrap-up` 行（超出时显示 `... (truncated)`，绝不输出 `Brief` 或 `Receipts`）。
 - `cowork/cw status` 列出活跃且已分配终端的任务，以及任何有未解决报告回执的任务，显示 `Herdr unavailable`，同时仍会标出其 `State` 中的 `BLOCKED:` 以及已关闭或缺失的过期锁持有者。
-- `cowork/cw status` 开头依次列出 `Needs you`（待你批准的任务草稿和待你拍板的 Wrap-up、BLOCKED 记录）、`Needs coordinator`（未读或未送达报告、已关闭但终端仍活跃的记录、过期锁持有者）和 `Running`（最新一条非回执 State 行，没有则为 `-`），其后在 `Details:` 下给出详细行。运行任务没有固定数量上限；`Needs you` 中同时保持约三项，后续 Brief 和 Wrap-up 排队，只在资源与上下文允许时启动新工作。`Needs you` 超过三项时，列表下方显示 `! N items wait for the user; queue further Briefs/Wrap-ups`。运行中的长期席位若记录日期目录已有两天或更久，会标记 `running >1d; hand over at next natural break`。例行巡检使用 `cowork/cw status --compact`：仅保留非空的 `Needs you`、`Needs coordinator`、`Running`、`FYI pending` 与 `Monitors` 区块，以及 `Details` 中带 `! ` 或以 `lock ` 开头的行（全为空时输出单行 `Status: OK`），并仅在 `--compact` 模式下对尚未触发 `>1d` 且活跃终端已运行 `>=12h` 的长期席位追加提示 `running >12h; hand over at next natural break`。需要完整监听器、Git 与终端诊断时运行普通 `cowork/cw status`。临时测试夹具放在 `.tmp/<task>/`。
+- `cowork/cw status` 开头依次列出 `Needs you`（待你批准的任务草稿和待你拍板的 Wrap-up、BLOCKED 记录）、`Needs coordinator`（未读或未送达报告、已关闭但终端仍活跃的记录、过期锁持有者）和 `Running`（最新一条非回执 State 行，没有则为 `-`），其后在 `Details:` 下给出详细行。运行任务没有固定数量上限；`Needs you` 中同时保持约三项，后续 Brief 和 Wrap-up 排队，只在资源与上下文允许时启动新工作。`Needs you` 超过三项时，列表下方显示 `! N items wait for the user; queue further Briefs/Wrap-ups`。运行中的长期席位若记录日期目录已有两天或更久，会标记 `running >1d; hand over at next natural break`。例行巡检使用 `cowork/cw status --compact`：仅保留非空的 `Needs you`、`Needs coordinator`、`Running`、`FYI pending` 与 `Monitors` 区块，以及 `Details` 中带 `! ` 或以 `lock ` 开头的行（全为空时输出单行 `Status: OK`），不再输出机械的 `running >12h` 提示（≥2 个日历日的 `running >1d; hand over at next natural break` 保留）。需要完整监听器、Git 与终端诊断时运行普通 `cowork/cw status`。临时测试夹具放在 `.tmp/<task>/`。
 - `cowork/cw report` 会向 `State` 追加 `REPORT (undelivered): ...`、打印供人工转发的 `Relay to coordinator:` 行并以退出码 1 退出。启动继任者或转移地址需要 `HC_TERMINAL_ID`，只读的交接资料也可离线查看。
 
 ## 运行时提示通知
@@ -311,7 +311,7 @@ kit 自身的 4 行 `AGENTS.md` 标记块（`<!-- agent-co-work:begin v2 -->` �
 | `cw watch [start\|stop] [--notify-only]` | 在前台监听事件、启动可见的监听终端，或停止已登记的监听器 |
 | `cw check <taskfile>` | 显示终端 `hc get` 状态、最后 3 条 `State` 行及至多 10 条非占位符 `Wrap-up` 行 |
 | `cw approve <terminal>` | 自动响应可识别的根目录信任或 `agy` 的 `cowork/cw` 提示（否则退出码 2） |
-| `cw status [--compact]` | 列出终端、未送达／未读报告、待发 FYI 和锁；标记已关闭但仍活跃的终端、过期锁持有者及运行超过 1 天的长期席位（`--compact`：精简看板、无异常输出 `Status: OK`，并附带仅 compact 模式下的 `>12h` 活跃终端提示） |
+| `cw status [--compact]` | 列出终端、未送达／未读报告、待发 FYI 和锁；标记已关闭但仍活跃的终端、过期锁持有者及运行超过 1 天（≥2 个日历日）的长期席位（`--compact`：精简看板、无异常输出 `Status: OK`，不再输出机械的 `>12h` 提示） |
 | `cw lock next <resource> <task\|->` | 协调员设置或清空唯一队首 |
 | `cw lock take <resource>` | 为调用方任务获取空闲或排队就绪的锁 |
 | `cw lock expect <resource> <time>` | 向活跃的后继任务发送参考释放时间，否则只发给协调员 |
@@ -319,7 +319,7 @@ kit 自身的 4 行 `AGENTS.md` 标记块（`<!-- agent-co-work:begin v2 -->` �
 | `cw report [--to <task>] "<conclusion>; <path>"` | 向协调员汇报（可选同时发给活跃任务终端）；`--fyi` 只记录，随下一次普通汇报发送；本地发送前 `EPERM` 拒绝时快速失败且不留脏回执 |
 | `cw ack <taskfile>` | 协调员以紧凑的 `REPORT (read): <=N` 水位标记确认 State 和 Receipts 中的待确认报告，保留历史并兼容旧格式 |
 | `cw rebind [taskfile]` | 旧终端退出（`finished`/`not_found`）后，将恢复的 `coordinator`、`research` 或 `discussion` 标签页重新绑定到原记录 |
-| `cw handover [context\|tokens \| project <name> \| --accept [--no-notify]]` | 启动继任协调员或接管 `coordinator.addr` |
+| `cw handover [context\|tokens \| project <name> \| --accept [--notify\|--no-notify]]` | 启动继任协调员或接管 `coordinator.addr`（默认 `[no-notify]` 不唤醒前任；`--notify` 显式启用）并打印交接资料 |
 | `cw handover pack [--from RECORD]` / `cw handover adopt [--from RECORD] [--project NAME] [--seat SEAT]` | 查看交接资料，或在新 Herdr 终端冷接管协调员 |
 | `cw index` | 重新生成 `cowork/README.md` 和各项目 `INDEX.md` |
 | `cw lessons [yyyymmdd]` | 将 Wrap-up/Debrief 中的 `- lesson:` 汇总到 `cowork/lessons/<date>.md` |

@@ -51,7 +51,11 @@ class HandoverAdoptTests(unittest.TestCase):
         for content in ('* t1 caller\nalpha t1 caller', '## State\n' + state, '## Handover\n' + handover,
                         'Deliver the release.', 'A  AGENTS.md', '... 3 more', 'screen 5\n', 'screen 44\n'):
             self.assertIn(content, result.stdout)
-        self.assertEqual(result.stdout.count('- Choice '), 5)
+        self.assertEqual(result.stdout.count('- Choice '), 3)
+        self.assertIn('Decisions:\n- Choice 4\n- Choice 5\n- Choice 6\n', result.stdout)
+        git_section = result.stdout.split('\nGit:\n')[1].split('\nScreen:')[0]
+        self.assertNotIn('A  cowork/', git_section)
+        self.assertIn('A  .agents/skills/cowork/SKILL.md', git_section)
         self.assertEqual(result.stdout.count('Build '), 3)
         self.assertEqual(result.stdout.count('?? file'), 10)
         self.assertNotIn('screen 4\n', result.stdout)
@@ -159,7 +163,7 @@ class HandoverAdoptTests(unittest.TestCase):
         successor = self.new('pending', seat='coordinator-alt', kind='step')
         self.cw('set', successor, 'kind=seat', 'parent=coordinator')
         commands = [(['adopt', '--from', str(self.old)], self.fresh),
-                    (['--accept', '--no-notify'], {'HC_TERMINAL_ID': 't3', 'COWORK_TASK': str(successor)})]
+                    (['--accept'], {'HC_TERMINAL_ID': 't3', 'COWORK_TASK': str(successor)})]
         procs = [subprocess.Popen([sys.executable, str(test_cw.CW), 'handover', *args], cwd=self.root,
                                   env={**self.env, **env, 'FAKE_LOG': str(self.work / (env['HC_TERMINAL_ID'] + '.log'))},
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for args, env in commands]

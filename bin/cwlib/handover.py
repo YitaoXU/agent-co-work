@@ -68,6 +68,71 @@ def direction_docs(root, readme, direction):
     return docs
 
 
+def active_plans(body):
+    """Keep the first eight active rows in README order, using the table's Status column."""
+    rows = []
+    status_column = None
+    previous = []
+    for line in records.section(body, 'Plan').splitlines():
+        if '|' not in line:
+            status_column = None
+            previous = []
+            continue
+        row = line.strip().removeprefix('|').removesuffix('|')
+        cells = [cell.strip() for cell in re.split(r'(?<!\\)\|', row)]
+        if all(re.fullmatch(r':?-+:?', cell) for cell in cells):
+            if len(previous) == len(cells) and 'Status' in previous:
+                status_column = previous.index('Status')
+            previous = []
+            continue
+        if status_column is None:
+            previous = cells
+            continue
+        if len(cells) <= status_column or cells[status_column].casefold().startswith(('closed', 'superseded')):
+            continue
+        rows.append(line)
+        if len(rows) == 8:
+            break
+    return rows
+
+
+def status_excerpt(root):
+    """Use actual directory entries even on case-insensitive filesystems."""
+    limit = 1536
+    try:
+        names = os.listdir(root)
+        for name in ('docs', 'Docs'):
+            folder = root / name
+            if name not in names or folder.is_symlink() or not folder.is_dir():
+                continue
+            path = folder / 'STATUS.md'
+            if path.name not in os.listdir(folder) or path.is_symlink() or not path.is_file():
+                continue
+            with path.open('rb') as stream:
+                data = stream.read(limit + 1)
+            lines = data[:limit].decode('utf-8', errors='ignore').splitlines()
+            if not any(line.strip() for line in lines[:25]):
+                continue
+            excerpt = [f'Status doc ({path.relative_to(root)}):', *lines[:25]]
+            if len(data) > limit or len(lines) > 25:
+                excerpt.append('... (truncated)')
+            return excerpt
+    except OSError:
+        pass  # Optional context must not prevent the rest of the pack.
+    return []
+
+
+def without_generated_fields(contents):
+    return re.sub(r'^- (?:(?:Read outgoing coordinator record|Launch prompt):[^\n]*|'
+                  rf'Reason: (?:context|tokens|adopt|project {core.TASK_RE.pattern}))(?:\r?\n|\Z)',
+                  '', contents, flags=re.M)
+
+
+def has_handover_summary(text):
+    body = without_generated_fields(records.section(text, 'Handover'))
+    return any(line.strip() not in ('', '-', '*', '+') for line in body.splitlines())
+
+
 def handover_pack(root, outgoing, rows, screen_lines=40):
     path, text, values = outgoing
     print('Rows:')
@@ -78,9 +143,7 @@ def handover_pack(root, outgoing, rows, screen_lines=40):
         match = re.search(rf'^## {heading}[ \t]*\r?\n.*?(?=^## |\Z)', text, re.M | re.S)
         contents = match[0] if match else f'## {heading}\n'
         if heading == 'Handover':
-            contents = re.sub(r'^- (?:(?:Read outgoing coordinator record|Launch prompt):[^\n]*|'
-                              rf'Reason: (?:context|tokens|adopt|project {core.TASK_RE.pattern}))(?:\r?\n|\Z)',
-                              '', contents, flags=re.M)
+            contents = without_generated_fields(contents)
         print(contents, end='')
     print('\nBoard:')
     try:
@@ -94,6 +157,7 @@ def handover_pack(root, outgoing, rows, screen_lines=40):
     if monitored:
         print('\nMonitors:', *monitored, sep='\n')
     print('\nProjects:')
+    excerpt = status_excerpt(root) if rows.keys() - {'*'} else []
     for project in rows:
         if project == '*':
             continue
@@ -101,6 +165,8 @@ def handover_pack(root, outgoing, rows, screen_lines=40):
         print(project)
         if not readme.is_file():
             print('Project README unavailable.')
+            if excerpt:
+                print(*excerpt, sep='\n')
             continue
         body = core.read(readme)
         direction = records.section(body, 'Direction').rstrip()
@@ -108,10 +174,17 @@ def handover_pack(root, outgoing, rows, screen_lines=40):
         docs = direction_docs(root, readme, direction)
         if docs:
             print('Must read:', ', '.join(docs))
+        plans = active_plans(body)
+        if plans:
+            print('Active plans:', *plans, sep='\n')
+        if excerpt:
+            print(*excerpt, sep='\n')
         decisions = [line for line in records.section(body, 'Decisions').splitlines() if line.strip()]
-        print('Decisions:', *(decisions[-5:] or ['-']), sep='\n')
+        print('Decisions:', *(decisions[-3:] or ['-']), sep='\n')
     print('\nGit:')
     git.print_handover_git(root)
+    if not screen_lines:
+        return
     tid = records.task_terminal(values)
     print(f'\nScreen: {tid}')
     if not os.environ.get('HC_TERMINAL_ID'):
@@ -267,7 +340,7 @@ def accept_handover(root, args, caller, outgoing, scope, successor=None):
     """Pin the source before locking. Check ownership, reserve the record and transfer together."""
     previous = records.task_terminal(outgoing[2])
     adopting = successor is None
-    skipped = adopting or getattr(args, 'no_notify', False)
+    skipped = adopting or not getattr(args, 'notify', False)
     deadline = time.monotonic() + core.STARTUP_TIMEOUT
     with coords.coordinator_table_lock(root) as rows:
         held = held_rows(rows, previous, scope)
@@ -319,7 +392,8 @@ def accept_handover(root, args, caller, outgoing, scope, successor=None):
     if adopting:
         print("Closing the old coordinator terminal requires the user's consent.")
     try:
-        handover_pack(root, outgoing, handover_rows, screen_lines=40 if adopting else 10)
+        screen_lines = 0 if not adopting and has_handover_summary(outgoing[1]) else 40
+        handover_pack(root, outgoing, handover_rows, screen_lines=screen_lines)
     except (core.CWError, OSError) as exc:
         print(f'Accepted coordinator rows; handover pack incomplete: {exc}', file=sys.stderr)
     return 0 if delivered else 1
@@ -330,8 +404,11 @@ def handover(root, args):
     project = getattr(args, 'project', None)
     reference = getattr(args, 'outgoing', None)
     scope = getattr(args, 'adopt_project', None)
-    if getattr(args, 'no_notify', False) and not args.accept:
-        raise core.CWError('--no-notify requires --accept.')
+    if not args.accept:
+        if getattr(args, 'notify', False):
+            raise core.CWError('--notify requires --accept.')
+        if getattr(args, 'no_notify', False):
+            raise core.CWError('--no-notify requires --accept.')
     if args.accept and (reason or project):
         raise core.CWError('Use either a handover reason or --accept.')
     if reference and reason not in ('pack', 'adopt'):
@@ -385,9 +462,7 @@ def handover(root, args):
     held = held_rows(rows, caller, project)
     if not held or records.task_terminal(values) != caller:
         raise core.CWError('Only the current outgoing coordinator can initiate handover for its rows.')
-    summary = [line.strip() for line in records.section(text, 'Handover').splitlines() if line.strip()]
-    if (not any(not line.startswith(('- Read outgoing', '- Reason:', '- Launch prompt:')) for line in summary)
-            and not records.recent_work_state(text, 1)):
+    if not has_handover_summary(text) and not records.recent_work_state(text, 1):
         raise core.CWError('Write the outgoing session summary in ## Handover or update ## State before handing over.')
     if project:
         records.validate_project(root, project)

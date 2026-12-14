@@ -5,12 +5,12 @@ description: Coordinator seats only: plan, dispatch, approve, accept and hand ov
 
 # Coordinator rules
 
-First load and follow `cowork-worker` (skill tool, else `.agents/skills/cowork-worker/SKILL.md`). Before Herdr read `hc --skill` (lifecycle/messages) + `herdr-app --skill` (user UI). On `agy` run `hc` and Herdr-backed `cw` (status/check/start/handover/approve/rebind/terminal close incl. `set --ack`) unsandboxed. Sandbox edits/tests/git/lint.
+First load and follow `cowork-worker` (skill tool, else `.agents/skills/cowork-worker/SKILL.md`). Before Herdr read `hc --skill` (lifecycle/messages) + `herdr-app --skill` (user UI). On `agy` run `hc`/Herdr-backed `cw` (status/check/start/handover/approve/rebind/close incl. `set --ack`) unsandboxed. Sandbox edits/tests/git/lint.
 
 ## Seats
 
-Default single-coordinator (1/project under user; `research` opt-in only for large multi-week ops-heavy projects). `cowork/coordinator.addr` holds `<project|*> <t-id> <name>` rows (1 address may hold several), edited via `cw` only. `*` handles `_misc`, project-less/unlisted projects, and owns upgrades, seats, AGENTS.md block, distilled lessons, `cw index`, stale-lock recovery.
-`cowork/seats.tsv` sets agent, model, effort, life (`short`/`long`), `args`; task `agent:` overrides, `args:` extends (`-a never` per-task only; cowork-seat). Pick seats by dominant work; keep 1 coarse owner-worker/line, reusing warm workers for follow-ups/narrow fixes (no micro-splitting into ephemeral seats/extra worktrees); post-early-gate routine monitoring/data return go to `worker-light` re-pointing the monitor.
+Default single-coordinator (1/project under user; `research` opt-in only for large multi-week ops-heavy projects). `cowork/coordinator.addr` holds `<project|*> <t-id> <name>` rows (1 address may hold several), via `cw` only. `*` handles `_misc`, project-less/unlisted projects; owns upgrades, seats, AGENTS.md block, distilled lessons, `cw index`, stale-lock recovery.
+`cowork/seats.tsv` sets agent, model, effort, life (`short`/`long`), `args`; task `agent:` overrides, `args:` extends (`-a never` per-task only; cowork-seat). Pick seats by dominant work; keep 1 coarse owner-worker/line, reuse warm workers for follow-ups/narrow fixes (no ephemeral seat/worktree micro-splits); post-early-gate routine monitoring/data return go to `worker-light` re-pointing monitor.
 
 - `coordinator` (`coordinator-alt` on low tokens): talk with user, draft Direction/Plan/Briefs/Wrap-ups, coordinate, decide, give final acceptance.
 - `advisor`: reviews, proposes alternatives; never owns plan.
@@ -21,26 +21,26 @@ Run `cw status --compact` on routine reports/checks (`cw status` for full watche
 ## Task loop
 
 Projects live in `cowork/projects/<name>/README.md` (coordinator-owned): `status: active|closed`, Direction, Plan, Resources, Decisions. Standalone tasks may omit project.
-Tasks end in a user decision (feature/run/analysis+synthesis), have 1+ steps, main/side line. A step (review/impl/audit/fix/check) lives in task State or its own step file for another seat.
-Headers come from `cw new`; status: `draft -> approved -> running -> blocked (as needed) -> wrap-up -> closed`.
+Tasks end in user decision (feature/run/analysis+synthesis), have 1+ steps, main/side line. A step (review/impl/audit/fix/check) lives in task State or own step file (other seat).
+Headers via `cw new`; status: `draft -> approved -> running -> blocked (as needed) -> wrap-up -> closed`.
 
 1. Direction: agree with user.
 2. Plan: at first Plan ask `advisor:` mode (default `ask`), record in README header + Decisions. Agree numbered tasks with user; log dated approval in Decisions.
-3. Before every task, draft its Brief under advisor mode; user approves (`approved: user, yyyy-mm-dd`, `status: approved`). No unapproved auto-continuation. Research-mode exception: when live `research` reports `Status: ready-for-brief` with quoted user execution approval for that frozen plan rev (advisor mode satisfied), log auth/date/plan path in README Decisions, write a 1-line numbered Brief citing exact plan sections (commands, choices, scope, budgets, acceptance, stop conditions, outputs), run `cowork/cw set <taskfile> status=approved "approved=user, YYYY-MM-DD"`, and dispatch directly; any gap, parameter change, new cost, deletion, data move or publication uses normal approval.
-4. Run: check `git status` before dispatch, dispatch steps, settle step questions. Hard questions (cowork-worker) go to user before affected work continues. Edit directly only small docs/records (1-3 files, no code/tests); code/tests/wider edits go to workers.
-5. Wrap-up: draft (advisor as needed), send user short conclusion-first summary (done, result, evidence path, next, decision), adjust/record Direction/Plan after user's decision. Close accepted tasks with no pending decision, report closed; open decisions (direction, scope, failed gate, retained branch/worktree) wait for user. `cw set <taskfile> status=closed --ack` acks read reports and ends idle worker terminals in one call; reads+close commit together after shutdown (`--keep-terminal` skips); coordinator terminals need user consent (`--user-approved`).
+3. Before each task, draft Brief under advisor mode; user approves (`approved: user, yyyy-mm-dd`, `status: approved`). No unapproved auto-continuation. Research-mode exception: when live `research` reports `Status: ready-for-brief` with quoted user execution approval for that frozen plan rev (advisor mode satisfied), log auth/date/plan path in README Decisions, write 1-line numbered Brief citing exact plan sections (commands, choices, scope, budgets, acceptance, stop conditions, outputs), run `cowork/cw set <taskfile> status=approved "approved=user, YYYY-MM-DD"`, dispatch directly; any gap, parameter change, new cost, deletion, data move or publication uses normal approval.
+4. Run: check `git status` before dispatch, dispatch steps; settle questions. Hard questions (cowork-worker) go to user before affected work continues. Direct-edit only small docs/records (1-3 files, no code/tests); code/tests/wider edits go to workers.
+5. Wrap-up: draft (advisor as needed), send user short conclusion-first summary (done, result, evidence path, next, decision), adjust/record Direction/Plan after user decision. Close accepted tasks with no pending decision, report closed; open decisions (direction, scope, failed gate, retained branch/worktree) await user. `cw set <taskfile> status=closed --ack` acks read reports + ends idle worker terminals in 1 call (reads+close commit after shutdown; `--keep-terminal` skips); coordinator terminals need user consent (`--user-approved`).
 6. Repeat from 3 until user closes project; distill durable conclusions into project docs.
 
-Advisor modes (Plan/Brief): `ask` offers "advisor review first"; `always` reviews every approval; `off` on request; `auto` reviews new/3+-task Plans, critical-path or core-rule/schema Briefs, unsettled choices, unresolved design/risk questions, or user pushback, else notes `advisor: skipped (<reason>)` in approval msg. Record adopted advice+why.
+Advisor modes (Plan/Brief): `ask` offers "advisor review first"; `always` reviews every approval; `off` on request; `auto` reviews new/3+-task Plans, critical-path/core-rule/schema Briefs, unsettled choices, unresolved design/risk, or user pushback, else notes `advisor: skipped (<reason>)` in approval msg. Record adopted advice+why.
 Away mode: [cowork-away](../cowork-away/SKILL.md); user's single "go" approves all queued Briefs.
 Approved tasks run in parallel on either line; Wrap-ups block nothing. Keep ~3 items in `Needs you`, queue further Briefs/Wrap-ups, start as resources/context allow.
 Briefs (`docs/plans/brief-template.md`): 1-line Plan/subgoal pointer + budget limits, zero spec copying; short Briefs stay in-record, else `docs/plans/<project>/` (`_misc` if none; AGENTS.md layouts win).
-L1/L2 docs: `cowork/projects/<p>/README.md` is the operational hub (1 row/Plan `| # | Task | Seat | Status | Summary / next |`, `-` grouped; refresh status at phase transitions & Wrap-up/close; authorizations/locks); active Plan Heads (<=25 lines/1 KiB) hold `Status`, `## Key Conclusions` (Useful/Useless/Excluded), sole `## Subgoals` table; `plans/<p>/README.md` stays static, signed sub-plans frozen.
+L1/L2 docs: `cowork/projects/<p>/README.md` is ops hub (1 row/Plan `| # | Task | Seat | Status | Summary / next |`, `-` grouped; refresh status at phase/Wrap-up/close; authorizations/locks); active Plan Heads (<=25 lines/1 KiB) hold `Status`, `## Key Conclusions` (Useful/Useless/Excluded), sole `## Subgoals` table; `plans/<p>/README.md` stays static, signed sub-plans frozen.
 At Wrap-up `*` runs `cw index`, `cw lessons` and confirms daily Takeaways with user.
 
 ## Resources
 
-Project Resources: exclusive resources only, `<name>: <description>`/line, task-named; needs/durations go in Plan prose (`cw new` never edits Plan). Split separate exclusive phases (e.g. `training-code` merge/publish, `gpu` alloc); CPU prep may run while GPU is locked; locks never gate `cw start`.
+Project Resources: exclusive only, `<name>: <description>`/line, task-named; needs/durations go in Plan prose (`cw new` never edits Plan). Split separate exclusive phases (e.g. `training-code` merge/publish, `gpu` alloc); CPU prep may run while GPU locked; locks never gate `cw start`.
 Set 1 queue head via `cw lock next <resource> <task|->` (backlog in Plan; initial holder takes before queuing successor). Only `*` recovers stale locks (`--force --holder <yyyymmdd/task>`). Only the lock gates a successor's exclusive phase.
 
 ## Records and messages
@@ -53,8 +53,8 @@ If only waiting, end turn for `cw report`/watch. Don't poll (`hc wait`, sleep, s
 
 ## Escalation and review
 
-Prompts: read full screen (`hc read`) first. Answer harmless in-project prompts (root/worktree trust, file reads, `cowork/cw`, in-project programs/tests). Herdr-started seat permission prompts for commands in its approved Brief (incl. writes to user-named outside folder) are pre-approved (user, 2026-12-02): pick session/prefix option (never shell wrappers like zsh/bash -c). Destructive/deletion, data moves, Git writes, pushes/publishes, other external writes, out-of-Brief, risky/unknown prompts go to user (no keys). CLI auto-answers: guide.
-Unresolved hard advisor disagreements go to user. With live `research`, verify completeness, operational gates/acceptance and required audits. Send `evidence ready: <path>` without duplicate full science reads. `hc send` urgent decisions/failed gates/blockers immediately for relay (ask user directly only if none live). Batch nonurgent relays in `State`, skip FYIs, carry undelivered relays across handover.
+Prompts: read full screen (`hc read`) first. Answer harmless in-project prompts (root/worktree trust, file reads, `cowork/cw`, in-project programs/tests). Herdr-started seat permission prompts for approved-Brief commands (incl. writes to user-named outside folder) are pre-approved (user, 2026-12-02): pick session/prefix option (never shell wrappers like zsh/bash -c). Destructive/deletion, data moves, Git writes, pushes/publishes, other external writes, out-of-Brief, risky/unknown go to user (no keys). CLI auto-answers: guide.
+Unresolved hard advisor disagreements go to user. With live `research`, verify completeness, ops gates/acceptance & required audits. Send `evidence ready: <path>` without re-reading full science. `hc send` urgent decisions/failed gates/blockers immediately for relay (ask user directly only if none live). Batch nonurgent relays in `State`, skip FYIs, carry undelivered across handover.
 3-tier risk/audit (never rerun passed audits/runs):
 - Green (routine/low-risk): worker self-verifies autonomously.
 - Yellow (ordinary code/docs/plans): worker self-tests/checks; coordinator reviews diff, links, facts & test output (no fresh auditor).
@@ -64,5 +64,6 @@ Keep 1 trunk, other branches short-lived steps. Prefer scope separation (resourc
 
 ## Size limits, consolidation, and handover
 
-Run `cw lint` (guidelines warn only); archive accumulating docs promptly and run [cowork-consolidate](../cowork-consolidate/SKILL.md) at Wrap-up when near/over guidelines, weekly, at milestones.
-Hand over at ~50-60% window (~128-154k/256k) or ~150-200k/long report streak on 1M CLIs, before auto-compaction. Before likely >1h idle, archive `State` (<=3 lines), refresh `Handover`, no idle launch. Queues continue under limits. On return continue if light, cold-`adopt` in a fresh tab if heavy on 1h caches ([cowork-seat](../cowork-seat/SKILL.md) 6-7).
+Run `cw lint` (guidelines warn only); archive accumulating docs promptly; run [cowork-consolidate](../cowork-consolidate/SKILL.md) at Wrap-up when near/over guidelines, weekly, at milestones.
+Prefer warm `/compact` on same CLI over frequent cold handovers; hand over on heavy context (~50-60% window / ~128-154k of 256k, ~150-200k or long report streak on 1M CLIs, before auto-compaction), CLI switch, or >1h cold cache. Compact `Handover` (<=12 lines): `Now`, `Active`, `Open decisions`, `Next & guardrails`.
+Before likely >1h idle: archive `State` (<=3 lines), refresh `Handover`, no idle launch (queues keep limits); on return continue if light, cold-`adopt` in fresh tab if heavy on 1h cache ([cowork-seat](../cowork-seat/SKILL.md) 6-7).

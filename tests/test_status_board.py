@@ -4,7 +4,7 @@ import os
 from unittest import TestCase, mock
 
 import test_cw
-from cwlib import herdr, records, status
+from cwlib import records
 
 
 class StatusBoardTests(TestCase):
@@ -135,38 +135,20 @@ class StatusBoardTests(TestCase):
             self.assertNotIn(hidden, output)
         self.assertEqual(self.calls(), [['get', 't8', '--json']])
 
-    def test_compact_age_threshold_uses_one_live_sample_and_effective_long_life(self):
-        now = 1_800_000_000
-        threshold = (now - 12 * 3600) * 1000
-        old_day = (dt.date.today() - dt.timedelta(days=2)).strftime('%Y%m%d')
-        def worker(name, tid, life='long', day=test_cw.DAY, state='running'):
-            path = self.record(name, status=state, terminal=tid, day=day)
+    def test_compact_age_uses_calendar_days_and_effective_life_only(self):
+        for name, days, life, state in (('today', 0, 'long', 'running'), ('yesterday', 1, 'long', 'running'),
+                                        ('old', 2, 'long', 'running'), ('short', 2, 'short', 'running'),
+                                        ('blocked', 2, 'long', 'blocked')):
+            day = (dt.date.today() - dt.timedelta(days=days)).strftime('%Y%m%d')
+            path = self.record(name, status=state, terminal='t1', day=day)
             path.write_text(records.edit_header(path.read_text(), {'agent': 'codex:model:high:' + life}))
-        worker('boundary', 't1')
-        worker('short', 't1', 'short')
-        worker('old', 't1', day=old_day)
-        worker('blocked', 't1', state='blocked')
-        info = {'t1': dict(state='live', created_ms=threshold),
-                't2': dict(state='live', created_ms=threshold - 0.5),
-                't3': dict(state='live'), 't4': dict(state='finished', created_ms=threshold)}
-        for i, created in enumerate((threshold + 1, True, None, -1, 0, '1', now * 1000 + 1), 5):
-            info[f't{i}'] = dict(state='live', created_ms=created)
-        for tid in list(info)[1:]:
-            worker('worker-' + tid, tid)
-        with mock.patch.dict(os.environ, HC_TERMINAL_ID='t99'), mock.patch.object(
-                herdr, 'hc', side_effect=lambda _, tid, flag: info[tid]) as hc:
-            with mock.patch.object(status, 'time') as clock:
-                clock.time.return_value = now
-                details = status.collect_status(self.root, compact=True)['Details']
-                clock.time.assert_called_once_with()
-            self.assertEqual(hc.call_count, len(info))
-            hint = 'running >12h; hand over at next natural break'
-            self.assertCountEqual([line.split('.md:')[0].split('/')[-1] for line in details if hint in line],
-                                  ['boundary', 'worker-t2'])
-            self.assertEqual(len([line for line in details if 'running >1d' in line]), 1)
-            for options in ({}, {'compact': True, 'for_handover': True}):
-                self.assertNotIn('>12h', str(status.collect_status(self.root, **options)))
-        self.assertNotIn('>12h', self.cw('status', '--compact').stdout)
+        self.configure(get={'t1': {'created_ms': 1}})
+        output = self.cw('status', '--compact', live=True).stdout
+        self.assertNotIn('>12h', output)
+        hints = [line for line in output.splitlines() if 'hand over at next natural break' in line]
+        self.assertEqual(len(hints), 1)
+        self.assertIn('/old.md: t1 live/idle ! running >1d', hints[0])
+        self.assertEqual(self.calls(), [['get', 't1', '--json']])
 
     def test_coordinator_flags_and_shared_terminal_observation(self):
         day = test_cw.DAY

@@ -292,14 +292,17 @@ class NamingTests(unittest.TestCase):
         self.assertNotIn('HANDOVER', records.section(p.read_text(), 'State'))
         self.assertIn('status: running', p.read_text())
 
-    def test_no_notify_without_accept_refuses_before_changes(self):
+    def test_notification_flags_require_accept_and_are_exclusive_before_changes(self):
         self.install(live=True)
         before = self.snapshot()
-        for flags in (('--no-notify',), ('context', '--no-notify'), ('project', 'alpha', '--no-notify')):
-            result = self.cw('handover', *flags, live=True, code=1)
-            self.assertIn('--no-notify requires --accept', result.stderr)
-            self.assertEqual(self.snapshot(), before)
-            self.assertEqual(self.calls(), [])
+        for flag in ('--notify', '--no-notify'):
+            for action in ((), ('context',), ('project', 'alpha'), ('adopt',), ('pack',)):
+                result = self.cw('handover', *action, flag, live=True, code=1)
+                self.assertIn(f'{flag} requires --accept', result.stderr)
+        result = self.cw('handover', '--accept', '--notify', '--no-notify', live=True, code=2)
+        self.assertIn('not allowed with argument', result.stderr)
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.calls(), [])
 
     def test_context_and_project_preserve_alternate_seat(self):
         self.install(live=True)

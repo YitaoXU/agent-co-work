@@ -99,12 +99,12 @@ class ProjectCoordinatorTests(unittest.TestCase):
             self.address('* t1 original\nalpha t1 original\nbeta t8 other\n')
             successor.write_text(records.replace_section(successor.read_text(), 'Handover', f'- Reason: {reason}\n'))
             self.clear_calls()
-            self.cw('handover', '--accept', live=True,
+            self.cw('handover', '--accept', '--notify', live=True,
                     env={'COWORK_TASK': str(successor), 'HC_TERMINAL_ID': 't2'})
             self.assertEqual((self.root / 'cowork/coordinator.addr').read_text(), expected)
             self.assertEqual([c[1] for c in self.calls() if c[0] == 'send'], ['t1'])
             self.clear_calls()
-            self.cw('handover', '--accept', live=True,
+            self.cw('handover', '--accept', '--notify', live=True,
                     env={'COWORK_TASK': str(successor), 'HC_TERMINAL_ID': 't2'})
             self.assertFalse(any(c[0] == 'send' for c in self.calls()))
 

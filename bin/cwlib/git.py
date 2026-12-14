@@ -109,7 +109,9 @@ def warn_closed_worktree(root, values):
 
 
 def print_handover_git(root):
-    changes = core.read_git(root, 'status', '--porcelain=v1', '-z', '--untracked-files=normal')
+    # Let Git filter both sides of renames before grouping untracked entries.
+    changes = core.read_git(root, 'status', '--porcelain=v1', '-z', '--untracked-files=normal', '--', '.',
+                            ':(exclude)cowork/', ':(exclude)output/', ':(exclude).scratch/', ':(exclude).tmp/')
     if changes is None:
         print('Git status unavailable.')
         return
