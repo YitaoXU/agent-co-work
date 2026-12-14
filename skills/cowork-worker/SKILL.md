@@ -24,10 +24,10 @@ Follow AGENTS.md; run `cowork/cw` standalone (no `&&`/`;`/`|` chains) and prefer
 
 ## Reports and stops
 
-- Plain `cw report [--to <task>] "<conclusion>; <path>"` for any action needed (stop, decision, sync), awaited phases/jobs, gates incl. early acceptance, completion, idle/waiting. Internal progress goes in State (`--fyi` only if nobody acts). Run `cowork/cw report` + lock release/expect unsandboxed.
+- Plain `cw report [--to <task>] "<conclusion>; <path>"` (1-line conclusion+path, no prose) for actions (stop, decision, sync), awaited phases/jobs, gates (incl. early acceptance), completion, idle/waiting; progress -> State (`--fyi` if nobody acts). Run `cowork/cw report` + lock release/expect unsandboxed.
 - Stop: State `BLOCKED: <reason>` (later `UNBLOCKED:` clears), then report.
-- Unexpected failure: state-changing work (launches, shared envs, moving/deleting data) stops and reports; re-runnable work fixes code and continues to decision gate, frozen value, shared dependency or budget limit.
-- Sandbox errors never prove missing hardware/services: recheck in the real context, record where.
+- Unexpected failure: stop+report state-changing work (launches, shared envs, moving/deleting data); re-runnable work fixes code until a decision gate, frozen value, shared dep or budget limit.
+- Sandbox errors never prove missing hardware/services: recheck in real context, record where.
 - Read evidence before concluding. Advisors cite path/cmd output per fact (<=2 rounds). Auditors: fresh session, never author, findings in outputs.
 - To the user (not `cw report`): end decisions with 1 `**▶ Decision needed**` block in chat language (or question tool); open completions/Wrap-ups/failed gates/escalations (not routine replies) with one 2-3 line `diff` (`+` done/rec, `-` risk); numbered bold self-contained questions (rec first); code-quote names/paths/numbers; no ANSI/HTML/LaTeX color; long math once in `.md` (chat: 2-3 lines + `file://`).
 

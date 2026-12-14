@@ -6,7 +6,9 @@ Name a plan `NNN-<slug>.md` and its Brief `NNN-<slug>-brief.md`, sharing one thr
 
 Next free number: 001
 
-Keep each State cell to one short sentence: Ready, Running, Done with the headline, Closed, or Superseded. The coordinator updates it at named phase transitions and at Wrap-up/close. Execution detail stays in the task's State and the Brief-named output log (default `output/<project>/<yyyymmdd>/<task>/log.md`, subject to the AGENTS.md layout).
+This README is a pure static file index (no live Status column, avoiding status drift across files). Live operational status lives in `cowork/projects/<project>/README.md`; execution detail stays in the task's State and output log (default `output/<project>/<yyyymmdd>/<task>/log.md`, subject to the AGENTS.md layout).
 
-| # | Plan | Brief | State |
+Active L2 Plan Head (`<=25` lines / `<=1 KiB` at the top of each active plan): `Status:` (`draft | ready-for-brief | briefed | done | superseded | frozen`), `## Key Conclusions` (`Useful` / `Useless (anti-retry)` / `Excluded`, with protocol boundary and backticked evidence paths), and the sole `## Subgoals` table (`| # | Subgoal | Status | Key Result / Evidence |`). Signed sub-plans stay frozen design snapshots: later Briefs cite their sections instead of editing old Status or Summary blocks.
+
+| # | Plan | Brief | Scope |
 |---|---|---|---|

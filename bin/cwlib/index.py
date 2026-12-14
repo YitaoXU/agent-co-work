@@ -246,7 +246,10 @@ def lint(root):
             if path.name in ('README.md', 'INDEX.md', 'brief-template.md') or not path.is_file():
                 continue
             lines = core.read(core.inside(root, path)).splitlines()[:30]
-            if not any(re.fullmatch(r'##[ \t]+Summary(?:[ \t]+#+)?[ \t]*', line)
+            if (lines and lines[0].startswith('Superseded by ')) or any(
+                    re.match(r'(?i)^Status:[ \t]+(?:superseded|frozen)\b', line) for line in lines[:10]):
+                continue
+            if not any(re.fullmatch(r'##[ \t]+(?:Summary|Key Conclusions)(?:[ \t]+#+)?[ \t]*', line)
                        or line.startswith('Summary:') for line in lines):
                 warnings.append(f'{path.relative_to(root).as_posix()}: missing Summary in the first 30 lines')
     for violation in violations:

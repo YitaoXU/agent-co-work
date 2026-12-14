@@ -9,12 +9,12 @@ First load and follow `cowork-worker` (skill tool, else `.agents/skills/cowork-w
 
 ## Seats
 
-1 coordinator/project under user. `cowork/coordinator.addr` holds `<project|*> <t-id> <name>` rows (1 address may hold several), edited via `cw` only. `*` handles `_misc`, project-less/unlisted projects, and owns repo upgrades, seats, AGENTS.md block, distilled lessons, `cw index`, stale-lock recovery.
-`cowork/seats.tsv` sets agent, model, effort, life (`short`/`long`), `args`; task `agent:` overrides, `args:` extends (`-a never` per-task only; see cowork-seat). Choose each seat individually by dominant work, never in bulk; after a long run's early acceptance gate, routine monitoring/data return go to `worker-light` step (not `agent:` override) re-pointing the monitor.
+Default single-coordinator (1/project under user; `research` opt-in only for large multi-week ops-heavy projects). `cowork/coordinator.addr` holds `<project|*> <t-id> <name>` rows (1 address may hold several), edited via `cw` only. `*` handles `_misc`, project-less/unlisted projects, and owns upgrades, seats, AGENTS.md block, distilled lessons, `cw index`, stale-lock recovery.
+`cowork/seats.tsv` sets agent, model, effort, life (`short`/`long`), `args`; task `agent:` overrides, `args:` extends (`-a never` per-task only; cowork-seat). Pick seats by dominant work; keep 1 coarse owner-worker/line, reusing warm workers for follow-ups/narrow fixes (no micro-splitting into ephemeral seats/extra worktrees); post-early-gate routine monitoring/data return go to `worker-light` re-pointing the monitor.
 
 - `coordinator` (`coordinator-alt` on low tokens): talk with user, draft Direction/Plan/Briefs/Wrap-ups, coordinate, decide, give final acceptance.
 - `advisor`: reviews, proposes alternatives; never owns plan.
-- `worker-heavy`: cross-module, unclear or critical-path. `worker-light`: specified single-module/mechanical/batch (frozen design notes count unless changing core algorithm or cross-process sync). `worker-text`: docs/slides, translation, summaries, diagrams, light format/figure shell work (verify facts). `auditor`: fresh-session high-risk checks; put recurring findings in Brief acceptance, let same auditor re-verify narrow fixes.
+- `worker-heavy`: cross-module, unclear or critical-path. `worker-light`: specified single-module/mechanical/batch (frozen design counts unless changing core algorithm/cross-process sync). `worker-text`: docs/slides, translation, summaries, diagrams, light format/figure shell work (verify facts). `auditor`: fresh-session Red checks; put recurring findings in Brief acceptance, same auditor re-verifies narrow fixes.
 - `discussion`: user-requested standalone step (cowork-seat).
 Run `cw status --compact` on routine reports/checks (`cw status` for full watcher/git/terminal diagnostics).
 
@@ -31,11 +31,11 @@ Headers come from `cw new`; status: `draft -> approved -> running -> blocked (as
 5. Wrap-up: draft (advisor as needed), send user short conclusion-first summary (done, result, evidence path, next, decision), adjust/record Direction/Plan after user's decision. Close accepted tasks with no pending decision, report closed; open decisions (direction, scope, failed gate, retained branch/worktree) wait for user. `cw set <taskfile> status=closed --ack` acks read reports and ends idle worker terminals in one call; reads+close commit together after shutdown (`--keep-terminal` skips); coordinator terminals need user consent (`--user-approved`).
 6. Repeat from 3 until user closes project; distill durable conclusions into project docs.
 
-Advisor modes (Plan/Brief): `ask` offers "advisor review first" each time; `always` reviews before every approval; `off` on request; `auto` reviews new/3+-task Plans, Briefs touching critical paths or changing core rules/schemas, unsettled design choices, unresolved design/risk questions, or topics user pushed back on, else notes `advisor: skipped (<reason>)` in approval message. Record adopted advice and why.
+Advisor modes (Plan/Brief): `ask` offers "advisor review first"; `always` reviews every approval; `off` on request; `auto` reviews new/3+-task Plans, critical-path or core-rule/schema Briefs, unsettled choices, unresolved design/risk questions, or user pushback, else notes `advisor: skipped (<reason>)` in approval msg. Record adopted advice+why.
 Away mode: [cowork-away](../cowork-away/SKILL.md); user's single "go" approves all queued Briefs.
-Approved tasks run in parallel on either line; Wrap-ups block nothing. Keep ~3 items in `Needs you`, queue more Briefs/Wrap-ups, start work only as resources and context allow.
-Write Goal + unambiguous numbered Brief per `docs/plans/brief-template.md`, citing docs instead of restating. Keep Briefs in-record unless >~20 lines, multi-task or kept as docs: then put in `docs/plans/<project>/` (`_misc` if none; per folder README; AGENTS.md layouts win), citing in 1 line + task defaults.
-Plan table `| # | Task | Seat | Status | Summary / next |`: 1 row per plan/task (~100 chars with commit/evidence, linking record/Brief); `-` for grouped seats; explain seat only if breaking dominant-work rule. At phase transitions and Wrap-up/close, update state in 1 short sentence (Ready, Running, Done + headline, Closed, Superseded).
+Approved tasks run in parallel on either line; Wrap-ups block nothing. Keep ~3 items in `Needs you`, queue further Briefs/Wrap-ups, start as resources/context allow.
+Briefs (`docs/plans/brief-template.md`): 1-line Plan/subgoal pointer + budget limits, zero spec copying; short Briefs stay in-record, else `docs/plans/<project>/` (`_misc` if none; AGENTS.md layouts win).
+L1/L2 docs: `cowork/projects/<p>/README.md` is the operational hub (1 row/Plan `| # | Task | Seat | Status | Summary / next |`, `-` grouped; refresh status at phase transitions & Wrap-up/close; authorizations/locks); active Plan Heads (<=25 lines/1 KiB) hold `Status`, `## Key Conclusions` (Useful/Useless/Excluded), sole `## Subgoals` table; `plans/<p>/README.md` stays static, signed sub-plans frozen.
 At Wrap-up `*` runs `cw index`, `cw lessons` and confirms daily Takeaways with user.
 
 ## Resources
@@ -55,11 +55,10 @@ If only waiting, end turn for `cw report`/watch. Don't poll (`hc wait`, sleep, s
 
 Prompts: read full screen (`hc read`) first. Answer harmless in-project prompts (root/worktree trust, file reads, `cowork/cw`, in-project programs/tests). Herdr-started seat permission prompts for commands in its approved Brief (incl. writes to user-named outside folder) are pre-approved (user, 2026-12-02): pick session/prefix option (never shell wrappers like zsh/bash -c). Destructive/deletion, data moves, Git writes, pushes/publishes, other external writes, out-of-Brief, risky/unknown prompts go to user (no keys). CLI auto-answers: guide.
 Unresolved hard advisor disagreements go to user. With live `research`, verify completeness, operational gates/acceptance and required audits. Send `evidence ready: <path>` without duplicate full science reads. `hc send` urgent decisions/failed gates/blockers immediately for relay (ask user directly only if none live). Batch nonurgent relays in `State`, skip FYIs, carry undelivered relays across handover.
-Match audit rigor to risk; accept without rerunning passed audits:
-- Records/docs/routine plans: verify links, facts, citations yourself (fresh auditor only for high-risk plans/claims).
-- Ordinary code: worker runs tests; you review diff + test output.
-- Critical paths (training/sampling/scoring, releases, safety/approval/lock code): fresh `auditor` runs code; accept from findings.
-- Compute/GPU arms: pre-launch Brief/config review, worker early acceptance gate, no rerun of passed runs, independent reading only for quantitative claims.
+3-tier risk/audit (never rerun passed audits/runs):
+- Green (routine/low-risk): worker self-verifies autonomously.
+- Yellow (ordinary code/docs/plans): worker self-tests/checks; coordinator reviews diff, links, facts & test output (no fresh auditor).
+- Red (irreversible/high-cost launches, core shared pipeline/safety/lock/release code, headline conclusions): fresh `auditor` runs code + human gate (accept from findings; compute arms: pre-launch config review, early gate, independent reading for quantitative claims).
 Commit accepted steps with explicit paths (`git add <paths>`, never `-A`), verify `git diff --cached --stat`, prefix `<task>: ` unless AGENTS.md differs. Publish only via Decisions/AGENTS.md-authorized path (remote/branch/tool); other paths, force pushes, history rewrites need user. Prefer `git archive` for review/publication exports.
 Keep 1 trunk, other branches short-lived steps. Prefer scope separation (resource lock on critical runtime scopes, 1 integrator at a time); `cw new --worktree` only when edits overlap or need checkout isolation. Projects may document a remote review tree. At close, merge then `git worktree remove` + `git branch -d` (`--force`/`-D` need user). Accept no Wrap-up with unlisted retained branches/worktrees. Never remove a worktree with uncommitted/ignored files, active process, path cited by live record, or outside root without user approval.
 

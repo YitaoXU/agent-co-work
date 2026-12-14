@@ -11,8 +11,8 @@ Use the public release `https://github.com/YitaoXU/agent-co-work.git` at `~/.age
 
 1. Work from the target project's root in the coordinator's Herdr tab, with `HC_TERMINAL_ID` and its `herdr.space` label set. Use normal permissions outside the sandbox for release-clone access, CLI discovery and `hc` during apply. For an existing install, the default (`*`) coordinator follows Upgrade below. For a new project, run `git clone https://github.com/YitaoXU/agent-co-work.git ~/.agent-co-work` if missing; otherwise `git -C ~/.agent-co-work pull --ff-only`.
 2. Before proposing seats, probe `command -v claude codex agy` outside the sandbox (sandbox PATH may omit `~/.local/bin`). Discover installed models with `agy models`, `codex debug models`, and Claude's model aliases (`claude --help`: `fable`, `opus`, `sonnet`, or a full name). Use the installed subset in the preset table below. Compare it with any saved machine defaults. Preserve each role and lifetime. Warn if any requested row requires a missing CLI.
-3. Show the recommendation, then ask one question with two options: keep all defaults / adjust seats. If adjusting, ask one question per seat with two options: its recommended default (for example `codex gpt-6.2-astra xhigh long`) / type your own `agent model effort [life]`. List discovered valid values; adapters are `claude|codex|agy`, life is `short|long`. A Claude coordinator uses its multiple-choice question tool, at most four questions per call; other coordinators ask the same questions in chat. Show the full table for confirmation. On first setup, save the confirmed machine preset atomically as `seats.tsv` in `${COWORK_CONFIG_DIR:-~/.config/agent-co-work}` (one tab-separated seat, agent, model, effort and life per row, five columns). On later installs use the saved defaults. Update them only after a confirmed probe and diff when installed CLIs or models change, or with a confirmed `seat swap --all`. Keep project-specific adjustments in the init overrides.
-4. Efforts: Claude lists `low`, `medium`, `high`, `xhigh`, `max`. agy lists the same efforts, but its model name also carries effort (e.g. `gemini-4-neon-xhigh`); choose a matching pair from `agy models`. Codex efforts depend on the model: use `codex debug models`, not a global guessed list. Do not offer `ultra`, which delegates to sub-agents. Mark values not listed by the local CLI unverified, and refresh probes when versions change. Keep these choices in skills, not CLI validation code.
+3. Show the recommendation, then ask one question with two options: keep all defaults / adjust seats. If adjusting, ask one question per seat with two options: its recommended default (for example `codex gpt-6.3-astra high long`) / type your own `agent model effort [life]`. List discovered valid values; adapters are `claude|codex|agy`, life is `short|long`. A Claude coordinator uses its multiple-choice question tool, at most four questions per call; other coordinators ask the same questions in chat. Show the full table for confirmation. On first setup, save the confirmed machine preset atomically as `seats.tsv` in `${COWORK_CONFIG_DIR:-~/.config/agent-co-work}` (one tab-separated seat, agent, model, effort and life per row, five columns). On later installs use the saved defaults. Update them only after a confirmed probe and diff when installed CLIs or models change, or with a confirmed `seat swap --all`. Keep project-specific adjustments in the init overrides.
+4. Efforts: Claude lists `low`, `medium`, `high`, `xhigh`, `max`. agy lists the same efforts, but its model name also carries effort (e.g. `gemini-4-neon-high`); choose a matching pair from `agy models`. Codex efforts depend on the model: use `codex debug models`, not a global guessed list. Do not offer `ultra`, which delegates to sub-agents. Mark values not listed by the local CLI unverified, and refresh probes when versions change. Keep these choices in skills, not CLI validation code.
 5. Run `python3 ~/.agent-co-work/bin/cw init` with repeated `--seat seat=agent:model:effort:life` for the chosen overrides (exactly four fields after `=`; no args field). Show the table, file plan and `kit: to <sha>`. Fresh init adds missing `cowork/`, `output/`, `.scratch/`, `.tmp/`, and `.worktrees/` ignores. Check warn-only init messages about dirty kit files or development checkouts. Apply that exact command with `--apply` only after confirmation. Configure optional args afterward with `cowork/cw seat set --args='...' <seat> <agent> <model> <effort> [life]`; never set `-a never` seat-wide.
 6. Inspect `cowork/seats.tsv`, pointers, the initial `cowork/projects/_misc/<yyyymmdd>/coordinator.md` record, its `INDEX.md` and `cowork/kit-version`; run `cowork/cw lint` and compare its SHA with the plan, then load the installed `cowork` skill (skill tool if present, else read `.agents/skills/cowork/SKILL.md`). The stamp records the clone's full HEAD and actual origin URL (HTTPS credentials removed). Plain init preserves an older or missing stamp; only fresh installation and upgrade write it.
 7. Optional server setup: ask for every placeholder in `~/.agent-co-work/templates/server.md` (`{host}`, `{server_root}`, `{branch}`, `{local_only}`, `{large_files}`, `{server_paths}`, `{hardware}`), including explicit empty lists. Hardware is unverified until probed outside the sandbox. Confirm the filled guide, then save it to `docs/server.md` (or the declared docs path); never overwrite an existing guide, review it instead. Add a pointer outside the marked block in `AGENTS.md`.
@@ -20,17 +20,17 @@ Use the public release `https://github.com/YitaoXU/agent-co-work.git` at `~/.age
 
 ### Machine seat presets
 
-Use the probed model list to confirm each profile. The Claude profiles are `claude claude-opus-5-5 high` (Opus) and `claude sonnet high` (Sonnet). The Codex profiles are `codex gpt-6-astra high` (Astra-6), `codex gpt-6.2-astra xhigh` (Astra) and `codex gpt-6.1-sol max` (Sol). The agy profiles are `agy gemini-4-carbon-high high` (Carbon) and `agy gemini-4-neon-xhigh xhigh` (Neon). The advisor is short-lived. All other seats are long-lived.
+Use the probed model list to confirm each profile. The Claude profiles are `claude claude-opus-5-5 high` (Opus) and `claude claude-sonnet-5-5 high` (Sonnet). The Codex profile is `codex gpt-6.3-astra high` (Astra). The agy profiles are `agy gemini-4-carbon-high high` (Carbon) and `agy gemini-4-neon-high high` (Neon). The advisor is short-lived. All other seats are long-lived.
 
-| Installed CLIs | Coordinator / discussion | Coordinator-alt | Advisor | Worker-heavy | Auditor | Worker-light | Worker-text |
-|---|---|---|---|---|---|---|---|
-| Claude | Opus | Opus | Opus | Opus | Opus | Sonnet | Sonnet |
-| Codex | Astra | Astra | Astra | Astra-6 | Astra | Sol | Sol |
-| agy | Carbon | Carbon | Neon | Neon | Neon | Neon | Neon |
-| Claude + Codex | Opus | Astra | Opus | Astra-6 | Astra | Sol | Sonnet |
-| Claude + agy | Opus | Carbon | Neon | Opus | Opus | Sonnet | Neon |
-| agy + Codex | Carbon | Astra | Neon | Astra-6 | Astra | Sol | Neon |
-| Claude + agy + Codex | Opus | Carbon | Neon | Astra-6 | Astra | Sol | Neon |
+| Installed CLIs | Coordinator / research (opt-in) | Coordinator-alt | Worker-heavy | Worker-light / auditor | Advisor (short) / worker-text / discussion |
+|---|---|---|---|---|---|
+| Claude | Opus | Sonnet | Opus | Sonnet | Sonnet |
+| Codex | Astra | Astra | Astra | Astra | Astra |
+| agy | Carbon | Carbon | Neon | Neon | Neon |
+| Claude + Codex | Opus | Astra | Astra | Astra | Sonnet |
+| Claude + agy | Opus | Carbon | Opus | Sonnet | Neon |
+| agy + Codex | Carbon | Astra | Astra | Astra | Neon |
+| Claude + agy + Codex | Opus | Carbon | Astra | Astra | Neon |
 
 ## Upgrade
 

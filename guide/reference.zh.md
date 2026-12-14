@@ -10,9 +10,9 @@
 # 首次安装：仅克隆一次；已有固定发布 clone 时更新。
 git clone https://github.com/YitaoXU/agent-co-work.git ~/.agent-co-work
 git -C ~/.agent-co-work pull --ff-only
-python3 ~/.agent-co-work/bin/cw init --seat worker-heavy=codex:gpt-6-astra:high:long
+python3 ~/.agent-co-work/bin/cw init --seat worker-heavy=codex:gpt-6.3-astra:high:long
 # 确认席位表与计划后，原样重复选定的 --seat 参数：
-python3 ~/.agent-co-work/bin/cw init --seat worker-heavy=codex:gpt-6-astra:high:long --apply
+python3 ~/.agent-co-work/bin/cw init --seat worker-heavy=codex:gpt-6.3-astra:high:long --apply
 cowork/cw lint
 
 # 已有安装：先生成计划，确认后再应用。
@@ -78,7 +78,7 @@ cowork/cw lint
 
 协调员先在沙盒外检测已安装 CLI 和模型（`command -v claude codex agy`、`agy models`、`codex debug models`、Claude 别名），再只用已安装项提出推荐表（包含 `worker-text` 和 `discussion`），提示缺失的 CLI 并提供单 CLI 配置。选择保留默认值 / 调整席位；每个调整问题提供默认配置 / 自填 `agent model effort [life]`。Claude 协调员使用问题工具（每次最多四问），其他协调员在聊天中询问。应用前确认完整表格。Claude、Codex 或 agy 均可单独使用。
 
-Claude 的 effort 为 `low`、`medium`、`high`、`xhigh`、`max`；agy 列出相同级别，并将 effort 放在模型名中（如 `gemini-4-neon-xhigh`），因此应保持二者一致。Codex 的 effort 取决于模型，以本机模型列表为准。不要选择 `ultra`（自动委派子 agent）；未列出的值保持未验证。这些是探测指南，不是 CLI 内硬编码的校验规则。
+Claude 的 effort 为 `low`、`medium`、`high`、`xhigh`、`max`；agy 列出相同级别，并将 effort 放在模型名中（如 `gemini-4-neon-high`），因此应保持二者一致。Codex 的 effort 取决于模型，以本机模型列表为准。不要选择 `ultra`（自动委派子 agent）；未列出的值保持未验证。这些是探测指南，不是 CLI 内硬编码的校验规则。
 
 已有项目保留旧 `coder-heavy` / `coder-light` 行及记录；升级不会迁移席位。项目缺少某个模板默认席位时，会回退到内嵌默认行，后续可用 `cw seat set` 将自定义行追加到旧项目。
 
@@ -90,7 +90,7 @@ Claude 的 effort 为 `low`、`medium`、`high`、`xhigh`、`max`；agy 列出�
 - **为单个任务指定 agent**：向 `cowork/cw new` 传入 `--agent <agent>:<model>:<effort>[:<life>]`，或运行 `cowork/cw set <taskfile> agent=<agent>:<model>:<effort>[:<life>]`（`agent=-` 恢复席位默认值）。省略 `life` 时沿用席位设置。同一适配器的覆盖保留席位 `args`；切换适配器时省略席位 `args`，任务 `args:` 仍然生效。席位的角色和命名规则保持不变。
 - **单任务额外参数**：`cw new ... --args='-a never'` 或 `cw set <taskfile> 'args=-a never'` 将任务参数追加在席位参数之后，三种适配器一致。`args=-` 仅清空任务参数；旧记录缺少该字段时视为空。使用 shell 风格引号但不执行 shell 展开；`args: --label "run # 1" # comment` 保留引号中的井号。无人值守选项只放在需要它的任务上。
 
-每个任务按主要工作单独选席。长任务通过早期验收后，例行监控和数据回传可以交给一个 worker-light step（不用 `agent:` 覆盖），由它接管监控定时检查。worker-text 可以用简单的 shell 命令转换格式或渲染图表。worker-light 的 Brief 列出要改的每个文件，worker-text 的 Brief 指明来源、交付物和读者。格式不直观时给出示例。新项目 Plan 表用 Seat 列记录席位，合并行填 `-`。偏离默认选席时在 Summary 说明理由。
+每个任务按主要工作单独选席，每条工作线保持一名粗粒度主责执行者，并在后续跟进或窄幅修复时复用热执行者（不微拆成短命席位或额外 worktree）。长任务通过早期验收后，例行监控和数据回传可以交给一个 worker-light step（不用 `agent:` 覆盖），由它接管监控定时检查。审查遵循绿/黄/红三档边界（绿档：执行者自主自检；黄档：执行者自测自查，协调员审阅 diff、链接、事实与测试输出，不启全新审计员；红档：不可逆或高成本启动、核心共享流水线/安全/锁/发布代码或核心结论须由全新 `auditor` 加人工关卡把关；绝不重跑已通过的审计或运行）。worker-text 可以用简单的 shell 命令转换格式或渲染图表。worker-light 的 Brief 列出要改的每个文件，worker-text 的 Brief 指明来源、交付物和读者。格式不直观时给出示例。新项目 Plan 表用 Seat 列记录席位，合并行填 `-`。偏离默认选席时在 Summary 说明理由。
 
 首次拟定 Plan 时，将顾问模式记入项目头部和 Decisions。缺少 `advisor:` 按 `ask` 处理。`ask` 在每次批准时提供“先请顾问审阅”选项，`always` 每次先审阅，`off` 仅在用户要求时审阅。`auto` 依据核心任务循环中的条件决定，跳过时在批准消息中写 `advisor: skipped (<reason>)`。[核心任务循环](../skills/cowork/SKILL.md#task-loop)
 
@@ -102,7 +102,7 @@ Claude 的 effort 为 `low`、`medium`、`high`、`xhigh`、`max`；agy 列出�
 
 ## 研究席位
 
-面向研究型项目的可选长期席位（`seat: research`，无父任务）：用户让协调员“开启研究模式”，协调员创建并启动它、告知标签页名称，然后留在后台。用户在该标签页与研究席位讨论科学问题；它拥有 `ideas` 与计划文档，直接阅读证据，不启动任何工作。普通项目只保留一个协调员，无需研究席位。单一入口下，用户只与研究席位交流（想法、结果、进展、Plan/Brief 批准、离席请求），它用 `cw report` 逐字转达用户的原话，由协调员记录；有研究席位在线时，协调员把紧急用户决定（失败与停止关卡、预算、删除、发布、推送）立即用 `hc send` 交给它（非紧急转达暂存于 `State` 批量发送，跳过 FYI，避免冷唤醒，并在交接时保留未送达项），由它用用户的语言如实转达问题（对照证据核对并附上自己的建议），并把用户的回答逐字带回；仅在没有在线研究席位时，协调员才直接联系用户。它仅在三个事件用普通 `cw report` 通知协调员：计划文档新增 `## Decisions` 条目、`Status: ready-for-brief`、最终 readout。在 `Status: ready-for-brief` 时，若报告一并携带用户对该冻结计划版本的执行批准原话（且已满足适用的顾问模式），协调员即可将该授权、日期与计划路径记入 README `Decisions`，写一行编号 Brief 引用确切计划小节（命令、选择、范围、预算、验收、停止条件、输出），运行 `cowork/cw set <taskfile> status=approved "approved=user, YYYY-MM-DD"` 并直接派发，省去第二次审批往返；任何缺口、参数变更、新增费用、删除、数据迁移或发布仍走常规审批。计划文档的 Decisions 只记科学与设计；授权（发布、花费、Plan/Brief 批准）由协调员记录在项目 README 的 Decisions 中，并为每份计划只加一次链接。有研究席位时协调员不做科学判断：它检查运行关卡与证据完整性，并用 `hc send` 发送 `evidence ready: <path>`，不再重复全文阅读决定性科学产出（仍保留运行验收与必需的独立审计）；工作席位只汇报数字；研究席位完整阅读证据、选定结果行并撰写 readout。默认模型为 opus（`claude claude-opus-5-5 high long`）；研究模式下协调员席位在下次交接时换用较轻的配置（由协调员请用户选择 Neon `agy gemini-4-neon-xhigh xhigh`（仅在装有 agy 时提供）或 Sonnet `claude claude-sonnet-5-5 high`），结束研究模式时恢复原配置。它不在判断所依赖的证据上省 token（省在聊天和重复阅读上）：批量视觉或日志证据（大量图片、长日志）交给子 agent 汇总成一张表，大型表格或 JSON（>100 行或大体积扫描结果）用本地脚本压缩成一张小表（保留计数、排除项、失败项、单位、结果行及来源 ID），决定性证据仍由它亲自阅读；命名、布局、数量等约定在 `ready-for-brief` 前与用户一次敲定（后续变更记为新的 Decision 并注明返工成本）；一组用户决定定稿时，在同一条消息中提出下一步行动。共有两种交接：协调员交接时，新协调员告知在线的研究席位自己的名称（后者重发未送达的报告），并经它转达决定；研究席位在上下文偏重（约 50–60% 窗口，或在 1M 级 CLI 上约 150–200k token／连续多轮汇报）或用户要求时触发交接，并在自然断点（新增一批 Decisions、`ready-for-brief`、最终 readout、一天结束）刷新 ≤10 行的 `## Handover`。若预计空窗超过 1 小时且上下文偏重，请用户热执行 `/compact`，或将 `research handover needed` 延后到回归后再发（因为该报告会立即触发启动；绝不为执行 `/compact` 唤醒已变冷的重上下文标签页）。正式交接时报告 `research handover needed`，由协调员启动接任的研究 step（Goal 注明旧记录以及其中缺失的未闭环计划路径）；接任者先用有界 shell 提取读取旧记录的 State/Handover 及所链计划的 Status/Summary（每份计划至多 8 行/1 KiB，总计 8 KiB），在补齐缺失或截断的待办项后再报告 `research handover accepted`，并在讨论、编辑、决策或阅读该主线证据时按需打开完整计划（含约定与 `## Decisions`）或综合文档、不预先加载无关计划，随后关闭旧记录（`cw handover` 只覆盖协调员地址行；旧终端退出后的同会话恢复使用 `cw rebind <taskfile>`）。`cw upgrade` 等仅协调员命令仍由协调员执行；研究席位把发布通知转交协调员。离席模式相互独立：用户可让研究席位发起，它把请求和用户“go”的原话转给协调员（见技能 `cowork-research`、`cowork-away`）；离席窗口仅在用户明确表示回来或结束离席时（直接说明或经研究席位原话转达）才结束，期间用户的回复只作预先答复（记为 `decided`、继续队列、不发归来汇总）。
+仅面向大型、跨周、运维密集研究型项目的可选长期席位（`seat: research`，无父任务；默认为单协调员）：用户让协调员“开启研究模式”，协调员创建并启动它、告知标签页名称，然后留在后台。用户在该标签页与研究席位讨论科学问题；它拥有 `ideas` 与计划文档，直接阅读证据，不启动任何工作。普通项目只保留一个协调员，无需研究席位。单一入口下，用户只与研究席位交流（想法、结果、进展、Plan/Brief 批准、离席请求），它用 `cw report` 逐字转达用户的原话，由协调员记录；有研究席位在线时，协调员把紧急用户决定（失败与停止关卡、预算、删除、发布、推送）立即用 `hc send` 交给它（非紧急转达暂存于 `State` 批量发送，跳过 FYI，避免冷唤醒，并在交接时保留未送达项），由它用用户的语言如实转达问题（对照证据核对并附上自己的建议），并把用户的回答逐字带回；仅在没有在线研究席位时，协调员才直接联系用户。它仅在三个事件用单行普通 `cw report "<what>; <plan>"`（不写长段文字）通知协调员：计划文档新增 `## Decisions` 条目、`Status: ready-for-brief`、最终 readout。在 `Status: ready-for-brief` 时，若报告一并携带用户对该冻结计划版本的执行批准原话（且已满足适用的顾问模式），协调员即可将该授权、日期与计划路径记入 README `Decisions`，写一行编号 Brief 引用确切计划小节（命令、选择、范围、预算、验收、停止条件、输出），运行 `cowork/cw set <taskfile> status=approved "approved=user, YYYY-MM-DD"` 并直接派发，省去第二次审批往返；任何缺口、参数变更、新增费用、删除、数据迁移或发布仍走常规审批。计划文档的 Decisions 只记科学与设计；授权（发布、花费、Plan/Brief 批准）由协调员记录在项目 README 的 Decisions 中，并为每份计划只加一次链接。有研究席位时协调员不做科学判断：它检查运行关卡与证据完整性，并用 `hc send` 发送 `evidence ready: <path>`，不再重复全文阅读决定性科学产出（仍保留运行验收与必需的独立审计）；工作席位只汇报数字；研究席位完整阅读证据、选定结果行并撰写 readout。默认模型为 opus（`claude claude-opus-5-5 high long`）；研究模式下协调员席位在下次交接时换用较轻的配置（由协调员请用户从已安装 CLI 中选择 Neon `agy gemini-4-neon-high high`、Codex `codex gpt-6.3-astra high` 或 Sonnet `claude claude-sonnet-5-5 high`），结束研究模式时恢复原配置。它不在判断所依赖的证据上省 token（省在聊天和重复阅读上）：批量视觉或日志证据（大量图片、长日志）交给子 agent 汇总成一张表，大型表格或 JSON（>100 行或大体积扫描结果）用本地脚本压缩成一张小表（保留计数、排除项、失败项、单位、结果行及来源 ID），决定性证据仍由它亲自阅读；命名、布局、数量等约定在 `ready-for-brief` 前与用户一次敲定（后续变更记为新的 Decision 并注明返工成本）；一组用户决定定稿时，在同一条消息中提出下一步行动。共有两种交接：协调员交接时，新协调员告知在线的研究席位自己的名称（后者重发未送达的报告），并经它转达决定；研究席位在上下文偏重（约 50–60% 窗口，或在 1M 级 CLI 上约 150–200k token／连续多轮汇报）或用户要求时触发交接，并在自然断点（新增一批 Decisions、`ready-for-brief`、最终 readout、一天结束）刷新 ≤10 行的 `## Handover`。若预计空窗超过 1 小时且上下文偏重，请用户热执行 `/compact`，或将 `research handover needed` 延后到回归后再发（因为该报告会立即触发启动；绝不为执行 `/compact` 唤醒已变冷的重上下文标签页）。正式交接时报告 `research handover needed`，由协调员启动接任的研究 step（Goal 注明旧记录以及其中缺失的未闭环计划路径）；接任者先用有界 shell 提取读取旧记录的 State/Handover 及所链计划的计划头（每份计划至多 8 行/1 KiB，总计 8 KiB），在补齐缺失或截断的待办项后再报告 `research handover accepted`，并在讨论、编辑、决策或阅读该主线证据时按需打开完整计划（含约定与 `## Decisions`）或综合文档、不预先加载无关计划，随后关闭旧记录（`cw handover` 只覆盖协调员地址行；旧终端退出后的同会话恢复使用 `cw rebind <taskfile>`）。`cw upgrade` 等仅协调员命令仍由协调员执行；研究席位把发布通知转交协调员。离席模式相互独立：用户可让研究席位发起，它把请求和用户“go”的原话转给协调员（见技能 `cowork-research`、`cowork-away`）；离席窗口仅在用户明确表示回来或结束离席时（直接说明或经研究席位原话转达）才结束，期间用户的回复只作预先答复（记为 `decided`、继续队列、不发归来汇总）。
 
 ## 资源与锁
 
@@ -117,14 +117,14 @@ Claude 的 effort 为 `low`、`medium`、`high`、`xhigh`、`max`；agy 列出�
 
 [记录规则](../skills/cowork-worker/SKILL.md#outputs) 定义写入归属与不可变证据；[cowork-consolidate](../skills/cowork-consolidate/SKILL.md) 覆盖 State、Decisions/Plan、教训、概览/交接、归档、输出/临时文件和记忆。需要用户决策的消息以单个 `**▶ 需要你决定**` 块收尾（使用聊天语言），关键名称、路径与数字用行内代码。面向用户的消息（不包括 `cw report`）在任务/步骤完成汇报、Wrap-up 摘要、失败关卡及上报的阻塞/风险开头，使用至多一个 2-3 行围栏 `` ```diff `` 块（`+` 绿：已完成/推荐，`-` 红：问题/风险）；日常回复、问答或普通草稿省略 `diff` 块，不依赖加粗，且绝不使用 ANSI、HTML 或 LaTeX 颜色。
 
-短 Brief 留在任务记录中。超过约 20 行、跨多个任务或需要作为项目文档保留的 Brief 放在 `docs/plans/<project>/`（无项目时为 `_misc`），任务记录引用它；根 README 索引这些目录，Brief 模板保留在根目录。计划使用 `NNN-<slug>.md`，Brief 使用 `NNN-<slug>-brief.md`，三位编号永不复用。每个项目或工作线目录各有 README，也可设下级子目录；编号按目录独立，除非父 README 声明共用编号。协调员在命名阶段转换和 Wrap-up/结项时更新计划 README 的 State 单元格，每格只写一句简短状态；执行细节保留在任务 State 和 `output/<project>/<yyyymmdd>/<task>/log.md`。计划文档以 `Status:` 和 `Summary` 开头（见“项目文档布局与重构”）。
+L1/L2/L3 精简文档架构：`cowork/projects/<project>/README.md` 作为 L1 运营枢纽（每个 Plan/任务一行、席位、锁与授权；可选跟踪的 `docs/STATUS.md` ≤45 行，提供指向活跃计划与长期结论的 1–2 跳链接）。短 L3 Brief 留在任务记录中；超过约 20 行、跨多个任务或需作为项目文档保留的 Brief 放在 `docs/plans/<project>/`（无项目时为 `_misc`），仅保留一行 Plan/子目标指针与预算上限（不复制规范）。计划使用 `NNN-<slug>.md`，Brief 使用 `NNN-<slug>-brief.md`，三位编号永不复用。每个项目或工作线目录的 `README.md` 为纯静态文件索引（`| # | Plan | Brief | Scope |`，无实时状态列），可设下级子目录；编号按目录独立，除非父 README 声明共用编号。活跃 L2 计划文档以 ≤25 行（≤1 KiB）的计划头开头（`Status:`、`## Key Conclusions` 的 Useful/Useless/Excluded、唯一的 `## Subgoals` 表）；已签批子计划保持冻结设计快照。执行细节留在任务 State 和 `output/<project>/<yyyymmdd>/<task>/log.md`。
 
-- `cw report "<conclusion>; <path>"` 向协调员发送带任务前缀的消息（未设置 `COWORK_TASK` 且调用方不持有协调员地址行时，`cw report` 也会匹配分配给 `HC_TERMINAL_ID` 的唯一未关闭 `research`/`discussion` 步骤）。请在沙盒外运行 `cowork/cw report` 和 `cowork/cw lock release/expect`。`--to <task>` 优先解析发送方同日记录，否则使用最新同名记录，发送给活跃目标并抄送协调员；发送者就是当前协调员时跳过自己的抄送。目标缺失则只通知协调员，无收件方时退出码为 1；`--to` 不附带 FYI。每个直接收件方都有送达回执。`cw report --fyi "<conclusion>; <path>"` 不发送，只记录一条 `REPORT (fyi)` 回执（不可与 `--to` 同用）；该任务下一次送达的普通汇报附带待发 FYI：`(+N FYI: c1 | c2 | c3 ...; rest in Receipts)`，监听器的空闲通知（见下文）同样附带。凡是其他席位、协调员或你需要据此行动的事项都用普通汇报：停止、决策、同步、等待中的阶段或作业、关卡完成（包括早期验收和 `cw lock release` 通知本身）、完工、转入空闲或等待。内部进展记入 `State`，`--fyi` 只用于无人需要据此行动的进展。FYI 回执从不算作未送达或未读；`cw status` 在 `FYI pending` 下列出有待发 FYI 的任务（条数和最新结论）。
+- `cw report "<conclusion>; <path>"` 向协调员发送带任务前缀的简短单行消息（结论 + 路径指针，不写长段文字；未设置 `COWORK_TASK` 且调用方不持有协调员地址行时，`cw report` 也会匹配分配给 `HC_TERMINAL_ID` 的唯一未关闭 `research`/`discussion` 步骤）。请在沙盒外运行 `cowork/cw report` 和 `cowork/cw lock release/expect`。`--to <task>` 优先解析发送方同日记录，否则使用最新同名记录，发送给活跃目标并抄送协调员；发送者就是当前协调员时跳过自己的抄送。目标缺失则只通知协调员，无收件方时退出码为 1；`--to` 不附带 FYI。每个直接收件方都有送达回执。`cw report --fyi "<conclusion>; <path>"` 不发送，只记录一条 `REPORT (fyi)` 回执（不可与 `--to` 同用）；该任务下一次送达的普通汇报附带待发 FYI：`(+N FYI: c1 | c2 | c3 ...; rest in Receipts)`，监听器的空闲通知（见下文）同样附带。凡是其他席位、协调员或你需要据此行动的事项都用普通汇报：停止、决策、同步、等待中的阶段或作业、关卡完成（包括早期验收和 `cw lock release` 通知本身）、完工、转入空闲或等待。内部进展记入 `State`，`--fyi` 只用于无人需要据此行动的进展。FYI 回执从不算作未送达或未读；`cw status` 在 `FYI pending` 下列出有待发 FYI 的任务（条数和最新结论）。
 - 报告发送最多尝试三次，每次约 180 秒，整条命令共用 10 分钟预算（含 `--to` 的两个收件方）。每次重试前读取目标屏幕；正文已显示则视为送达，不再重发。但若首次本地拉起 `hc` 在发送任何消息前就因确认的本地 `EPERM`（`Errno 1`，含 `--to` 查找目标）被拒绝，`cw report` 会立即快速失败（不重试、不写入 `REPORT (undelivered)` 或误判的 `skipped` 回执、保留待发 FYI），提示在沙盒外重跑 `cowork/cw report`；若 `--to` 已送达对端而仅协调员抄送遇到 `EPERM`（或之前尝试结果不明），则保留已送达回执并仅提示补救未送达副本，不重发整次扇出。进度写入 stderr，stdout 只输出一行最终送达结果（送达退出 0，失败退出 1），仅最终结果产生回执。任务投递、按键、启动、交接及锁通知保持原有行为。
 - 未送达报告留在 `State`；送达、已读及已送达的交接确认写入 State 后按需创建的 `Receipts`，不计入长度。`cw status` 和 `cw ack` 读取两节，兼容旧 State 回执。协调员先用 `cw check` 查看完成情况再按需读完整记录，读完证据后可用 `cw set <taskfile> status=closed --ack` 一步确认已送达但未读的报告并关闭验收通过的工作席位（但会拒绝 `undelivered` 项）；需保持记录开启或清除已复核的 `undelivered` 报告时，运行独立的 `cw ack <taskfile>`。确认已读时不再逐条复制原文，而是在 `## Receipts` 追加一行紧凑水位标记 `- REPORT (read): <=N [receipt: M]`（`N` 为本次确认的最高回执序号，全部为旧版无序号 State 行时为 `0`；解析时以 `min(cut, number)` 截断，防止水位误清后续更高序号的报告），同时完整兼容旧版 `REPORT (read): <payload>` 解析、保持独立 `cw ack` 输出逐条 `REPORT (read): ...` 摘要（无待确认项时输出 `nothing pending`）而 `cw set ... status=closed --ack` 输出新确认的 `REPORT (read): ...` 摘要及非占位 Wrap-up 行（均无时可能为空），并保留关闭时的 `report_lines` 竞态检查。仅追加的序号保留跨节顺序，再次失败会重新标记。已关闭记录只显示终端仍活跃或报告未送达的标记，status 不提示未读报告及已移除终端错误；未读仍阻止关闭。BLOCKED 只由头部 `blocked`，或去掉 `- ` 与可选日期时间前缀后以 `BLOCKED:` 开头的 State 行触发；后续 `UNBLOCKED:` 消除标记，引用他人的 BLOCKED 不触发。
 - `cw index` 生成以 60 行为建议长度的概览：按项目/线路分组的活跃 task/seat，以及近 7 天关闭的记录。step 汇总为父任务行上的计数（同日父任务优先，否则最新）；无父任务的 step 留在所属项目目录中。超出时仍写入概览并告警；应进行整理。
 - `cw lessons [yyyymmdd]` 从 Wrap-up/旧 Debrief 刷新每日 From tasks，保留 Takeaways。
-- `cw lint` 打印安装版本、校验头部和项目状态，并检查非空节行数：Goal <=3、State <=10、Handover <=20、项目 Decisions <=20。文件建议长度为教训 README <=40、概览 <=60；项目历史归档不受 Decisions 检查。长度超出与超过 40 字符的完全重复行输出 `over guideline: ...; consider cowork-consolidate`，退出码为 0。已关闭的任务记录不参与长度和重复行建议检查。保持简洁，超出时整理。项目/任务头部、名称、席位格式与路径/符号链接越界仍以退出码 1 失败。
+- `cw lint` 打印安装版本、校验头部和项目状态，并检查非空节行数：Goal <=3、State <=10、Handover <=20、项目 Decisions <=20。文件建议长度为教训 README <=40、概览 <=60；项目历史归档不受 Decisions 检查。对直接位于 `docs/plans/` 或 `Docs/plans/` 下的 `*.md`（排除 `README.md`、`INDEX.md`、`brief-template.md`），若前 30 行缺少 `## Summary`、`Summary:` 或 `## Key Conclusions`，`cw lint` 输出仅提示告警，并跳过首行为 `Superseded by ...` 或前 10 行含 `Status: superseded|frozen` 的文档（`≤25 行 / ≤1 KiB` 仅作文档指南，不作 lint 检查）。长度超出与超过 40 字符的完全重复行输出 `over guideline: ...; consider cowork-consolidate`，退出码为 0。已关闭的任务记录不参与长度和重复行建议检查。保持简洁，超出时整理。项目/任务头部、名称、席位格式与路径/符号链接越界仍以退出码 1 失败。
 
 `cw status` 和 `cw lint` 只读检查本地 Git worktree 与分支：可清理的注册项、根目录外或 `.worktrees/` 外的 worktree、已合并仍保留的 worktree、任务已关闭或缺失的 worktree、无 worktree 的已合并分支，以及最后提交超过七天的未合并分支。活跃任务的 worktree 和登记分支不计入已合并遗留项。提示会注明作为主干的根目录当前分支，同一项合并列出全部标签，退出码为 0；过期未合并分支绝不标为可删除。Status 仅在有发现时输出摘要；lint 使用 `--untracked-files=normal` 为仍存在的 worktree 补充 `uncommitted=` 数量（未跟踪目录计为一项），以独立的 `git advisory (trunk=...)` 前缀输出。缺少 Git 或非 Git 根目录时静默跳过。这些检查不授权删除，仍须检查忽略文件、运行进程和证据引用。`cw new --worktree` 会把 worktree 记入任务头部。`cw set ... status=closed` 在登记的 worktree 或分支仍存在时提醒，关闭操作照常生效。每周归纳时会与你讨论 Git 提示。
 
@@ -147,7 +147,7 @@ Claude 的 effort 为 `low`、`medium`、`high`、`xhigh`、`max`；agy 列出�
 | 路径 | 内容 | 首次安装时 Git 跟踪 | 持久证据 |
 |---|---|---|---|
 | `docs/` | 日常指南、设计、已接受结论 | 跟踪 | 是 |
-| `docs/plans/<project>/` | 编号计划、长 Brief；每个项目或工作线目录各有 README 索引 | 跟踪 | 是 |
+| `docs/plans/<project>/` | 编号计划（≤25 行计划头）、长 Brief；每个项目或工作线目录各有静态 README 索引 | 跟踪 | 是 |
 | `docs/archive/` | 过时文字稿的带日期汇编 | 跟踪 | 是 |
 | `cowork/` | 按项目分组的记录、席位、锁、教训 | 忽略 | 是，本地记录 |
 | `output/<project>/<yyyymmdd>/<task>/` | 结果、审计发现、日志、汇总的 `log.md` | 忽略 | 是，保护引用路径 |
@@ -170,27 +170,27 @@ Claude 的 effort 为 `low`、`medium`、`high`、`xhigh`、`max`；agy 列出�
 
 | 层级 | 角色 | 默认路径 | 规则 |
 |---|---|---|---|
-| 核心 | plans / tasks | `docs/plans/<project>/[<line>/]` | 见下文计划文档头部和可选 `Decisions` 块。 |
+| 核心 | plans / tasks | `docs/plans/<project>/[<line>/]` | 活跃 L2 计划头（≤25 行 / ≤1 KiB：`Status:`、`## Key Conclusions`、唯一 `## Subgoals` 表）；目录 README 为静态索引；已签批子计划冻结。 |
 | 核心 | results / readouts | `docs/results/<line>/` | 见下文 readout 与登记表；执行证据留在 `output/<project>/<yyyymmdd>/<task>/`。 |
 | 核心 | implementation | `docs/implementation/` | 如何构建与运行；长期指南放 `docs/instructions/`；模块规范可留在代码旁。 |
 | 核心 | archive | `docs/archive/` | 过时文字（已有的 `history/` 或各目录 `archive/` 同样适用）。 |
 | 按需 | background | `docs/background/<topic>/` | 文献和问题背景；PDF 留在本地。 |
-| 按需 | ideas | `docs/ideas/<line>/` | 负责人：研究席位（试点），否则协调员；用户自己写的笔记仍归用户。 |
+| 按需 | ideas | `docs/ideas/<line>/` | 负责人：研究席位（可选），否则协调员；用户自己写的笔记仍归用户。 |
 | 按需 | products | `docs/manuscripts/`、`docs/talks/` | 对外产出；不要命名为 `outputs`（与 `output/` 冲突）。 |
 | 按需 | personal notes | `docs/notes/<person>/` | 日常笔记和草稿，可仅本地；可向外链接，框架文档不向内链接。 |
-| 非目录 | decisions | `cowork/projects/<name>/README.md`；长期决策在 `docs/STATUS.md` | 唯一写入者：协调员。 |
+| 非目录 | decisions | `cowork/projects/<name>/README.md`；长期结论在跟踪计划 / `docs/STATUS.md` | 授权与锁记入项目 README（协调员）；长期科学/设计结论写入跟踪文档。 |
 | 非目录 | entry | `docs/README.md`（可选 `STATUS.md`、`AGENTS.md`） | 存放“角色 -> 路径”表。 |
 
 小项目从 plans 和 results 起步；研究型项目把 ideas 提升为核心。映射表中一个角色可列出多个路径，也可标为仅本地（不跟踪）；跟踪的文档不链接到仅本地路径。`cw init` 只创建 `docs/plans/`，其他目录在首次使用时创建。
 
 ### 目录规则与页面类型
 
-1. 第二层按工作线或主题划分；每个目录有 `README.md` 索引（每个文件一行，不放实时计数）；超过约 15 个文件时拆分（建议性）。
+1. 第二层按工作线或主题划分；每个目录有静态 `README.md` 索引（每个文件一行，计划目录使用 `| # | Plan | Brief | Scope |`，不放实时状态列或计数）；超过约 15 个文件时拆分（建议性）。
 2. 文件放在其主要用途对应的角色下；其他角色用链接引用，不复制。
-3. **摘要优先**：每份文档以约 5 行的 `Summary` 开头（是什么、结论或状态、细节在哪），读者按需再展开章节；超过约 100 行的文档再加简短目录。
+3. **计划头／摘要优先**：普通文档以约 5 行的 `Summary` 开头（是什么、结论或状态、细节在哪），活跃计划以 ≤25 行（≤1 KiB）的计划头开头；已签批子计划保持冻结快照。读者按需再展开章节；超过约 100 行的文档再加简短目录。与项目自有约定完全兼容：首行权威标记（如 `Sole Authority`、`Reference`、`Superseded by <path>`）、自定义分层（如 `directions/` 或综合文档）、磁盘大小写（如 `Docs/`）以及按文件指定写入者。
 4. **Readout**（`docs/results/<line>/<yyyymmdd>-<slug>.md`）：自包含，不必打开 `output/` 即可读懂；它是更完整分析综合稿的精炼公开版，而非替代。标题：`Summary`、`Question`、`Setup`（提交、配置、数据）、`Result`（表格）、`Conclusion`、`Evidence`（反引号路径）。内容可用项目语言，标题保持英文。
 5. **登记表／台账**（结论、已测方案、清单）：`Summary`（范围、当前要点）加表格 `ID | Status | 一行条目 | Evidence`。ID 永不复用；状态变化附带日期说明。
-6. **计划文档**（`NNN-<slug>.md`）：头部 `Status: draft | ready-for-brief | briefed | done | superseded`，然后是 `Summary`、问题、实验臂、结果 -> 含义。有长期研究席位的项目可加 `## Decisions` 块（仅科学与设计）：研究席位写带日期和证据的条目，协调员只在项目 Decisions 中为每份计划加一行链接，不复制条目；授权仍留在项目 Decisions。
+6. **计划文档**（`NNN-<slug>.md`）：L2 计划头（≤25 行 / ≤1 KiB）包含 `Status: draft | ready-for-brief | briefed | done | superseded | frozen`、`## Key Conclusions`（`Useful` / `Useless (anti-retry)` / `Excluded`，注明协议边界与反引号证据路径）及唯一 `## Subgoals` 表（`| # | Subgoal | Status | Key Result / Evidence |`），轻量或历史计划也可使用 `Summary`，其后为正文（问题、实验臂、结果 -> 含义）。启用可选研究席位的项目可加 `## Decisions` 块（仅科学与设计）：研究席位写带日期和证据的条目，协调员只在项目 Decisions 中为每份计划加一行链接，不复制条目；运营授权仍留在项目 Decisions。已签批子计划保持冻结，后续 Brief 引用其小节而不就地改写。
 
 ### 不迁移的采用方式
 
@@ -226,7 +226,7 @@ kit 自身的 4 行 `AGENTS.md` 标记块（`<!-- agent-co-work:begin v2 -->` �
 
 - `docs/README.md`：简明的目录与职责索引，不维护容易失真的实时计数。
 - `docs/AGENTS.md`：只适用于文档的写作、归属及布局规则，由根文件引导阅读。
-- `docs/STATUS.md`：可选的简短里程碑状态和长期决策（约 30–40 行，较早的快照滚入历史）。`cowork/` 下的项目记录负责实时 Plan、席位、锁及当前 Decisions；不在跟踪的文档中复制任务 State 或执行日志。
+- `docs/STATUS.md`：可选的简短里程碑状态、指向活跃计划的 1–2 跳链接与长期结论（≤45 行，较早的快照滚入历史）。运营枢纽 `cowork/projects/<name>/README.md` 负责实时 Plan、席位、锁及授权；不在跟踪的文档中复制任务 State 或执行日志。
 - `docs/instructions/`：把多份长期指南归组，例如已有三份或更多时；单份指南可以直接留在 `docs/` 下。
 
 协调员在里程碑或 Wrap-up 汇总工作席位的变更，维护共用的长期索引；更改长期规则需用户批准。过时文字默认归入 `docs/archive/`，也可沿用已有 `history/` 或各目录的 `archive/`。集中归档适合跨主题汇总，就近归档便于保留主题上下文。项目的运行决策仍滚入 `cowork/projects/<name>/history.md`。
@@ -323,7 +323,7 @@ kit 自身的 4 行 `AGENTS.md` 标记块（`<!-- agent-co-work:begin v2 -->` �
 | `cw handover pack [--from RECORD]` / `cw handover adopt [--from RECORD] [--project NAME] [--seat SEAT]` | 查看交接资料，或在新 Herdr 终端冷接管协调员 |
 | `cw index` | 重新生成 `cowork/README.md` 和各项目 `INDEX.md` |
 | `cw lessons [yyyymmdd]` | 将 Wrap-up/Debrief 中的 `- lesson:` 汇总到 `cowork/lessons/<date>.md` |
-| `cw lint` | 输出已安装的 `cowork/kit-version`；校验项目/任务/席位结构，提示长度与重复行 |
+| `cw lint` | 输出已安装的 `cowork/kit-version`；校验项目/任务/席位结构，提示长度、重复行及平铺计划文档缺少 `Summary`/`## Key Conclusions`（跳过 `Superseded by` 与 `Status: superseded\|frozen`） |
 
 ## 已知限制
 

@@ -22,9 +22,9 @@
 **你的角色：** 确定 Direction，批准 Plan 与每个 Brief，裁决重大问题和 Wrap-up，并对高风险操作（删除、移动数据、破坏性 Git、未授权发布或关闭协调员终端）给出同意。Agent 负责起草、派工、执行、审查、记录与交接 - 执行者和审计员从不暂存或提交。
 
 **你会得到：**
-- **批准与风险关卡：** 未批准 Brief 时 `cw start` 拒绝启动；审查按风险从协调员检查、执行者测试扩展到全新会话审计与 GPU 早期关卡。
-- **结论优先的证据摘要：** 工作席位附文件路径汇报；协调员读完证据后给出简短的结论优先 Wrap-up。
-- **长程协作连续性：** 每项目一位协调员（其上只有你；研究型项目可加一个研究席位），配合带摘要交接、`cw lock` 独占资源队列、离开模式，以及记录与经验归纳。
+- **批准与风险关卡：** 未批准 Brief 时 `cw start` 拒绝启动；绿/黄/红三档审查按风险从执行者自检、协调员审 diff 扩展到全新会话审计与 GPU 早期关卡。
+- **结论优先的证据摘要：** 工作席位以单行结论加文件路径汇报；协调员读完证据后给出简短的结论优先 Wrap-up。
+- **长程协作连续性：** 默认每项目单协调员（大型多周高运维研究项目才可选研究席位），配合粗粒度热执行者复用、带摘要交接、`cw lock` 队列、离开模式与记录归纳。
 
 <p align="center"><img src="guide/workflow.zh.svg" alt="agent-co-work 运行流程图：Direction、Plan、Brief、执行、Wrap-up 五阶段卡片，上半为你的决策，下半为 Agent 步骤，含 Wrap-up 回到 Brief 的下一任务回环与底部高风险操作同意提示条" width="100%"></p>
 
@@ -96,17 +96,17 @@ git clone https://github.com/YitaoXU/agent-co-work.git ~/.agent-co-work
 
 任意席位都可运行任意受支持的 CLI（`claude`、`codex` 或 `agy`）；Claude、Codex 或 agy 均可单独使用，协调员会只用你已安装的 CLI 提出推荐席位表。每格依次列出 `agent model effort life`。
 
-| seat | 职责 | 纯 Codex | agy + Codex | Claude + agy + Codex（默认配置） |
+| seat | 职责 | 纯 Claude（省 token） | agy + Codex | Claude + agy + Codex（默认配置） |
 |---|---|---|---|---|
-| `coordinator` | 与你沟通、制定计划、派工并验收 | `codex gpt-6.2-astra xhigh long` | `agy gemini-4-carbon-high high long` | `claude claude-opus-5-5 high long` |
-| `coordinator-alt` | 主协调员 token 不足时接手 | `codex gpt-6.2-astra xhigh long` | `codex gpt-6.2-astra xhigh long` | `agy gemini-4-carbon-high high long` |
-| `advisor` | 审阅并提方案，引证事实 | `codex gpt-6.2-astra xhigh short` | `agy gemini-4-neon-xhigh xhigh short` | `agy gemini-4-neon-xhigh xhigh short` |
-| `worker-heavy` | 跨模块、不明确或关键路径工作 | `codex gpt-6-astra high long` | `codex gpt-6-astra high long` | `codex gpt-6-astra high long` |
-| `worker-light` | 明确的（含按已冻结设计实现）单模块、机械或批量工作 | `codex gpt-6.1-sol max long` | `codex gpt-6.1-sol max long` | `codex gpt-6.1-sol max long` |
-| `worker-text` | 文档、翻译等非代码文本工作 | `codex gpt-6.1-sol max long` | `agy gemini-4-neon-xhigh xhigh long` | `agy gemini-4-neon-xhigh xhigh long` |
-| `auditor` | 全新会话检查高风险改动 | `codex gpt-6.2-astra xhigh long` | `codex gpt-6.2-astra xhigh long` | `codex gpt-6.2-astra xhigh long` |
-| `discussion` | 在独立标签页中直接与你讨论 | `codex gpt-6.2-astra xhigh long` | `agy gemini-4-carbon-high high long` | `claude claude-opus-5-5 high long` |
-| `research` | 研究模式：与你讨论科学问题，拥有 ideas 与计划文档 | 同 `discussion` | 同 `discussion` | `claude claude-opus-5-5 high long` |
+| `coordinator` | 与你沟通、制定计划、派工并验收 | `claude claude-opus-5-5 high long` | `agy gemini-4-carbon-high high long` | `claude claude-opus-5-5 high long` |
+| `coordinator-alt` | 主协调员 token 不足时接手 | `claude claude-sonnet-5-5 high long` | `codex gpt-6.3-astra high long` | `agy gemini-4-carbon-high high long` |
+| `advisor` | 审阅并提方案，引证事实 | `claude claude-sonnet-5-5 high short` | `agy gemini-4-neon-high high short` | `agy gemini-4-neon-high high short` |
+| `worker-heavy` | 跨模块、不明确或关键路径工作 | `claude claude-opus-5-5 high long` | `codex gpt-6.3-astra high long` | `codex gpt-6.3-astra high long` |
+| `worker-light` | 明确的（含已冻结设计）单模块、机械或批量工作 | `claude claude-sonnet-5-5 high long` | `codex gpt-6.3-astra high long` | `codex gpt-6.3-astra high long` |
+| `worker-text` | 文档、翻译等非代码文本工作 | `claude claude-sonnet-5-5 high long` | `agy gemini-4-neon-high high long` | `agy gemini-4-neon-high high long` |
+| `auditor` | 仅用于红档高风险改动的全新会话审计 | `claude claude-sonnet-5-5 high long` | `codex gpt-6.3-astra high long` | `codex gpt-6.3-astra high long` |
+| `discussion` | 在独立标签页中直接与你讨论 | `claude claude-sonnet-5-5 high long` | `agy gemini-4-neon-high high long` | `agy gemini-4-neon-high high long` |
+| `research` | 可选（大型高运维项目）：讨论科学、拥有计划文档 | `claude claude-opus-5-5 high long` | `agy gemini-4-carbon-high high long` | `claude claude-opus-5-5 high long` |
 
 <p align="center"><img src="guide/seats.zh.svg" alt="agent-co-work 详细席位协作图：展示你、协调员（含交接）、顾问、执行者（重型、轻量、文本）、审计员与按需 discussion 讨论席的协作与风险分档审查" width="100%"></p>
 
@@ -117,9 +117,9 @@ git clone https://github.com/YitaoXU/agent-co-work.git ~/.agent-co-work
 三种工作方式；告诉协调员即可切换。
 
 - **普通模式：** 与协调员对话，由它规划、派工并汇报（见上方流程）。
-- **研究模式：** 面向研究型项目。让协调员“开启研究模式”：它创建研究席位、告知标签页名称，然后留在后台。你在该标签页与研究席位讨论科学问题；它拥有 `ideas` 和计划文档，直接阅读证据，并仅在三个事件用 `cw report` 通知协调员（计划新增 Decisions 条目、计划达到 `ready-for-brief`、最终 readout）。计划的 Decisions 只记科学与设计；你把 Plan/Brief 批准交给研究席位，由协调员记录（协调员需要你做的每项决定，包括失败与预算，都经研究席位用你的语言如实转达并逐字带回你的回答，仅在没有在线研究席位时才直接联系你）。两个席位都可交接：新协调员会告知在线的研究席位，后者重发未送达的报告；研究席位接近上下文上限时交给接任的研究席位，后者在新标签页向你问好。研究模式下协调员席位在下次交接时换用较轻的配置（由你选择 Neon，仅在装有 agy 时提供，或 Sonnet），结束该模式时恢复。普通项目只需协调员。详见 [cowork-research 技能](skills/cowork-research/SKILL.md)。
+- **研究模式（可选）：** 仅适合大型、跨周、运维密集的研究型项目（普通项目默认单协调员即可）。让协调员“开启研究模式”后，它打开研究席位标签页并退居后台，你在该标签页讨论科学问题。研究席位拥有 `ideas` 与计划文档，直接阅读证据，在新增 Decisions、`ready-for-brief` 或最终 readout 时用单行 `cw report` 通知协调员，并作为批准与转达的单一入口；两个席位均可独立交接。开启后协调员在下次交接切到较轻配置（从已安装 CLI 中选 Neon、Codex 或 Sonnet），结束时恢复。详见 [cowork-research 技能](skills/cowork-research/SKILL.md)。
 - **离开模式：** 离开期间按你预先批准的队列推进（[cowork-away 技能](skills/cowork-away/SKILL.md)）。两种模式都可发起；在研究模式下，由研究席位把你的请求和你的 **go** 原话转给协调员。
-  - **离开前：** 告诉协调员大致离开时间并一次性回答全部问题。协调员准备带完整 Brief 的任务队列、预设答案、按名称预先授权的操作与资源上限；你说一个 **go** 即可批准整个计划及其中的全部 Brief。
+  - **离开前：** 告诉协调员大致离开时间并一次性回答全部问题。协调员准备带完整 Brief 的任务队列、预设答案、按名称预先授权的操作与硬上限（含最大席位与 worktree 数）；你说一个 **go** 即可批准整个计划及其中的全部 Brief。
   - **离开期间：** 走同一套普通任务流程（派工、审查、审计、收尾），只是批准来自你事先批准的计划，而非实时提示。不再向你提问：预设答案自动执行并记入日志；遇到未预见的重大问题或未预先授权的高风险操作，只挂起受影响的单个任务，其余独立任务继续推进。定时检查照常运行，到预计返回时间时只收尾当前步骤，不再启动新任务。
   - **回来后：** 一份结构化摘要（**已完成（Done）**、**已代为决定（Decided for you）**、**当前阶段（Current phase）**、**待处理（Still pending）**），再列出仍需你裁决的事项。
 
@@ -133,7 +133,7 @@ git clone https://github.com/YitaoXU/agent-co-work.git ~/.agent-co-work
 <project>/
 ├── AGENTS.md                            # 项目规则 + 带标记的 cowork 指令块
 ├── docs/                                # Git 跟踪：日常指南、设计、已接受结论
-│   ├── plans/<project>/                 # 编号计划与长 Brief（含 README 索引）
+│   ├── plans/<project>/                 # 编号计划（≤25 行计划头）与 Brief（静态 README）
 │   └── archive/                         # 过时文字稿的带日期汇编
 ├── cowork/                              # Git 忽略：本地协作状态
 │   ├── cw, cwlib/, kit-version          # CLI、模块与模板、已安装 kit 提交

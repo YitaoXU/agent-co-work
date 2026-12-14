@@ -22,9 +22,9 @@ Each agent runs as a named seat in a persistent Herdr tab, keeps state in plain 
 **Your role:** set Direction, approve the Plan and every Brief, decide hard questions and Wrap-ups, and consent to risky actions (deletions, data moves, destructive Git, unauthorized publishing, or closing a coordinator terminal). Agents draft, dispatch, execute, review, record, and hand over - workers and auditors never stage or commit.
 
 **What you get:**
-- **Approval & risk gates:** `cw start` refuses unapproved Briefs; review scales by risk from coordinator checks and worker tests to fresh-session auditors and GPU early gates.
-- **Evidence-first summaries:** workers report with file paths; the coordinator reads the evidence before sending short conclusion-first Wrap-ups.
-- **Long-running continuity:** one coordinator per project (only you above it; research projects may add a research seat), summary-backed handovers, `cw lock` queues for exclusive phases, away mode, and record/lesson consolidation.
+- **Approval & risk gates:** `cw start` refuses unapproved Briefs; 3-tier Green/Yellow/Red review scales from worker self-checks and coordinator diff review to fresh-session auditors and GPU early gates.
+- **Evidence-first summaries:** workers report with 1-line conclusion + file path; the coordinator reads the evidence before sending short conclusion-first Wrap-ups.
+- **Long-running continuity:** single-coordinator default per project (opt-in research seat for large ops-heavy projects), warm worker reuse, summary-backed handovers, `cw lock` queues, away mode, and consolidation.
 
 <p align="center"><img src="guide/workflow.en.svg" alt="Workflow diagram of agent-co-work: five stages (Direction, Plan, Brief, Run, Wrap-up) showing your decisions on top, agents' steps below, the next-task loop from Wrap-up to Brief, and the any-time consent band" width="100%"></p>
 
@@ -97,17 +97,17 @@ Say any of these in plain language to the coordinator (you never run `cw` yourse
 
 Any seat can run any supported CLI (`claude`, `codex`, or `agy`); single-CLI setups work with Claude, Codex, or agy, and the coordinator proposes a table using only what you have installed. Each cell lists `agent model effort life`.
 
-| seat | Role | Codex only | agy + Codex | Claude + agy + Codex (shipped default) |
+| seat | Role | Claude only (frugal) | agy + Codex | Claude + agy + Codex (shipped default) |
 |---|---|---|---|---|
-| `coordinator` | Talks with you, plans, dispatches, accepts | `codex gpt-6.2-astra xhigh long` | `agy gemini-4-carbon-high high long` | `claude claude-opus-5-5 high long` |
-| `coordinator-alt` | Takes over when tokens run low | `codex gpt-6.2-astra xhigh long` | `codex gpt-6.2-astra xhigh long` | `agy gemini-4-carbon-high high long` |
-| `advisor` | Reviews and proposes, citing evidence | `codex gpt-6.2-astra xhigh short` | `agy gemini-4-neon-xhigh xhigh short` | `agy gemini-4-neon-xhigh xhigh short` |
-| `worker-heavy` | Cross-module, unclear or critical work | `codex gpt-6-astra high long` | `codex gpt-6-astra high long` | `codex gpt-6-astra high long` |
-| `worker-light` | Specified (including from a frozen design), mechanical or batch work | `codex gpt-6.1-sol max long` | `codex gpt-6.1-sol max long` | `codex gpt-6.1-sol max long` |
-| `worker-text` | Docs, translation and other non-coding text | `codex gpt-6.1-sol max long` | `agy gemini-4-neon-xhigh xhigh long` | `agy gemini-4-neon-xhigh xhigh long` |
-| `auditor` | Fresh-session checks of risky changes | `codex gpt-6.2-astra xhigh long` | `codex gpt-6.2-astra xhigh long` | `codex gpt-6.2-astra xhigh long` |
-| `discussion` | Talks with you in its own tab | `codex gpt-6.2-astra xhigh long` | `agy gemini-4-carbon-high high long` | `claude claude-opus-5-5 high long` |
-| `research` | Research mode: talks science with you, owns ideas and plan docs | as `discussion` | as `discussion` | `claude claude-opus-5-5 high long` |
+| `coordinator` | Talks with you, plans, dispatches, accepts | `claude claude-opus-5-5 high long` | `agy gemini-4-carbon-high high long` | `claude claude-opus-5-5 high long` |
+| `coordinator-alt` | Takes over when tokens run low | `claude claude-sonnet-5-5 high long` | `codex gpt-6.3-astra high long` | `agy gemini-4-carbon-high high long` |
+| `advisor` | Reviews and proposes, citing evidence | `claude claude-sonnet-5-5 high short` | `agy gemini-4-neon-high high short` | `agy gemini-4-neon-high high short` |
+| `worker-heavy` | Cross-module, unclear or critical work | `claude claude-opus-5-5 high long` | `codex gpt-6.3-astra high long` | `codex gpt-6.3-astra high long` |
+| `worker-light` | Specified (incl. frozen design), mechanical or batch work | `claude claude-sonnet-5-5 high long` | `codex gpt-6.3-astra high long` | `codex gpt-6.3-astra high long` |
+| `worker-text` | Docs, translation and other non-coding text | `claude claude-sonnet-5-5 high long` | `agy gemini-4-neon-high high long` | `agy gemini-4-neon-high high long` |
+| `auditor` | Fresh-session Red-tier checks only | `claude claude-sonnet-5-5 high long` | `codex gpt-6.3-astra high long` | `codex gpt-6.3-astra high long` |
+| `discussion` | Talks with you in its own tab | `claude claude-sonnet-5-5 high long` | `agy gemini-4-neon-high high long` | `agy gemini-4-neon-high high long` |
+| `research` | Opt-in (large ops-heavy projects): science & plan docs | `claude claude-opus-5-5 high long` | `agy gemini-4-carbon-high high long` | `claude claude-opus-5-5 high long` |
 
 <p align="center"><img src="guide/seats.en.svg" alt="Detailed seat diagram of agent-co-work: You, Coordinator (with handover), Advisor, Workers (heavy, light, text), Auditor, and the on-demand discussion side seat" width="100%"></p>
 
@@ -118,9 +118,9 @@ Any seat can run any supported CLI (`claude`, `codex`, or `agy`); single-CLI set
 Three ways to work; switch by telling the coordinator.
 
 - **Normal:** talk to the coordinator, which plans, dispatches and reports (the workflow above).
-- **Research:** for research projects. Ask the coordinator to start research mode: it creates the research seat, gives you its tab name and stays in the background. Talk science with the research seat there; it owns `ideas` and plan docs, reads evidence directly, and tells the coordinator with `cw report` at three events (a new plan Decisions line, a `ready-for-brief` plan, a final readout). Plan Decisions hold science and design only; you give Plan/Brief approvals to the research seat, and the coordinator records them (and sends every decision it needs from you, failures and budget included, through the research seat, which relays it faithfully in your language and returns your answer verbatim; the coordinator writes to you directly only when none is live). Both seats can hand over: a new coordinator tells the live research seat, which re-sends any undelivered reports, and a research seat nearing its context limit hands over to a successor research seat, which greets you in a new tab. In research mode the coordinator seat gets a lighter profile from its next handover (you choose Neon, offered only when agy is installed, or Sonnet), and ending the mode restores it. Ordinary projects need only the coordinator. See [skill cowork-research](skills/cowork-research/SKILL.md).
+- **Research (opt-in):** only for large, multi-week, ops-heavy research projects (ordinary projects use the single-coordinator default). Ask the coordinator to start research mode: it opens the research tab and stays in the background while you talk science there. The research seat owns `ideas` and plan docs, reads evidence directly, notifies the coordinator via 1-line `cw report` on new Decisions, `ready-for-brief`, or final readout, and acts as single entry for approvals and relays; both seats hand over independently. The coordinator switches to a lighter profile from its next handover (Neon, Codex, or Sonnet, from installed CLIs) and restores it when the mode ends. See [skill cowork-research](skills/cowork-research/SKILL.md).
 - **Away:** run an approved task queue while you are away ([skill cowork-away](skills/cowork-away/SKILL.md)). Start it from either mode; in Research mode the research seat passes your request and your quoted **go** to the coordinator.
-  - **Before:** Give a rough time window and answer every question up front. The coordinator prepares the queue with full Briefs, pre-answers, actions authorized by name, and limits; your single **go** approves the plan and every Brief in it.
+  - **Before:** Give a rough time window and answer every question up front. The coordinator prepares the queue with full Briefs, pre-answers, actions authorized by name, and hard limits (including max seats & worktrees); your single **go** approves the plan and every Brief in it.
   - **During:** The normal task loop runs (dispatch, review, audits, Wrap-ups), with your approvals coming from the approved plan, not live prompts. No questions to you: pre-answers are applied and logged; an unforeseen hard question or unauthorized risky action parks only that task while independent tasks continue. Scheduled checks keep running; at the expected return time the current step finishes and nothing new starts.
   - **Return:** One structured summary (**Done**, **Decided for you**, **Current phase**, **Still pending**) plus any remaining decisions.
 
@@ -134,7 +134,7 @@ Installing agent-co-work adds collaboration records, outputs, and optional plan 
 <project>/
 ├── AGENTS.md                            # project rules + marked cowork block
 ├── docs/                                # tracked guides, designs, accepted conclusions
-│   ├── plans/<project>/                 # numbered plans and long Briefs (README index)
+│   ├── plans/<project>/                 # numbered plans (<=25-line Head), Briefs (static README)
 │   └── archive/                         # dated rollups of superseded prose
 ├── cowork/                              # ignored local coordination state
 │   ├── cw, cwlib/, kit-version          # CLI, modules and templates, installed kit commit

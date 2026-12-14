@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 326" width="960" height="326" role="img" aria-labelledby="title desc">
   <title id="title">How away mode runs</title>
-  <desc id="desc">Three-stage away mode workflow diagram (Before, During, Return) split into You on top and Agents below. Before: you answer questions and say go while agents prepare the window, queue, pre-answers, and limits. During: muted You half with no questions to you while agents run the queue, log decided or parked items, and keep checks running. Return: you read the summary and decide while agents present Done, Decided, Current, and Pending. A bottom band states that an unforeseen hard question or unauthorized risky action parks only that task while others continue.</desc>
+  <desc id="desc">Three-stage away mode workflow diagram (Before, During, Return) split into You on top and Agents below. Before: you answer questions and say go while agents prepare the window, queue, pre-answers, and seat limits. During: muted You half with no questions to you while agents run within limits, log decided or parked items, and wait silently when clear. Return: you read the summary and decide while agents present Done, Decided, Current, and Pending. A bottom band states that an unforeseen hard question or unauthorized risky action parks only that task while others continue.</desc>
   <style>
     :root {
       --bg: #f6f7f9;
@@ -98,7 +98,7 @@
   <text x="160" y="136" class="dec-sub">approves plan &amp; every Brief</text>
   <text x="288" y="173" class="role-tag">Agents</text>
   <text x="160" y="201" class="ag-title">Prepare away plan</text>
-  <text x="160" y="222" class="ag-sub">window · queue · pre-answers · limits</text>
+  <text x="160" y="222" class="ag-sub">window · queue · pre-answers · seat limits</text>
 
   <!-- Card 2: During (x=338..622, cx=480) - You half muted -->
   <g clip-path="url(#a2)">
@@ -113,7 +113,7 @@
   <text x="480" y="116" class="muted-title">No questions to you</text>
   <text x="480" y="136" class="muted-sub">runs until expected return</text>
   <text x="608" y="173" class="role-tag">Agents</text>
-  <text x="480" y="201" class="ag-title">Run the queue &amp; keep checks</text>
+  <text x="480" y="201" class="ag-title">Run within limits; silent when clear</text>
   <text x="480" y="222" class="ag-sub">apply pre-answers · log decided / parked</text>
 
   <!-- Card 3: Return (x=658..942, cx=800) -->

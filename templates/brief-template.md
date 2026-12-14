@@ -1,6 +1,6 @@
 # Plan NNN: <title>, brief
 
-Role: `<seat>`. Task file: `cowork/projects/<project>/<yyyymmdd>/<task>.md`.
+Role: `<seat>`. Task file: `cowork/projects/<project>/<yyyymmdd>/<task>.md`. Plan/subgoal: `<plan-path>#<section>` (1-line pointer; cite instead of copying spec).
 
 ## Goal
 
@@ -20,6 +20,7 @@ Write one action per step. Name phase transitions, who acts and which reports ar
 ## Non-goals and constraints
 
 - Files allowed to change: `<exact paths>`; do not touch `<out-of-scope paths>`.
+- Budget limits: `<time / GPU / tokens / max seats & worktrees; reuse warm worker on this line; no autonomous extra seats or worktrees>`.
 - Actions not allowed: `<e.g. staging/commits, schema or seat edits>`; put disposable scratch and test fixtures in `.tmp/<task>/`.
 
 ## Acceptance checks
@@ -38,7 +39,7 @@ A `worker-light` Brief names every file to touch. A `worker-text` Brief names th
 
 ## Completion summary
 
-Fill `## Wrap-up` in the task record, then run `cowork/cw report "<conclusion>; <evidence path>"`:
+Fill `## Wrap-up` in the task record, then run `cowork/cw report "<conclusion>; <evidence path>"` (1-line conclusion + evidence path only, no prose walls):
 
 - Result: what was carried out and verified.
 - Where: output paths, evidence, and commits.
