@@ -13,6 +13,7 @@ import stat
 import subprocess
 import sys
 import time
+from typing import Callable, NamedTuple
 
 from . import approve, coords, core, herdr, locks, monitor, seats
 from . import records as task_records
@@ -263,12 +264,56 @@ def notice_reset(text, now):
     return reset + dt.timedelta(days=1) if reset <= local - dt.timedelta(hours=6) else reset
 
 
+BLOCKED_BATCH_WINDOW = 3.0
+SPINNER = r'[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]'
+TIME_PART = r'(?:\d+[smh]|\d+:\d{2})\b'
+ELAPSED = rf'{TIME_PART}(?:\s+{TIME_PART})*'
+UI_TIMER = rf'\({ELAPSED}(?:\s+[·•]\s+esc to interrupt)?\)'
+UI_ACTIVITY = re.compile(
+    rf'(?:{SPINNER}|[·•])?\s*(Working|Thinking|Running)(?:…|\.\.\.)?\s+'
+    rf'{UI_TIMER}(?:\s+[·•│]\s+{ELAPSED})?', re.I)
+UI_DECORATION = re.compile(
+    rf'(?:{SPINNER}\s*(?:{UI_TIMER}|{ELAPSED})?\s*|[·•│]\s*{ELAPSED}\s*[·•│]?)?'
+    r'(?:[─━═-]{4,})?')
+
+
+def prompt_line(line):
+    # Only normalize complete UI lines. Even "(1m)" can be part of a quoted filename.
+    activity = UI_ACTIVITY.fullmatch(line)
+    if activity:
+        return activity[1]
+    return '' if UI_DECORATION.fullmatch(line) else line
+
+
+def blocked_fingerprint(status, screen):
+    lines = [line.strip() for line in core.strip_ansi(screen).splitlines() if line.strip()]
+    tail = [prompt_line(line) for line in lines[-25:]]
+    prompt = [status.get('app'), status.get('kind'), status.get('msg'), tail]
+    return hashlib.sha256(json.dumps(prompt, ensure_ascii=False).encode('utf-8')).hexdigest()
+
+
+class BlockedNotice(NamedTuple):
+    tid: str
+    identity: str
+    check: Callable
+    future: asyncio.Future
+
+
+class BlockedEpisode:
+    """Coalesce updates while inspecting, without repeating an attempted permission action."""
+    def __init__(self):
+        self.pending = False
+        self.attempted = set()
+
+
 class WatchEvents:
     def __init__(self, root, notify_only):
         self.root = root
         self.notify_only = notify_only
         self.facts = {}
         self.episodes = {}
+        self.blocked_alerted = {}
+        self.blocked_batches = {}
         self.jobs = set()
         self.record_paths = {}
         self.refresh_after = 0
@@ -282,6 +327,7 @@ class WatchEvents:
         self.resumed = set()
 
     def forget(self, tid):
+        self.blocked_alerted.pop(tid, None)
         self.facts.pop(tid, None)
         self.reported.pop(tid, None)
         self.idle_since.pop(tid, None)
@@ -292,6 +338,8 @@ class WatchEvents:
     def update(self, tid, facts):
         self.facts[tid] = facts
         reason = (facts.get('status') or {}).get('state')
+        if reason in ('idle', 'done', 'finished', 'error') or facts.get('state') == 'finished':
+            self.blocked_alerted.pop(tid, None)
         if facts.get('state') == 'finished':
             reason = 'finished' if facts.get('reason') not in ('killed', 'server_stop') else None
         if reason in ('idle', 'done'):
@@ -305,11 +353,22 @@ class WatchEvents:
         if previous and previous[0] != reason:
             previous[1].cancel()
             del self.episodes[tid]
+        blocked = None
+        if reason == 'blocked':
+            if tid in self.episodes:
+                _, job, blocked = self.episodes[tid]
+                if not job.done():
+                    blocked.pending = True
+                    return
+                del self.episodes[tid]
+            else:
+                blocked = BlockedEpisode()
         if reason == 'idle' and (tid in self.episodes or tid not in self.reported):
             return  # Only a working -> idle transition seen by this watcher starts an idle episode.
         if reason in ('blocked', 'finished', 'error', 'idle') and tid not in self.episodes:
-            job = asyncio.create_task(self.handle(tid, reason, self.reported.pop(tid) if reason == 'idle' else None))
-            self.episodes[tid] = reason, job
+            baseline = self.reported.pop(tid) if reason == 'idle' else None
+            job = asyncio.create_task(self.handle(tid, reason, baseline, blocked))
+            self.episodes[tid] = reason, job, blocked
             self.jobs.add(job)
             job.add_done_callback(self.jobs.discard)
 
@@ -396,10 +455,18 @@ class WatchEvents:
                 return None
         return values, dest, fyi
 
-    async def handle(self, tid, reason, baseline=None):
+    async def handle(self, tid, reason, baseline=None, blocked=None):
+        while True:
+            if blocked:
+                blocked.pending = False
+            await self.inspect_notice(tid, reason, baseline, blocked)
+            if not blocked or not blocked.pending:
+                return
+
+    async def inspect_notice(self, tid, reason, baseline, blocked):
         await asyncio.sleep(2.5 if reason == 'blocked' else (12.0 if reason == 'idle' else 1.5))
         path = None
-        attempted = set()
+        attempted = blocked.attempted if blocked else set()
         while True:
             try:
                 info = self.facts[tid]
@@ -444,9 +511,10 @@ class WatchEvents:
                         return
                 elif live.get('state') != 'live' or status.get('state') not in (('idle', 'done') if reason == 'idle' else (reason,)):
                     return
+                if reason == 'blocked':
+                    screen = await watch_hc('read', tid, '--lines', '0', raw=True)
                 if (reason == 'blocked' and not self.notify_only and status.get('app') == 'antigravity'
                         and status.get('kind') == 'permission'):
-                    screen = await watch_hc('read', tid, '--lines', '0', raw=True)
                     keys = runtime_cw_keys(self.root, screen, status)
                     expected_cwd = task_records.task_cwd(self.root, values)
                     if keys and screen not in attempted:
@@ -487,7 +555,28 @@ class WatchEvents:
                 if reason == 'idle':
                     await self.idle_note(tid, path, dest, latest[2])
                     return
-                desc = {'blocked': 'is blocked on a prompt', 'error': 'reported an error', 'finished': 'exited'}[reason]
+                if reason == 'blocked':
+                    fp = blocked_fingerprint(status, screen)
+                    if self.blocked_alerted.get(tid) == (dest, fp):
+                        return
+
+                    def check(current=None):
+                        fresh = context()
+                        if fresh is None:
+                            return 'drop'
+                        if fresh[:2] != (values, dest):
+                            return 'retry'
+                        if current is not None and (not owns_terminal(values, current) or parent_notified(current)
+                                or current.get('state') != 'live' or (current.get('status') or {}).get('state') != 'blocked'):
+                            return 'drop'
+                        return 'send'
+
+                    entry = BlockedNotice(tid, task_records.task_identity(self.root, path), check,
+                                          asyncio.get_running_loop().create_future())
+                    if await self.enqueue_blocked(dest, entry) == 'retry':
+                        continue
+                    return
+                desc = {'error': 'reported an error', 'finished': 'exited'}[reason]
                 note = f'[cw watch] {tid} ({task_records.task_identity(self.root, path)}) {desc}; hc read {tid} and answer per skill cowork.'
                 await watch_hc('send', dest, note, '--json')
                 print(f'Notified {dest}: {note}', flush=True)
@@ -495,6 +584,86 @@ class WatchEvents:
             except (core.CWError, OSError, ValueError, asyncio.TimeoutError) as exc:
                 print(f'Watcher retry for {tid}: {exc}', flush=True)
                 await asyncio.sleep(3)
+
+    async def enqueue_blocked(self, dest, entry):
+        if dest not in self.blocked_batches:
+            entries = {}
+            job = asyncio.create_task(self.flush_blocked(dest, entries))
+            self.jobs.add(job)
+            job.add_done_callback(self.jobs.discard)
+            self.blocked_batches[dest] = entries, job
+        batch = self.blocked_batches[dest]
+        entries, job = batch
+        entries[entry.tid] = entry
+        try:
+            return await entry.future
+        finally:
+            # A flap can already have registered a replacement for this terminal.
+            if entries.get(entry.tid) is entry:
+                del entries[entry.tid]
+            if not entries:
+                if self.blocked_batches.get(dest) is batch:
+                    del self.blocked_batches[dest]
+                job.cancel()
+
+    async def flush_blocked(self, dest, entries):
+        async def inspect(entry):
+            if entry.future.done():
+                return None
+            action = entry.check()
+            if action != 'send':
+                entry.future.set_result(action)
+                return None
+            # The prompt may have changed during the window without an unblock event.
+            screen = await watch_hc('read', entry.tid, '--lines', '0', raw=True)
+            if entry.future.done():
+                return None
+            live = herdr.terminal(await watch_hc('get', entry.tid, '--json'))
+            return live, blocked_fingerprint(live.get('status') or {}, screen)
+
+        try:
+            await asyncio.sleep(BLOCKED_BATCH_WINDOW)
+            # Claim before I/O. New arrivals get a separate window, even during send.
+            del self.blocked_batches[dest]
+            batch = sorted(entries.values(), key=lambda entry: entry.tid)
+            results = await asyncio.gather(*(inspect(e) for e in batch), return_exceptions=True)
+            survivors = []
+            for entry, result in zip(batch, results):
+                if entry.future.done():
+                    continue
+                if isinstance(result, Exception):
+                    entry.future.set_exception(result)
+                    continue
+                live, fingerprint = result
+                try:
+                    action = entry.check(live)
+                except (core.CWError, OSError, ValueError) as exc:
+                    entry.future.set_exception(exc)
+                    continue
+                if action != 'send' or self.blocked_alerted.get(entry.tid) == (dest, fingerprint):
+                    entry.future.set_result(action)
+                else:
+                    survivors.append((entry, fingerprint))
+            if not survivors:
+                return
+            if len(survivors) == 1:
+                entry, _ = survivors[0]
+                note = (f'[cw watch] {entry.tid} ({entry.identity}) is blocked on a prompt; '
+                        f'hc read {entry.tid} and answer per skill cowork.')
+            else:
+                names = ', '.join(f'{e.tid} ({e.identity})' for e, _ in survivors)
+                note = (f'[cw watch] {len(survivors)} seats blocked on prompts: {names}; '
+                        'hc read each and answer per skill cowork.')
+            await watch_hc('send', dest, note, '--json')
+            for entry, fingerprint in survivors:
+                if not entry.future.done():
+                    self.blocked_alerted[entry.tid] = dest, fingerprint
+                    entry.future.set_result('sent')
+            print(f'Notified {dest}: {note}', flush=True)
+        except (core.CWError, OSError, ValueError, asyncio.TimeoutError) as exc:
+            for entry in entries.values():
+                if not entry.future.done():
+                    entry.future.set_exception(exc)
 
     async def idle_note(self, tid, path, dest, fyi):
         """Carry pending FYIs or flag a turn that ended without a plain report, once per idle episode."""

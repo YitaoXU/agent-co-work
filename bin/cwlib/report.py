@@ -36,11 +36,14 @@ def report_lines(text):
 
 
 def acknowledge(text):
+    pending = records._unresolved_map(text, unread=True)
+    if not pending:
+        return text, []
+    text = records.receipt_append(text, f'REPORT (read): <={max(pending.values())}', 'read')
     receipts = []
-    for destination, payload in sorted(records.unresolved_reports(text, unread=True)):
+    for destination, payload in sorted(pending):
         line = (f'REPORT (read): {payload}' if destination == 'coordinator'
                 else f'REPORT to {destination} (read): {payload} [detail: ""]')
-        text = records.receipt_append(text, line, 'read')
         receipts.append(line)
     return text, receipts
 

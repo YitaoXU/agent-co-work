@@ -399,21 +399,28 @@ def task_terminal(values):
     return match[1] if match else value.split()[0]
 
 
-def unresolved_reports(text, unread=False):
-    unresolved = set()
+def _unresolved_map(text, unread=False):
+    """Map each pending report to its latest receipt number (zero for legacy lines)."""
+    unresolved = {}
     events = []
     for line in (section(text, 'State') + section(text, 'Receipts')).splitlines():
         order = re.search(r' \[receipt: (\d+)\]$', line)
         events.append((int(order[1]) if order else 0, line[:order.start()] if order else line))
     # Legacy State receipts precede numbered events; stable sorting preserves
     # their original order. New failures cannot be cleared by older deliveries.
-    for _, line in sorted(events, key=lambda event: event[0]):
+    for number, line in sorted(events, key=lambda event: event[0]):
         match = re.fullmatch(r'- REPORT(?: to (.+?))? \((undelivered|delivered|read|skipped)\): (.*)', line)
         if not match:
             continue
         destination, outcome, payload = match.groups()
         if outcome == 'skipped':
             continue
+        if outcome == 'read' and destination is None:
+            cut = re.fullmatch(r'<=(\d+)', payload)
+            if cut:
+                limit = min(int(cut[1]), number)
+                unresolved = {key: n for key, n in unresolved.items() if n > limit}
+                continue
         if destination:
             destination = re.sub(r' \([^()]+\)$', '', destination)
             # New receipts delimit even empty details with a JSON string, so
@@ -424,10 +431,14 @@ def unresolved_reports(text, unread=False):
         # A carried-FYI cut marker belongs to the delivery, not the report key.
         key = (destination or 'coordinator', re.sub(r' \[fyi<=\d+\]$', '', payload))
         if outcome == 'undelivered' or (unread and outcome == 'delivered'):
-            unresolved.add(key)
+            unresolved[key] = number
         else:
-            unresolved.discard(key)
+            unresolved.pop(key, None)
     return unresolved
+
+
+def unresolved_reports(text, unread=False):
+    return set(_unresolved_map(text, unread))
 
 
 def pending_fyi(text):

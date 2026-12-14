@@ -1,4 +1,5 @@
 """Resumed terminals, cross-file commit points and ownership races."""
+import json
 import os
 import subprocess
 import sys
@@ -31,9 +32,11 @@ class RebindTests(unittest.TestCase):
         self.addr.write_text('* t1 old\nalpha t9 other\nbeta t1 old\n')
         text = records.edit_header(self.source.read_text(), dict(terminal='old name (t1)', status='blocked'))
         self.source.write_text(records.receipt_append(text, 'REPORT (fyi): earlier; path', 'fyi'))
-        args = cli.parser().parse_args(['monitor', 'add', str(self.source), '--target', 't1', '--every', '1m'])
-        with mock.patch('builtins.print'):
-            monitor.add(self.root, args)
+        # Schedules from before the worker-only guard must still warn on rebind.
+        schedule = monitor.monitor_path(self.root, self.source)
+        schedule.parent.mkdir(exist_ok=True)
+        schedule.write_text(json.dumps(dict(taskfile=str(self.source.relative_to(self.root)), every=60,
+                                            target='t1', next_due=60, generation='legacy', until=None)))
         before = monitor.entries(self.root)
         result = self.cw('rebind', env=self.fresh, script=self.root / 'cowork/cw')
         self.assertEqual(len(result.stdout.splitlines()), 1)

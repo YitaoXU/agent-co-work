@@ -2314,7 +2314,8 @@ sys.exit(cli.main(entry=entry))
         self.assertEqual(records.unresolved_reports(p.read_text()), {('coordinator', payload)})
         self.assertIn('undelivered report', self.cw('status').stdout)
         self.cw('ack', p)
-        self.assertEqual(p.read_text().count(f'REPORT (read): {payload}'), 2)
+        self.assertEqual([line for line in p.read_text().splitlines() if 'REPORT (read)' in line],
+                         ['- REPORT (read): <=3 [receipt: 4]', '- REPORT (read): <=6 [receipt: 7]'])
         self.assertEqual(records.unresolved_reports(p.read_text()), set())
 
     def test_ack_direct_destinations_preserve_payloads(self):
@@ -2334,6 +2335,7 @@ sys.exit(cli.main(entry=entry))
         result = self.cw('ack', sender, live=True, env={'COWORK_TASK': str(coordinator)})
         self.assertIn(f'REPORT (read): {payload}', result.stdout)
         self.assertIn(f'REPORT to peer (read): {payload} [detail: ""]', result.stdout)
+        self.assertEqual(records.section(sender.read_text(), 'Receipts').strip(), '- REPORT (read): <=2 [receipt: 3]')
         self.assertTrue(records.section(sender.read_text(), 'State').startswith(before + '\n'))
         self.assertEqual(records.unresolved_reports(sender.read_text()), set())
         self.assertNotIn('undelivered report', self.cw('status').stdout)
@@ -2341,6 +2343,41 @@ sys.exit(cli.main(entry=entry))
         self.configure()
         self.cw('report', '--to', 'peer', payload, live=True, env={'COWORK_TASK': str(sender)})
         self.assertEqual(records.unresolved_reports(sender.read_text()), set())
+        self.assertEqual(records.unresolved_reports(sender.read_text(), unread=True),
+                         {('peer', payload), ('coordinator', payload)})
+
+    def test_ack_legacy_unnumbered_and_mixed_receipts_preserve_fyi(self):
+        self.install()
+        path = self.new(kind='step')
+        text = path.read_text()
+        for line in ('REPORT (delivered): done; a', 'REPORT (read): done; a',
+                     'REPORT to peer (undelivered): old; b [detail: "failed"]',
+                     'REPORT to peer (read): old; b [detail: ""]', 'REPORT (undelivered): pending; c'):
+            text = records.state_append(text, line)
+        path.write_text(text)
+        self.assertEqual(self.cw('ack', path).stdout, 'REPORT (read): pending; c\n')
+        text = path.read_text()
+        self.assertIn('- REPORT (read): <=0 [receipt: 1]', records.plain_reports(text))
+        self.assertFalse(records.unresolved_reports(text, unread=True))
+        text = records.receipt_append(text, 'REPORT (delivered): done; a', 'delivered')
+        text = records.receipt_append(text, 'REPORT (read): done; a', 'read')
+        text = records.receipt_append(text, 'REPORT (undelivered): pending; c', 'undelivered')
+        text = records.receipt_append(text, 'REPORT (fyi): progress; d', 'fyi')
+        path.write_text(text)
+        self.assertEqual(self.cw('ack', path).stdout, 'REPORT (read): pending; c\n')
+        self.assertIn('- REPORT (read): <=4 [receipt: 6]', path.read_text())
+        self.assertEqual(records.pending_fyi(path.read_text()), [(5, 'progress; d')])
+        self.assertEqual(self.cw('ack', path).stdout, 'nothing pending\n')
+
+    def test_read_watermark_clamps_and_only_clears_through_cut(self):
+        text = records.new_text('work', 'step', '-', 'worker-heavy')
+        for payload in ('old; a', 'repeat; b', 'repeat; b'):
+            text = records.receipt_append(text, f'REPORT (undelivered): {payload}', 'undelivered')
+        text = records.receipt_append(text, 'REPORT (read): <=2', 'read')
+        self.assertEqual(records.unresolved_reports(text), {('coordinator', 'repeat; b')})
+        text = records.receipt_append(text, 'REPORT (read): <=999', 'read')
+        text = records.receipt_append(text, 'REPORT (undelivered): repeat; b', 'undelivered')
+        self.assertEqual(records._unresolved_map(text), {('coordinator', 'repeat; b'): 6})
 
     def test_ack_says_nothing_pending_and_is_read_only(self):
         self.install()

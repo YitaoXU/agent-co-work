@@ -61,7 +61,7 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
         snap = dict(seq=self.seq, terminals=[self.live])
         self.watcher.receive(dict(method=method, params=snap) if method else snap)
 
-    async def tick(self, rounds=8):
+    async def tick(self, rounds=20):
         # Yield to queued handlers, including the simulated settle/retry timers.
         for _ in range(rounds):
             await self.real_sleep(0)
@@ -104,12 +104,208 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
             self.event('status', status=self.status)
             self.snapshot()
             await self.tick()
-        self.assertEqual(len(self.verbs('get')), 1)
+        self.assertEqual(len(self.verbs('get')), 3)  # One coalesced reinspection of the blocked snapshot.
         self.event('status', status=dict(state='working'))
         self.event('status', status=self.status)
         await self.tick()
+        self.assertEqual(len(self.verbs('send')), 1)
+        self.screen += '\nNew prompt'
+        self.event('status', status=None)
+        self.event('status', status=self.status)
+        await self.tick()
         self.assertEqual(len(self.verbs('send')), 2)
-        self.assertFalse(self.verbs('keys') or self.verbs('read'))
+        self.assertEqual(self.verbs('read'), [('read', 't8', '--lines', '0')] * 6)
+        self.assertFalse(self.verbs('keys'))
+
+    async def test_continuous_blocked_reconciles_handover_status_and_screen(self):
+        self.live['status'] = dict(state='blocked', app='codex', kind='permission', msg='A')
+        self.screen = 'First prompt'
+        self.snapshot()
+        await self.tick()
+        self.assertTrue(self.watcher.episodes['t8'][1].done())
+        self.address.write_text('* t2 successor\n')
+        self.snapshot('missed')
+        await self.tick()
+        self.assertEqual([s[1] for s in self.verbs('send')], ['t1', 't2'])
+        self.live['status'] = dict(self.live['status'], msg='B')
+        self.event('status', status=self.live['status'])
+        await self.tick()
+        self.assertEqual(len(self.verbs('send')), 3)
+        self.screen = 'Second prompt'
+        self.event('status', status=self.live['status'])
+        await self.tick()
+        self.snapshot('missed')
+        await self.tick()
+        self.assertEqual([s[1] for s in self.verbs('send')], ['t1', 't2', 't2', 't2'])
+        self.assertFalse(self.verbs('keys'))
+
+    async def test_batch_caches_current_prompt_and_coalesces_blocked_events(self):
+        self.live['status'] = dict(state='blocked', app='codex', msg='A')
+        self.screen = 'A'
+        self.snapshot()
+        await self.tick(2)
+        self.assertIn('t1', self.watcher.blocked_batches)
+        job = self.watcher.episodes['t8'][1]
+        self.live['status'] = dict(self.live['status'], msg='B')
+        self.screen = 'B'
+        for _ in range(10):
+            self.event('status', status=self.live['status'])
+            self.assertIs(self.watcher.episodes['t8'][1], job)
+        await self.tick()
+        self.assertEqual(self.watcher.blocked_alerted['t8'], ('t1', watch.blocked_fingerprint(self.live['status'], 'B')))
+        self.event('status', status=None)
+        self.snapshot()
+        await self.tick()
+        self.assertEqual(len(self.verbs('send')), 1)
+        # Even without a status event, a changed screen must be read again at flush.
+        self.screen = 'C'
+        self.snapshot()
+        await self.tick(2)
+        self.screen = 'D'
+        await self.tick()
+        self.assertEqual(self.watcher.blocked_alerted['t8'], ('t1', watch.blocked_fingerprint(self.live['status'], 'D')))
+        self.snapshot()
+        await self.tick()
+        self.assertEqual(len(self.verbs('send')), 2)
+
+    async def test_continuous_blocked_update_during_send_is_not_lost(self):
+        self.live['status'] = dict(state='blocked', app='codex', msg='Approve?')
+        self.screen = 'A'
+        async def change_during_send():
+            if len(self.verbs('send')) == 1:
+                self.screen = 'B'
+                self.event('status', status=self.live['status'])
+        self.send = change_during_send
+        self.snapshot()
+        await self.tick()
+        self.assertEqual(len(self.verbs('send')), 2)
+        self.assertEqual(self.watcher.blocked_alerted['t8'], ('t1', watch.blocked_fingerprint(self.live['status'], 'B')))
+
+    async def test_duration_arguments_are_evidence_but_elapsed_ui_is_not(self):
+        self.live['status'] = dict(state='blocked', app='codex', kind='permission', msg='Approve?')
+        for count, duration in enumerate(('1m', '10m', '1h', '1:00', '2:00'), 1):
+            command = f'Run command?\ncowork/cw monitor add work.md --every {duration}'
+            self.screen = command + '\n⠋ 2m 3s ━━━━━\nWorking (2m 3s · esc to interrupt) · 2:03'
+            self.event('status', status=dict(state='working'))
+            self.snapshot()
+            await self.tick()
+            self.assertEqual(len(self.verbs('send')), count)
+            self.screen = command + '\n⠧ 4m 4s ───────\nWorking (4m 4s · esc to interrupt) · 4:04'
+            self.snapshot('missed')
+            await self.tick()
+            self.assertEqual(len(self.verbs('send')), count)
+
+    def test_timer_normalization_requires_a_complete_ui_line(self):
+        for pattern in ('⠋ ({})', '• Working ({} · esc to interrupt)', '⠧ Thinking… ({})',
+                        'Running ({})', '│ {} │'):
+            with self.subTest(pattern=pattern):
+                self.assertEqual(watch.prompt_line(pattern.format('1m')), watch.prompt_line(pattern.format('10m')))
+                quoted = "echo '" + pattern.format('1m') + "'"
+                self.assertEqual(watch.prompt_line(quoted), quoted)
+
+    async def test_quoted_path_durations_survive_elapsed_ui_normalization(self):
+        self.watcher.notify_only = True
+        self.live['status'] = dict(state='blocked', app='codex', kind='permission', msg='Approve?')
+        for command, expected in (("cat 'logs/run({}).txt'", 3),
+                                  ("cowork/cw report 'completed; output/run({}).md'", 3),
+                                  ("cat 'logs/run(1m).txt'", 1)):
+            with self.subTest(command=command):
+                self.watcher.forget('t8')
+                self.requests.clear()
+                for n, duration in enumerate(('1m', '10m', '1h'), 1):
+                    self.screen = (f'Run command?\n{command.format(duration)}\n'
+                                   f'Working ({n}m 2s · esc to interrupt)')
+                    self.event('status', status=dict(state='working'))
+                    self.snapshot()
+                    await self.tick()
+                self.assertEqual(len(self.verbs('send')), expected)
+                self.assertFalse(self.verbs('keys'))
+
+    async def test_blocked_redraw_dedup_rearms_for_new_status_destination_and_turn(self):
+        self.live['status'] = dict(state='blocked', app='codex', kind='permission', msg='Approve?')
+        self.screen = 'old\n' + 'context\n' * 23 + '\x1b[31m⠋ 2m 4s 2:04 ─────\x1b[0m\nRun job?'
+        self.snapshot()
+        await self.tick()
+        self.screen = 'other\n' + 'context\n\n' * 23 + '⠙ 3m 3:00 ━━━━━━━\nRun job?'
+        for flap in (None, dict(state='working')):
+            self.event('status', status=flap)
+            self.snapshot()
+            await self.tick()
+        self.assertEqual(len(self.verbs('send')), 1)
+        self.live['status']['msg'] = 'Grant access?'
+        self.event('status', status=None)
+        self.snapshot()
+        await self.tick()
+        self.address.write_text('* t2 successor\n')
+        self.event('status', status=None)
+        self.snapshot()
+        await self.tick()
+        self.assertEqual([s[1] for s in self.verbs('send')], ['t1', 't1', 't2'])
+        for end in ('idle', 'done', 'error', 'finished', 'removed'):
+            if end in ('finished', 'removed'):
+                self.event(end)
+            else:
+                self.event('status', status=dict(state=end))
+            self.assertNotIn('t8', self.watcher.blocked_alerted)
+            self.snapshot()
+            await self.tick()
+            self.assertIn('t8', self.watcher.blocked_alerted)
+        self.assertEqual(len(self.verbs('send')), 8)
+        self.assertFalse(self.verbs('keys'))
+
+    async def blocked_pair(self):
+        self.watcher.notify_only = True
+        other = self.path.with_name('other.md')
+        body = records.new_text('other', 'task', '-', 'worker-heavy')
+        other.write_text(records.edit_header(body, dict(terminal='other (t9)', status='running')))
+        pair = {'t9': dict(self.live, address='t9', name='other'), 't8': self.live}
+        async def call(verb, tid, *args, **kwargs):
+            result = await self.call(verb, tid, *args, **kwargs)
+            return dict(pair[tid]) if verb == 'get' else result
+        watch.watch_hc.side_effect = call
+        self.watcher.receive(dict(seq=self.seq, terminals=list(pair.values())))
+        await self.tick(2)
+        self.assertIn('t1', self.watcher.blocked_batches)
+        return pair
+
+    async def test_blocked_batch_sorted_and_recorded_only_after_success(self):
+        await self.blocked_pair()
+        async def fail_once():
+            self.assertFalse(self.watcher.blocked_alerted)
+            if len(self.verbs('send')) == 1:
+                raise asyncio.TimeoutError
+        self.send = fail_once
+        await self.tick()
+        note = (f'[cw watch] 2 seats blocked on prompts: t8 ({self.identity}), t9 ({test_cw.DAY}/other); '
+                'hc read each and answer per skill cowork.')
+        self.assertEqual(self.verbs('send'), [('send', 't1', note, '--json')] * 2)
+        self.assertEqual(set(self.watcher.blocked_alerted), {'t8', 't9'})
+        self.assertFalse(self.watcher.blocked_batches)
+
+    async def test_partial_unblock_preserves_single_message(self):
+        await self.blocked_pair()
+        self.event('status', status=dict(state='working'))
+        await self.tick()
+        note = (f'[cw watch] t9 ({test_cw.DAY}/other) is blocked on a prompt; '
+                'hc read t9 and answer per skill cowork.')
+        self.assertEqual(self.verbs('send'), [('send', 't1', note, '--json')])
+        self.assertEqual(set(self.watcher.blocked_alerted), {'t9'})
+
+    async def test_batch_rechecks_live_status_and_ownership_without_events(self):
+        pair = await self.blocked_pair()
+        pair['t9']['status'] = dict(state='working')
+        self.change(seat='discussion')
+        await self.tick()
+        self.assertFalse(self.verbs('send') or self.watcher.blocked_alerted)
+        self.assertEqual([r[1] for r in self.verbs('get')].count('t9'), 2)
+
+    async def test_mid_batch_handover_reroutes(self):
+        await self.blocked_pair()
+        self.address.write_text('* t2 successor\n')
+        await self.tick()
+        self.assertEqual([s[1] for s in self.verbs('send')], ['t2'])
+        self.assertIn('2 seats blocked', self.verbs('send')[0][2])
+        self.assertEqual(self.delays.count(3.0), 2)
 
     async def test_transient_and_startup_window(self):
         self.snapshot()
@@ -210,7 +406,7 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
                 self.snapshot()
                 await self.tick()
                 self.assertEqual(self.verbs('keys'), [('keys', 't8', 'down', '--json')])
-                self.assertEqual(len(self.verbs('read')), 2)
+                self.assertEqual(len(self.verbs('read')), 3)  # Includes the batch's prompt refresh.
                 self.assertEqual([c[1] for c in self.verbs('send')], ['t1'])
 
     async def test_selected_option_needs_a_current_blocked_permission_before_enter(self):
@@ -354,7 +550,7 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.verbs('send')), 1)
         self.watcher.receive(dict(seq=self.seq, terminals=[{**self.live, 'address':'t99'}]))
         await self.tick()
-        self.assertEqual(len(self.verbs('get')), 1)
+        self.assertEqual(len(self.verbs('get')), 2)
 
     async def test_no_notify_and_legacy_parent_fallback_for_partial_events(self):
         self.watcher.notify_only = True
@@ -384,14 +580,14 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
         self.watcher.notify_only = True
         self.snapshot()
         await self.tick()
-        self.assertEqual(self.delays, [2.5])
+        self.assertEqual(self.delays, [2.5, 3.0])
         self.live['status'] = dict(state='error')
         self.snapshot()
         await self.tick()
         self.live.update(state='finished', reason='exited', status=None)
         self.snapshot()
         await self.tick()
-        self.assertEqual(self.delays, [2.5, 1.5, 1.5])
+        self.assertEqual(self.delays, [2.5, 3.0, 1.5, 1.5])
         self.requests.clear()
         self.live.update(state='live', status=dict(state='done'))
         for state in ('idle', 'done'):
@@ -475,6 +671,7 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
         self.event('status', status=dict(state='working'))
         await self.tick()
         self.assertTrue(pending.cancelled())
+        self.assertFalse(self.watcher.jobs or self.watcher.blocked_alerted)
         self.assertTrue(all('--force' not in c for c in self.requests))
 
     def turn(self, end='done'):

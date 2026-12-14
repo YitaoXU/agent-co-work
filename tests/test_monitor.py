@@ -48,12 +48,125 @@ class MonitorTests(unittest.IsolatedAsyncioTestCase):
         if verb == 'get':
             if isinstance(self.live, Exception):
                 raise self.live
-            return self.live
+            return {'address': target, **self.live}
         return {}
 
     async def due(self, extra=0):
         data = monitor.read(self.root, self.schedule)
         await monitor.tick(self.root, self.schedule, self.hc, now=data['next_due'] + extra)
+
+    async def assert_inactive(self, label, *options):
+        original, schedule = self.path.read_bytes(), self.schedule.read_bytes()
+        with self.assertRaises(core.CWError):
+            self.add(*options)
+        self.assertEqual(self.path.read_bytes(), original)
+        self.assertFalse(monitor.active(self.root, self.path))
+        self.assertIn('; ' + label + ';', monitor.lines(self.root)[0])
+        await self.due()
+        self.assertEqual(self.schedule.read_bytes(), schedule)
+        self.assertFalse(self.requests)
+        self.assertFalse(self.monitor_log.exists())
+        with self.assertRaisesRegex(core.CWError, 'monitor rm'):
+            monitor.refuse_close(self.root, self.path)
+
+    async def test_worker_only_guard_for_tasks_and_legacy_schedules(self):
+        for seat in (*core.COORDINATOR_SEATS, *core.CHAT_SEATS):
+            self.change(seat=seat)
+            await self.assert_inactive('inactive (disallowed seat)')
+        self.change(seat='worker-heavy')
+        for status in ('wrap-up', 'closed', 'blocked'):
+            self.change(status=status)
+            label = 'paused' if status == 'blocked' else 'stopped'
+            await self.assert_inactive(f'{label} ({status})')
+        self.change(status='running')
+        self.assertTrue(monitor.active(self.root, self.path))
+        await self.due()
+        self.assertEqual(self.requests[-1][:2], ('send', 't8'))
+        for status in ('draft', 'approved'):
+            self.change(status=status, terminal='-')
+            self.add()
+            self.assertTrue(monitor.active(self.root, self.path))
+
+    async def test_reject_coordinator_and_open_chat_header_or_override(self):
+        self.change(terminal='coord (t1)')
+        await self.assert_inactive('inactive (coordinator target)')
+        self.change(terminal='worker (t8)')
+        self.add('--target', 't9')
+        address = self.root / 'cowork/coordinator.addr'
+        address.write_text('* t1 coordinator\nother t9 other\n')
+        await self.assert_inactive('inactive (coordinator target)', '--target', 't9')
+        address.write_text('* t1 coordinator\n')
+        chat = self.path.with_name('chat.md')
+        for seat in core.CHAT_SEATS:
+            body = records.new_text('chat', 'step', '-', seat)
+            chat.write_text(records.edit_header(body, dict(terminal='chat (t9)', status='running')))
+            await self.assert_inactive('inactive (chat target)', '--target', 't9')
+        chat.write_text(records.edit_header(chat.read_text(), dict(status='closed')))
+        self.add('--target', 't9')
+        await self.due()
+        self.assertEqual(self.requests[-1][:2], ('send', 't9'))
+
+    async def test_protected_names_and_identifiers_are_silent_before_inspection(self):
+        chat = self.path.with_name('chat.md')
+        body = records.new_text('chat', 'step', '-', 'discussion')
+        chat.write_text(records.edit_header(body, dict(terminal='open-chat (t9)', status='running')))
+        for terminal in ('coordinator', 'coordinator (t3)', 't1'):
+            self.change(terminal=terminal)
+            await self.assert_inactive('inactive (coordinator target)')
+        for terminal in ('open-chat', 'open-chat (t3)', 't9'):
+            self.change(terminal=terminal)
+            await self.assert_inactive('inactive (chat target)')
+        chat.write_text(records.edit_header(body, dict(terminal='open discussion', status='running')))
+        self.change(terminal='open discussion')
+        await self.assert_inactive('inactive (chat target)')
+        coord = self.path.with_name('coordinator.md')
+        coord.write_text(records.edit_header(coord.read_text(), dict(terminal='old name (t1)', status='running')))
+        self.change(terminal='old name')
+        await self.assert_inactive('inactive (coordinator target)')
+
+    async def test_live_aliases_rechecked_and_safe_name_pinned_to_address(self):
+        chat = self.path.with_name('chat.md')
+        body = records.new_text('chat', 'step', '-', 'research')
+        chat.write_text(records.edit_header(body, dict(terminal='open-chat (t9)', status='running')))
+        for header, address, name in [('alias', 't1', 'alias'), ('alias', 't9', 'alias'),
+                                      ('t8', 't8', 'coordinator'), ('t8', 't8', 'open-chat'),
+                                      ('alias', None, 'alias'), ('alias', 't8', 'other'), ('t8', 't7', 'other')]:
+            with self.subTest(header=header, address=address, name=name):
+                self.change(terminal=header)
+                self.live.update(address=address, name=name)
+                self.add()
+                self.requests.clear()
+                await self.due()
+                self.assertEqual(self.requests, [('get', header, '--json')])
+                self.assertTrue(self.monitor_log.read_text().splitlines()[-1].endswith(' cancelled'))
+        self.change(terminal='safe worker')
+        self.live.update(address='t8', name='safe worker')
+        self.requests.clear()
+        await self.due()
+        self.assertEqual([r[:2] for r in self.requests], [('get', 'safe worker'), ('send', 't8')])
+
+    async def test_ineligible_during_inspection_cancels_before_send(self):
+        async def changed(verb, target, *args):
+            result = await self.hc(verb, target, *args)
+            (self.root / 'cowork/coordinator.addr').write_text('* t8 successor\n')
+            return result
+        self.live = dict(state='finished')
+        await monitor.tick(self.root, self.schedule, changed, now=monitor.read(self.root, self.schedule)['next_due'])
+        self.assertEqual([r[0] for r in self.requests], ['get'])
+        self.assertIn('cancelled', self.monitor_log.read_text())
+        self.assertIsNone(monitor.read(self.root, self.schedule)['alerted'])
+
+    async def test_paused_monitor_does_not_suppress_idle_lock_alert(self):
+        self.change(status='blocked')
+        watcher = watch.WatchEvents(self.root, True)
+        watcher.idle_since['t8'] = time.monotonic() - 601
+        folder = self.root / 'cowork/locks'
+        folder.mkdir(exist_ok=True)
+        (folder / 'gpu').write_text(f'{test_cw.DAY}/work\t2026-12-10T00:00:00+00:00\t-\t-\n')
+        with mock.patch.object(watch, 'watch_hc', self.hc):
+            await watcher.check_locks()
+        self.assertEqual(self.requests[0][:2], ('send', 't1'))
+        self.assertIn('lock gpu held by', self.requests[0][2])
 
     async def test_wall_clock_coalesces_and_persists_across_restart(self):
         data = monitor.read(self.root, self.schedule)
@@ -375,7 +488,7 @@ cmd = args[0]""")
         self.assertTrue(records.unresolved_reports(current, unread=True))
         self.cw('ack', self.path)
         self.assertFalse(records.unresolved_reports(self.path.read_text(), unread=True))
-        self.assertIn('REPORT (read): concurrent result; evidence', self.path.read_text())
+        self.assertIn('- REPORT (read): <=1 [receipt: 2]', self.path.read_text())
 
     def repeat_during_close(self, command):
         payload = 'same result; evidence'
@@ -508,7 +621,7 @@ if sys.argv[1] == 'events':
     print(json.dumps(dict(seq=1, terminals=[])), flush=True)
     time.sleep(30)
 elif sys.argv[1] == 'get':
-    print(json.dumps(dict(state='live', status=dict(state='idle'))))
+    print(json.dumps(dict(state='live', address=sys.argv[2], status=dict(state='idle'))))
 else:
     print('{}')
 ''')

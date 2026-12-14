@@ -83,6 +83,48 @@ def duration(value):
     return seconds
 
 
+def terminal_binding(values):
+    """Return the lookup key and name without splitting a name-only header on spaces."""
+    header = values.get('terminal') or '-'
+    named = re.fullmatch(rf'(.+) \(({core.TID_RE})\)', header)
+    return (named[2], named[1]) if named else (header, header)
+
+
+def ineligible_reason(root, task, values, data_target=None, live=None):
+    """Check both the owning seat and the current destination, including pinned overrides."""
+    if values.get('seat') in (*core.COORDINATOR_SEATS, *core.CHAT_SEATS):
+        return 'disallowed seat'
+    if values['status'] in ('wrap-up', 'closed', 'blocked'):
+        return f'status={values["status"]}'
+    key, name = terminal_binding(values)
+    target = data_target or key
+    if target == '-':
+        return None
+    aliases = {target, name} if target == key else {target}
+    if live:
+        address = live.get('address')
+        if live.get('state') == 'live':
+            if not isinstance(address, str) or not re.fullmatch(core.TID_RE, address):
+                return 'unverified target'
+            if target != address and (data_target or key != name or target != live.get('name')):
+                return 'unverified target'
+        aliases.update((address, live.get('name')))
+    aliases.difference_update((None, '', '-'))
+    if any(aliases.intersection(row) for row in coords.coordinator_rows(root).values()):
+        return 'coordinator target'
+    for path in records.task_paths(root):
+        if path == task:
+            continue
+        _, _, other = records.load_task(root, path)
+        if other['status'] == 'closed' or not aliases.intersection(terminal_binding(other)):
+            continue
+        if other.get('seat') in core.COORDINATOR_SEATS:
+            return 'coordinator target'
+        if other.get('seat') in core.CHAT_SEATS:
+            return 'chat target'
+    return None
+
+
 def add(root, args):
     every = duration(args.every)
     now = time.time()
@@ -101,8 +143,11 @@ def add(root, args):
         raise core.CWError('--target needs a terminal ID, for example t8.')
     with task_lock(root, args.taskfile), core.directory_lock(root / 'cowork'):
         task, text, values = records.load_task(root, args.taskfile)
-        if values['status'] == 'closed':
-            raise core.CWError('Cannot add a monitor to a closed task.')
+        reason = ineligible_reason(root, task, values, args.target)
+        if reason:
+            if reason == 'status=closed':
+                raise core.CWError('Cannot add a monitor to a closed task.')
+            raise core.CWError(f'Cannot add monitor ({reason}). Choose a draft, approved or running worker and worker target.')
         path = monitor_path(root, task)
         if path.is_symlink():
             raise core.CWError(f'Monitor must not be a symlink: {path}')
@@ -132,15 +177,18 @@ def remove(root, taskfile):
 
 
 def active(root, task):
-    """True while a readable, unexpired monitor is installed for the task."""
+    """Only a schedule that can still fire suppresses idle notifications."""
     try:
         path = monitor_path(root, task)
         if not path.exists():
             return False
-        until = read(root, path).get('until')
+        data = read(root, path)
+        if data.get('until') is not None and time.time() >= data['until']:
+            return False
+        task, _, values = records.load_task(root, task)
+        return ineligible_reason(root, task, values, data.get('target')) is None
     except (core.CWError, OSError, ValueError, KeyError):
         return False
-    return until is None or time.time() < until
 
 
 def refuse_close(root, task):
@@ -153,11 +201,20 @@ def lines(root):
     result = []
     for path, data in entries(root):
         try:
-            _, _, values = records.load_task(root, data['taskfile'])
-            target = data.get('target') or records.task_terminal(values)
+            task, _, values = records.load_task(root, data['taskfile'])
+            target = data.get('target') or terminal_binding(values)[0]
+            reason = ineligible_reason(root, task, values, data.get('target'))
         except (core.CWError, OSError, ValueError):
             target = data.get('target') or 'missing record'
-        state = 'expired' if data['until'] is not None and time.time() >= data['until'] else 'active'
+            reason = 'unreadable record or routing'
+        if data['until'] is not None and time.time() >= data['until']:
+            state = 'expired'
+        elif reason == 'status=blocked':
+            state = 'paused (blocked)'
+        elif reason in ('status=wrap-up', 'status=closed'):
+            state = f'stopped ({values["status"]})'
+        else:
+            state = f'inactive ({reason})' if reason else 'active'
         result.append(f'{records.task_identity(root, data["taskfile"])}: every {data["every"]}s; target {target}'
                       f' ({"override" if data.get("target") else "header"}); {state}; next {timestamp(data["next_due"])};'
                       f' until {timestamp(data["until"]) if data["until"] is not None else "-"}; {path.relative_to(root)}')
@@ -197,11 +254,13 @@ async def tick(root, path, hc, now=None):
         data = read(root, path)
         if now < data['next_due'] or (data['until'] is not None and now >= data['until']):
             return
+        task, _, values = records.load_task(root, data['taskfile'])
+        if ineligible_reason(root, task, values, data.get('target')):
+            return
         data['next_due'] = now + data['every']
         core.write(root, path, json.dumps(data, indent=2) + '\n')
-    task, _, values = records.load_task(root, data['taskfile'])
     log = core.inside(root, records.default_outputs(root, task, values)) / 'monitor.log'
-    target = data.get('target') or records.task_terminal(values)
+    target = data.get('target') or terminal_binding(values)[0]
     outcome = 'skipped'
     cancelled = False
     alerted = data.get('alerted')
@@ -215,8 +274,8 @@ async def tick(root, path, hc, now=None):
         # Removal/replacement, expiry, closure and a header change during inspection
         # cancel this check. Never write back an old generation after rm/add.
         _, _, fresh = records.load_task(root, task)
-        if (not current(root, path, data) or fresh['status'] == 'closed'
-                or (not data.get('target') and records.task_terminal(fresh) != target)
+        if (not current(root, path, data) or ineligible_reason(root, task, fresh, data.get('target'), info)
+                or (not data.get('target') and terminal_binding(fresh)[0] != target)
                 or (data['until'] is not None and time.time() >= data['until'])):
             outcome = 'cancelled'
         elif info.get('state') in ('finished', 'not_found'):
@@ -234,7 +293,8 @@ async def tick(root, path, hc, now=None):
             alerted = None
             state = (info.get('status') or {}).get('state', 'unknown')
             if state in ('idle', 'done'):
-                await hc('send', target, f"[cw monitor] scheduled check: {records.task_identity(root, task)}; "
+                # Pin delivery to the inspected ID even when the header was a name.
+                await hc('send', info['address'], f"[cw monitor] scheduled check: {records.task_identity(root, task)}; "
                          "read the job's log, do not poll in-session", '--json')
                 outcome = 'sent'
             else:
@@ -252,7 +312,7 @@ async def tick(root, path, hc, now=None):
         log.parent.mkdir(parents=True, exist_ok=True)
         with log.open('a', encoding='utf-8') as stream:
             stream.write(f'{timestamp(now)} target={target} {outcome}\n')
-        if not cancelled:
+        if not cancelled and outcome != 'cancelled' and alerted != data.get('alerted'):
             async with timer_lock(root):
                 if current(root, path, data):
                     data['alerted'] = alerted
