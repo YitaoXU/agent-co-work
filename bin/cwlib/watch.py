@@ -75,8 +75,17 @@ def watch_lock_info(path):
         return held, data if isinstance(data, dict) else {}
 
 
-MONITOR_RESTART_WARNING = ("! watcher lacks monitor timers; run 'cowork/cw watch stop' "
-                           "then 'cowork/cw watch start'")
+def restart_warning(info):
+    missing = [label for key, label in (('monitor_timers', 'monitor timers'),
+                                       ('compact_read_receipts', 'compact read receipts'))
+               if not info.get(key)]
+    if not missing:
+        return ''
+    mode = ' --notify-only' if '--notify-only' in (info.get('argv') or []) else ''
+    warning = f"! watcher lacks {' and '.join(missing)}"
+    if not info.get('managed'):
+        return f'{warning}; interrupt the foreground watcher and restart it manually in its previous mode{mode}'
+    return f"{warning}; run 'cowork/cw watch stop' then 'cowork/cw watch start{mode}'"
 
 
 def startup_marker(root, name):
@@ -124,8 +133,8 @@ def manage_watch(root, action, notify_only=False, caller_info=None):
             return
         if held:
             print(f'Watcher already running: {info.get("name", "starting")} ({info.get("tid", "-")})')
-            if not info.get("monitor_timers"):
-                print(MONITOR_RESTART_WARNING)
+            if warning := restart_warning(info):
+                print(warning)
             return
         caller = os.environ.get('HC_TERMINAL_ID')
         if not caller:
@@ -774,7 +783,8 @@ async def watch_foreground(root, notify_only):
         current = herdr.terminal(herdr.hc('get', tid, '--json')) if tid else {}
         labels = current.get('labels') or {}
         argv = current.get('argv')
-        info = dict(tid=tid, pid=os.getpid(), monitor_timers=True, name=current.get('name') or 'foreground',
+        info = dict(tid=tid, pid=os.getpid(), monitor_timers=True, compact_read_receipts=True,
+                    name=current.get('name') or 'foreground',
                     space=labels.get('herdr.space'), started=dt.datetime.now(dt.timezone.utc).isoformat(),
                     created_ms=current.get('created_ms'), argv=argv if argv == watcher_command(root, notify_only) else None,
                     managed=labels.get('cowork.watch') if argv == watcher_command(root, notify_only) else None)

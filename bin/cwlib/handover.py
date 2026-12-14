@@ -88,7 +88,10 @@ def active_plans(body):
         if status_column is None:
             previous = cells
             continue
-        if len(cells) <= status_column or cells[status_column].casefold().startswith(('closed', 'superseded')):
+        if len(cells) <= status_column:
+            continue
+        state = cells[status_column].strip('*_').strip().casefold()
+        if state.startswith(('closed', 'superseded')):
             continue
         rows.append(line)
         if len(rows) == 8:
@@ -130,7 +133,12 @@ def without_generated_fields(contents):
 
 def has_handover_summary(text):
     body = without_generated_fields(records.section(text, 'Handover'))
-    return any(line.strip() not in ('', '-', '*', '+') for line in body.splitlines())
+    for line in body.splitlines():
+        content = line.strip()
+        if not content or re.fullmatch(r'[-*+](?:\s+(?:[^:]+:\s*)?-?)?', content):
+            continue
+        return True
+    return False
 
 
 def handover_pack(root, outgoing, rows, screen_lines=40):
@@ -156,8 +164,10 @@ def handover_pack(root, outgoing, rows, screen_lines=40):
     monitored = monitor.lines(root)
     if monitored:
         print('\nMonitors:', *monitored, sep='\n')
+    excerpt = status_excerpt(root)
+    if excerpt:
+        print(*excerpt, sep='\n')
     print('\nProjects:')
-    excerpt = status_excerpt(root) if rows.keys() - {'*'} else []
     for project in rows:
         if project == '*':
             continue
@@ -165,8 +175,6 @@ def handover_pack(root, outgoing, rows, screen_lines=40):
         print(project)
         if not readme.is_file():
             print('Project README unavailable.')
-            if excerpt:
-                print(*excerpt, sep='\n')
             continue
         body = core.read(readme)
         direction = records.section(body, 'Direction').rstrip()
@@ -177,8 +185,6 @@ def handover_pack(root, outgoing, rows, screen_lines=40):
         plans = active_plans(body)
         if plans:
             print('Active plans:', *plans, sep='\n')
-        if excerpt:
-            print(*excerpt, sep='\n')
         decisions = [line for line in records.section(body, 'Decisions').splitlines() if line.strip()]
         print('Decisions:', *(decisions[-3:] or ['-']), sep='\n')
     print('\nGit:')
@@ -201,16 +207,73 @@ def handover_pack(root, outgoing, rows, screen_lines=40):
         print(f'Screen unavailable: {exc}')
 
 
-def successor_record(root, outgoing, held, target, reason, live):
+def successor_record(root, outgoing, held, target, reason, live, adopt_project=None):
     path, _, values = outgoing
     projects = [key for key in held if key != '*']
     destination = projects[0] if len(projects) == 1 else '-'
     name = coords.choose_name(root, 'coordinator', live, reserve_file=True)
     task = name[9:]
     successor = records.new_task_path(root, task, project=destination, kind='seat')
-    new = records.new_text(task, 'seat', values['task'], target, destination)
+    scope = reason if reason.startswith('project ') else 'all'
+    if adopt_project:
+        scope = f'project {adopt_project}'
+    new = records.new_text(task, 'seat', values['task'], target, destination, handover=scope)
     body = f'- Read outgoing coordinator record: {path.relative_to(root)}\n- Reason: {reason}\n'
     return successor, records.replace_section(new, 'Handover', body), name
+
+
+def transfer_project(values, text, *, replay=False):
+    """Only an explicit all-row intent may select every row of the parent."""
+    scope = values.get('handover')
+    if scope is None:
+        # Count possible fields liberally, then accept only the exact generated syntax.
+        headings = [line for line in text.splitlines() if re.fullmatch(r'\s*##\s+Handover\s*', line, re.I)]
+        reasons = [line for line in records.section(text, 'Handover').splitlines()
+                   if re.match(r'\s*(?:[-*+]\s*)?Reason\s*:', line, re.I)]
+        if replay and not reasons and len(headings) <= 1:
+            return None  # A compacted legacy summary can only display existing ownership.
+        if (len(headings) != 1 or len(reasons) != 1
+                or not re.fullmatch(rf'- Reason: (?:context|tokens|adopt|project {core.TASK_RE.pattern})', reasons[0])):
+            raise core.CWError('Missing or ambiguous handover scope; check the successor header and - Reason: line.')
+        scope = reasons[0].removeprefix('- Reason: ')
+    return scope.split()[1] if scope.startswith('project ') else None
+
+
+def successor_rows(rows, outgoing, caller, text, values):
+    """Return parent rows for transfer or existing successor rows for read-only replay."""
+    if not records.is_coordinator_seat(values) or values.get('parent') != outgoing[2]['task']:
+        raise core.CWError('Handover successor or parent changed; inspect the successor record.')
+    bound = records.task_terminal(values)
+    if bound not in ('-', caller):
+        raise core.CWError(f'Handover successor is bound to another terminal ({bound}).')
+    owned = held_rows(rows, bound)
+    accepted = any(line.startswith('- HANDOVER acceptance ') for heading in ('Receipts', 'State')
+                   for line in records.section(text, heading).splitlines())
+    # A bound legacy adopt was created as part of the transfer, never as a pending launch.
+    adopted = (bound != '-' and 'handover' not in values
+               and '- Reason: adopt' in records.section(text, 'Handover').splitlines())
+    if accepted or owned or adopted:
+        project = transfer_project(values, text, replay=True)
+        matching = held_rows(owned, bound, project)
+        if not matching:
+            raise core.CWError('Accepted successor holds no matching rows. Inspect the record and coordinator.addr.')
+        return {}, matching
+    if values['status'] == 'closed':
+        raise core.CWError('Cannot transfer coordinator rows to a closed successor.')
+    held = held_rows(rows, records.task_terminal(outgoing[2]), transfer_project(values, text))
+    if not held:
+        raise core.CWError('Parent no longer holds the requested coordinator rows.')
+    return held, {}
+
+
+def finish_notification(text, pending, line, outcome):
+    """Replace the provisional marker with one numbered outcome, preserving concurrent edits."""
+    body = records.section(text, 'Receipts')
+    marker = re.search(rf'^- {re.escape(pending)}\r?$\n?', body, re.M)
+    if not marker:
+        raise core.CWError('Handover notification marker changed; inspect the successor record.')
+    text = records.replace_section(text, 'Receipts', body[:marker.start()] + body[marker.end():])
+    return records.receipt_append(text, line, outcome)
 
 
 def check_adopt_source(previous, deadline):
@@ -343,8 +406,8 @@ def accept_handover(root, args, caller, outgoing, scope, successor=None):
     skipped = adopting or not getattr(args, 'notify', False)
     deadline = time.monotonic() + core.STARTUP_TIMEOUT
     with coords.coordinator_table_lock(root) as rows:
-        held = held_rows(rows, previous, scope)
         if adopting:
+            held = held_rows(rows, previous, scope)
             if held_rows(rows, caller):
                 raise core.CWError('Adopt needs a fresh terminal that does not already hold coordinator rows.')
             if not held:
@@ -353,27 +416,35 @@ def accept_handover(root, args, caller, outgoing, scope, successor=None):
             check_adopt_source(previous, deadline)
             live = herdr.terminals(herdr.hc('ls', '--json', deadline=deadline))
             seat = args.seat or outgoing[2]['seat']
-            path, text, _ = successor_record(root, outgoing, held, seat, 'adopt', live)
+            path, text, _ = successor_record(root, outgoing, held, seat, 'adopt', live, adopt_project=scope)
         else:
             path, text, values = records.load_task(root, successor)
-            # Re-reading an accepted cold seat must never take residual rows from its parent.
-            cold_seat = '- Reason: adopt' in records.section(text, 'Handover').splitlines()
-            if cold_seat or not held:
-                handover_rows = held_rows(rows, caller, scope)
-                if not handover_rows or records.task_terminal(values) != caller:
-                    raise core.CWError('Parent no longer holds the requested coordinator rows.')
-                held = {}
+            held, handover_rows = successor_rows(rows, outgoing, caller, text, values)
         if held:
             info = herdr.terminal(herdr.hc('get', caller, '--json', deadline=deadline))
             name = info.get('name') or info.get('title') or records.task_identity(root, path).replace('/', '-')
-            updated = records.edit_header(text, {'terminal': f'{name} ({caller})', 'status': 'running'}, path)
-            conclusion = f'Coordinator handover accepted; {path}'
-            if skipped:
-                line = f'HANDOVER acceptance to {previous} (skipped): {conclusion} [no-notify]'
-                updated = records.receipt_append(updated, line, 'skipped')
-            handover_rows = dict.fromkeys(held, (caller, name))
-            rows.update(handover_rows)
-            commit_assignment(root, path, None if adopting else text, updated, rows, previous, caller)
+            # Never hold the record-write lock during hc. Use the latest bytes for both commit and rollback.
+            with core.directory_lock(root / 'cowork'):
+                if adopting:
+                    require_unassigned(root, caller, 'Adopt')
+                    if path.exists():
+                        raise core.CWError('Adopt successor already exists; inspect the record.')
+                else:
+                    _, text, fresh = records.load_task(root, path)
+                    if fresh != values or successor_rows(rows, outgoing, caller, text, fresh)[0] != held:
+                        raise core.CWError('Handover successor changed during inspection; inspect the record.')
+                updated = records.edit_header(text, {'terminal': f'{name} ({caller})', 'status': 'running'}, path)
+                conclusion = f'Coordinator handover accepted; {path}'
+                if skipped:
+                    line = f'HANDOVER acceptance to {previous} (skipped): {conclusion} [no-notify]'
+                    updated = records.receipt_append(updated, line, 'skipped')
+                else:
+                    pending = f'HANDOVER acceptance to {previous} (pending): {conclusion}'
+                    receipts = records.section(updated, 'Receipts').rstrip()
+                    updated = records.replace_section(updated, 'Receipts', f'{receipts}\n- {pending}\n\n')
+                handover_rows = dict.fromkeys(held, (caller, name))
+                rows.update(handover_rows)
+                commit_assignment(root, path, None if adopting else text, updated, rows, previous, caller)
 
     delivered = True
     if held:
@@ -386,7 +457,7 @@ def accept_handover(root, args, caller, outgoing, scope, successor=None):
             line = f'HANDOVER acceptance to {previous} ({outcome}): {conclusion}'
             if detail:
                 line += f' [{" ".join(detail.split())}]'
-            core.write(root, path, records.receipt_append(core.read(path), line, outcome))
+            records.update_task(root, path, lambda current: finish_notification(current, pending, line, outcome))
             if not delivered:
                 print(f'Relay to previous coordinator: {message}')
     if adopting:
@@ -455,8 +526,7 @@ def handover(root, args):
             raise core.CWError('Handover parent must be a coordinator seat matching the parent header.')
         if records.task_terminal(parent_values) == '-':
             raise core.CWError('Handover parent has no terminal.')
-        match = re.search(r'^- Reason: project ([a-z0-9-]+)$', body, re.M)
-        return accept_handover(root, args, caller, outgoing, match[1] if match else None, p)
+        return accept_handover(root, args, caller, outgoing, None, p)
     if not reason:
         raise core.CWError('Choose handover context|tokens, project <name>, pack, adopt, or --accept.')
     held = held_rows(rows, caller, project)

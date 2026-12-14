@@ -162,6 +162,12 @@ def first_command(preview):
     return words
 
 
+def pending_successor(root, name='successor', seat='coordinator'):
+    path = root / f'cowork/projects/_misc/{DAY}/{name}.md'
+    path.write_text(records.new_text(name, 'seat', 'coordinator', seat, handover='all'))
+    return path
+
+
 class CWTests(unittest.TestCase):
     def setUp(self):
         SCRATCH.mkdir(exist_ok=True)
@@ -804,9 +810,8 @@ class CWTests(unittest.TestCase):
         self.assertEqual(address.read_text(), '* t1 User opened terminal\n')
         record = self.root / f'cowork/projects/_misc/{DAY}/coordinator.md'
         self.assertIn('terminal: User opened terminal (t1)', record.read_text())
-        successor = self.new('successor', seat='coordinator', kind='step')
-        self.cw('set', successor, 'kind=seat', 'parent=coordinator')
         for title in ('Another title', None):
+            successor = pending_successor(self.root)
             address.write_text('* t1 User opened terminal\n')
             self.configure(get={'t2': {'name': None, 'title': title}})
             self.cw('handover', '--accept', live=True, env={'HC_TERMINAL_ID': 't2', 'COWORK_TASK': str(successor)})
@@ -1105,8 +1110,7 @@ class CWTests(unittest.TestCase):
         self.cw('lock', 'release', 'gpu', '--force', '--holder', f'{DAY}/coordinator', code=3)  # release succeeds; report is offline
         self.cw('report', 'identity exemption; result.md', env=coord_env)
         self.assertTrue(any(c[:2] == ['send', 't1'] for c in self.calls()))
-        successor = self.new('successor', seat='coordinator', kind='step')
-        self.cw('set', successor, 'kind=seat', 'parent=coordinator')
+        successor = pending_successor(self.root)
         self.cw('handover', '--accept', env={'HC_TERMINAL_ID': 't99', 'COWORK_TASK': str(successor)})
         self.assertTrue((self.root / 'cowork/coordinator.addr').read_text().startswith('* t99 '))
 
@@ -2359,7 +2363,8 @@ sys.exit(cli.main(entry=entry))
         path.write_text(text)
         self.assertEqual(self.cw('ack', path).stdout, 'REPORT (read): pending; c\n')
         text = path.read_text()
-        self.assertIn('- REPORT (read): <=0 [receipt: 1]', records.plain_reports(text))
+        self.assertIn('- REPORT (read): <=0 [receipt: 1]', records.section(text, 'Receipts'))
+        self.assertNotIn('- REPORT (read): <=0 [receipt: 1]', records.plain_reports(text))
         self.assertFalse(records.unresolved_reports(text, unread=True))
         text = records.receipt_append(text, 'REPORT (delivered): done; a', 'delivered')
         text = records.receipt_append(text, 'REPORT (read): done; a', 'read')
@@ -2552,8 +2557,7 @@ sys.exit(cli.main(entry=entry))
 
     def test_handover_accept_and_authority(self):
         self.install(live=True)
-        p = self.new('successor', seat='coordinator', kind='step')
-        self.cw('set', p, 'kind=seat', 'parent=coordinator')
+        p = pending_successor(self.root)
         self.cw('handover', '--accept', live=True, env={'HC_TERMINAL_ID': 't2', 'COWORK_TASK': str(p)})
         self.assertEqual((self.root / 'cowork/coordinator.addr').read_text(), '* t2 caller\n')
         self.assertFalse(any(call[0] == 'send' for call in self.calls()))
@@ -2568,8 +2572,7 @@ sys.exit(cli.main(entry=entry))
         self.install(live=True)
         outgoing = self.root / f'cowork/projects/_misc/{DAY}/coordinator.md'
         previous = outgoing.read_bytes()
-        successor = self.new('successor', seat='coordinator-alt', kind='step')
-        self.cw('set', successor, 'kind=seat', 'parent=coordinator')
+        successor = pending_successor(self.root, seat='coordinator-alt')
         env = {'HC_TERMINAL_ID': 't2', 'COWORK_TASK': str(successor)}
         self.cw('handover', '--accept', '--notify', live=True, env=env)
         self.assertEqual([call for call in self.calls() if call[0] not in ('get', 'read')],
@@ -2585,8 +2588,7 @@ sys.exit(cli.main(entry=entry))
 
     def test_handover_accept_failed_notification_is_recorded_without_resend(self):
         self.install(live=True)
-        successor = self.new('successor', seat='coordinator', kind='step')
-        self.cw('set', successor, 'kind=seat', 'parent=coordinator')
+        successor = pending_successor(self.root)
         self.configure(fail=['send'])
         result = self.cw('handover', '--accept', '--notify', live=True,
                          env={'HC_TERMINAL_ID': 't2', 'COWORK_TASK': str(successor)}, code=1)

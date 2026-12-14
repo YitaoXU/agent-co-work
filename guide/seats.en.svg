@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 660" width="960" height="660" role="img" aria-labelledby="title desc">
   <title id="title">agent-co-work seats and handoffs</title>
-  <desc id="desc">Detailed five-lane seat diagram (You, Coordinator, Advisor, Workers: heavy/light/text with warm worker reuse, Auditor) across five stages (Direction, Plan, Brief, Run and review, Wrap-up) with five user decision cards, a full-width any-time consent band under the You lane, an on-demand discussion / opt-in research side box linked to You and Coordinator, a coordinator handover marker (~50-60% ctx or &gt;1h gap) inside the Coordinator lane label area, a light one-row 3-tier Green/Yellow/Red review-by-risk summary, and a light one-coordinator-per-project inset.</desc>
+  <desc id="desc">Detailed five-lane seat diagram (You, Coordinator, Advisor, Workers: heavy/light/text with warm worker reuse, Auditor) across five stages (Direction, Plan, Brief, Run and review, Wrap-up) with five user decision cards, a full-width any-time consent band under the You lane, an on-demand discussion / opt-in research side box linked to You and Coordinator, a coordinator handover marker (~50-60% ctx; stage before idle) inside the Coordinator lane label area, a light one-row 3-tier Green/Yellow/Red review-by-risk summary, and a light one-coordinator-per-project inset.</desc>
   <style>
     :root {
       --bg: #f6f7f9;
@@ -176,8 +176,8 @@
   <text x="22" y="301" class="lane-sub">one per project</text>
   <rect x="20" y="309" width="131" height="49" rx="6" class="ho-pill"/>
   <text x="27" y="323" class="ho-title">→ handover</text>
-  <text x="27" y="337" class="ho-sub">~50-60% ctx or</text>
-  <text x="27" y="350" class="ho-sub">&gt;1h gap</text>
+  <text x="27" y="337" class="ho-sub">~50-60% ctx;</text>
+  <text x="27" y="350" class="ho-sub">stage before idle</text>
 
   <!-- Lane 3: Advisor -->
   <rect x="12" y="372" width="936" height="56" rx="8" class="lane-odd"/>

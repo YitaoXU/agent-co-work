@@ -50,7 +50,8 @@ class HandoverSlimTests(unittest.TestCase):
     def test_launch_needs_content_beyond_empty_bullets_and_generated_fields(self):
         self.configure(accept=True)
         text = records.replace_section(self.old.read_text(), 'State', '')
-        for placeholder in ('-', '*', '-   ', '  + ', '- Reason: context\n- Launch prompt: start\n  * '):
+        for placeholder in ('-', '*', '-   ', '  + ', '- Reason: context\n- Launch prompt: start\n  * ',
+                            '- Now: -\n- Active:\n* Open decisions:   -\n  + Next & guardrails:'):
             with self.subTest(placeholder=placeholder):
                 self.old.write_text(records.replace_section(text, 'Handover', placeholder + '\n'))
                 result = self.cw('handover', 'context', live=True, code=1)
@@ -64,9 +65,8 @@ class HandoverSlimTests(unittest.TestCase):
     def test_accept_empty_bullet_reads_screen_once(self):
         screen = [f'line {n}' for n in range(45)]
         self.configure(screen='\n'.join(screen))
-        self.old.write_text(records.replace_section(self.old.read_text(), 'Handover', '-\n'))
-        successor = self.new('successor', seat='coordinator', kind='step')
-        self.cw('set', successor, 'kind=seat', 'parent=coordinator')
+        self.old.write_text(records.replace_section(self.old.read_text(), 'Handover', '- Now: -\n- Active:\n'))
+        successor = test_cw.pending_successor(self.root)
         self.clear_calls()
         result = self.cw('handover', '--accept', env={'HC_TERMINAL_ID': 't2', 'COWORK_TASK': str(successor)})
         self.assertEqual([c for c in self.calls() if c[0] == 'read'], [['read', '--lines', '40', 't1']])
@@ -77,8 +77,7 @@ class HandoverSlimTests(unittest.TestCase):
         self.configure(screen='\n'.join(screen))
         reason = '- Reason: release signed. Continue validation with sample B.\n'
         self.old.write_text(records.replace_section(self.old.read_text(), 'Handover', reason))
-        successor = self.new('successor', seat='coordinator', kind='step')
-        self.cw('set', successor, 'kind=seat', 'parent=coordinator')
+        successor = test_cw.pending_successor(self.root)
         pack = self.cw('handover', 'pack', live=True)
         self.assertEqual(pack.stdout.split('\nScreen: t1\n')[1].splitlines(), screen[-40:])
         self.clear_calls()
@@ -100,7 +99,8 @@ class HandoverSlimTests(unittest.TestCase):
         self.cw('project', 'new', 'alpha')
         readme = self.root / 'cowork/projects/alpha/README.md'
         table = ('Plan notes\n\n| Task | Status | Next |\n|---|:---:|---|\n'
-                 '| retired | Closed 12-01 | pending |\n| old | Superseded by 3 | open |\n')
+                 '| retired | Closed 12-01 | pending |\n| old | Superseded by 3 | open |\n'
+                 '| emphasized | **Closed** | pending |\n| stale | _Superseded_ | open |\n')
         readme.write_text(records.replace_section(readme.read_text(), 'Plan', table))
         pack = self.cw('handover', 'pack').stdout
         self.assertNotIn('Active plans:', pack)
@@ -124,7 +124,7 @@ class HandoverSlimTests(unittest.TestCase):
         readme.write_text(records.replace_section(readme.read_text(), 'Plan', table))
         self.assertIn('Active plans:\n| one | - | pending |\nDecisions:', self.cw('handover', 'pack').stdout)
 
-    def test_empty_status_doc_omitted_for_all_projects(self):
+    def test_shared_status_doc_printed_once_unless_empty(self):
         self.cw('project', 'new', 'alpha')
         self.cw('project', 'new', 'beta')
         folder = self.root / 'docs'
@@ -140,7 +140,7 @@ class HandoverSlimTests(unittest.TestCase):
                     self.assertNotIn('Status doc (', pack)
             path.write_text('Shared update.\n')
             pack = self.cw('handover', 'pack').stdout
-            self.assertEqual(pack.count(f'Status doc ({name}/STATUS.md):\nShared update.\n'), 2)
+            self.assertEqual(pack.count(f'Status doc ({name}/STATUS.md):\nShared update.\n'), 1)
 
     def test_status_doc_line_cap_and_exact_case(self):
         self.cw('project', 'new', 'alpha')
@@ -154,9 +154,9 @@ class HandoverSlimTests(unittest.TestCase):
         lines = ''.join(f'line {n}\n' for n in range(25))
         path.write_text(lines)
         header = 'Status doc (docs/STATUS.md):\n'
-        self.assertIn(header + lines + 'Decisions:', self.cw('handover', 'pack').stdout)
+        self.assertIn(header + lines + '\nProjects:', self.cw('handover', 'pack').stdout)
         path.write_text(lines + 'line 26\n')
-        self.assertIn(header + lines + '... (truncated)\nDecisions:', self.cw('handover', 'pack').stdout)
+        self.assertIn(header + lines + '... (truncated)\n\nProjects:', self.cw('handover', 'pack').stdout)
 
     def test_uppercase_docs_byte_cap_preserves_utf8(self):
         self.cw('project', 'new', 'alpha')
@@ -168,9 +168,9 @@ class HandoverSlimTests(unittest.TestCase):
         header = 'Status doc (Docs/STATUS.md):\n'
         exact = '文' * 512
         path.write_text(exact)
-        self.assertIn(header + exact + '\nDecisions:', self.cw('handover', 'pack').stdout)
+        self.assertIn(header + exact + '\n\nProjects:', self.cw('handover', 'pack').stdout)
         path.write_text('a' + exact)
-        self.assertIn(header + 'a' + exact[:-1] + '\n... (truncated)\nDecisions:', self.cw('handover', 'pack').stdout)
+        self.assertIn(header + 'a' + exact[:-1] + '\n... (truncated)\n\nProjects:', self.cw('handover', 'pack').stdout)
 
     def git(self, *args):
         subprocess.run(['git', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@localhost',

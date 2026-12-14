@@ -704,11 +704,24 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
                          f'[cw watch] t8 ({self.identity}) idle without a report; hc read t8 and check its State.')
         # A turn that reported (already read), interrupted by a prompt, stays silent.
         self.event('status', status=dict(state='working'))
+        self.receipt('REPORT (delivered): gate passed; out/g.md', 'delivered')
         self.receipt('REPORT (read): gate passed; out/g.md', 'read')
         self.event('status', status=dict(state='blocked'))
         self.turn()
         await self.tick(12)
         self.assertEqual(len(self.verbs('send')), 2)
+
+    async def test_ack_of_previous_report_during_warm_turn_does_not_hide_idle(self):
+        self.live['status'] = dict(state='done')
+        self.snapshot()
+        self.receipt('REPORT (delivered): first result; evidence', 'delivered')
+        self.event('status', status=dict(state='working'))
+        self.cw('ack', self.path)
+        self.assertIn('REPORT (read): <=1 [receipt: 2]', self.path.read_text())
+        self.event('status', status=dict(state='done'))
+        await self.tick()
+        self.assertEqual([call[2] for call in self.verbs('send')],
+                         [f'[cw watch] t8 ({self.identity}) idle without a report; hc read t8 and check its State.'])
 
     async def test_idle_suppressed_for_unread_reports_chat_seats_and_coordinators(self):
         self.live['status'] = dict(state='done')

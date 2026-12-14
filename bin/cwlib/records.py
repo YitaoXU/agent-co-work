@@ -94,6 +94,8 @@ def validate_task_header(values, path=None):
                 raise core.CWError(f'Invalid task {key}: {values.get(key)!r}; expected {", ".join(allowed)}.')
         if values['project'] != '-':
             task_name(values['project'], 'Project')
+        if 'handover' in values and not re.fullmatch(rf'all|project {core.TASK_RE.pattern}', values['handover']):
+            raise core.CWError('Invalid handover scope; expected all or project <name>.')
         agent_override(values.get('agent', '-'))
         extra_argv(values.get('args', '-'))
     except core.CWError as exc:
@@ -113,6 +115,8 @@ def header(text, path=None, task=True):
     for line in lines[1:end]:
         if ':' in line:
             k, v = line.split(':', 1)
+            if k.strip() == 'handover' and 'handover' in values and task:
+                raise core.CWError(source + 'Duplicate handover scope.')
             if k.strip() == 'args':
                 comment = seat_comment(v)
                 v = v.rstrip('\r\n')
@@ -232,7 +236,7 @@ def edit_header(text, changes, path=None):
     for k, v in changes.items():
         if k not in core.FIELDS:
             raise core.CWError(f'{source}Unknown header field: {k}')
-        if '\n' in v or '\r' in v:
+        if v and v.splitlines() != [v]:
             raise core.CWError(source + 'Header values must be one line.')
         if k not in actual:
             lines.insert(end, f'{k}: {v}\n')
@@ -249,7 +253,9 @@ def edit_header(text, changes, path=None):
                 lines[i] = f'{k}: {v}' + suffix + '\n'
                 break
     validate_task_header({**values, **changes}, path)
-    return ''.join(lines)
+    updated = ''.join(lines)
+    header(updated, path)
+    return updated
 
 
 def section_span(text, title):
@@ -281,7 +287,7 @@ def state_append(text, line):
 
 def receipt_append(text, line, outcome):
     """Keep an append-only order across State failures and completed receipts."""
-    numbers = re.findall(r' \[receipt: (\d+)\]$', section(text, 'State') + section(text, 'Receipts'), re.M)
+    numbers = re.findall(r' \[receipt: (\d+)\]\r?$', section(text, 'State') + section(text, 'Receipts'), re.M)
     line += f' [receipt: {max(map(int, numbers), default=0) + 1}]'
     if outcome == 'undelivered':
         return state_append(text, line)
@@ -376,10 +382,15 @@ def resolved_project(root, path, values=None):
     return project if project != '-' else '_misc'
 
 
-def new_text(task, kind, parent, seat, project='-', line='-'):
+def new_text(task, kind, parent, seat, project='-', line='-', *, handover=None):
     text = core.render('task.md', task=task, kind=kind, parent=parent or '-', seat=seat,
                        project=project, line=line)
     if kind == 'seat':
+        if handover is not None:
+            # Creation only. Keep transfer intent outside the fields editable via cw set.
+            _, lines, end = header(text)
+            lines.insert(end, f'handover: {handover}\n')
+            text = ''.join(lines)
         text += '\n## Handover\n'
     return text
 
@@ -461,9 +472,9 @@ def fyi_carry(fyi):
 
 
 def plain_reports(text):
-    """Report and lock notice lines a seat sent; FYI and watcher-carried receipts excluded."""
+    """Worker reports and lock notices, excluding FYIs, watcher carries and coordinator reads."""
     return {line for line in (section(text, 'State') + section(text, 'Receipts')).splitlines()
-            if re.search(r'(?:^- |: )(?:REPORT(?! \((?:fyi|carried)\))|LOCK \S+ (?:released|expected))', line)}
+            if re.search(r'(?:^- |: )(?:REPORT(?! \((?:fyi|carried|read)\))|LOCK \S+ (?:released|expected))', line)}
 
 
 def state_blocked(text):

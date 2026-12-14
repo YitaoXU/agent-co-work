@@ -29,8 +29,7 @@ class NamingTests(unittest.TestCase):
             {'id': tab, 'name': name, 'terminals': [{'terminal': tid}]}]}]}
 
     def successor(self):
-        p = self.new('successor', seat='coordinator-alt', kind='step')
-        self.cw('set', p, 'kind=seat', 'parent=coordinator')
+        p = test_cw.pending_successor(self.root, seat='coordinator-alt')
         return p
 
     def test_init_tab_matches_both_labels_and_fallback_name(self):

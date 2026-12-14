@@ -22,7 +22,7 @@ Each agent runs as a named seat in a persistent Herdr tab, keeps state in plain 
 **Your role:** set Direction, approve the Plan and every Brief, decide hard questions and Wrap-ups, and consent to risky actions (deletions, data moves, destructive Git, unauthorized publishing, or closing a coordinator terminal). Agents draft, dispatch, execute, review, record, and hand over - workers and auditors never stage or commit.
 
 **What you get:**
-- **Approval & risk gates:** `cw start` refuses unapproved Briefs; 3-tier Green/Yellow/Red review scales from worker self-checks and coordinator diff review to fresh-session auditors and GPU early gates.
+- **Approval & risk gates:** `cw start` gates tasks and parented non-advisor steps on user-approved Briefs (standalone steps and seats are outside it); 3-tier Green/Yellow/Red review scales from worker self-checks and coordinator diff review to fresh-session auditors and GPU early gates.
 - **Evidence-first summaries:** workers report with 1-line conclusion + file path; the coordinator reads the evidence before sending short conclusion-first Wrap-ups.
 - **Long-running continuity:** single-coordinator default per project (opt-in research seat for large ops-heavy projects), warm worker reuse, summary-backed handovers, `cw lock` queues, away mode, and consolidation.
 

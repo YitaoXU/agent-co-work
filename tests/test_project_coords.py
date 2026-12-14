@@ -1,11 +1,13 @@
 """Project coordinator routing without live services."""
 from concurrent.futures import ThreadPoolExecutor
 import os
+import subprocess
+import sys
 import unittest
 from unittest import mock
 
 import test_cw
-from cwlib import coords, core, records
+from cwlib import cli, coords, core, handover, records
 
 
 class ProjectCoordinatorTests(unittest.TestCase):
@@ -20,6 +22,17 @@ class ProjectCoordinatorTests(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(records.new_text(name, kind, parent, seat, project))
         return path
+
+    def pending_beta(self):
+        self.install(live=True)
+        for project in ('alpha', 'beta'):
+            self.cw('project', 'new', project)
+        path = records.new_task_path(self.root, 'successor', project='beta', kind='seat')
+        path.parent.mkdir(parents=True, exist_ok=True)
+        text = records.new_text('successor', 'seat', 'coordinator', 'coordinator', 'beta', handover='project beta')
+        text = records.edit_header(text, {'terminal': 'caller (t42)', 'status': 'running'})
+        path.write_text(records.replace_section(text, 'Handover', '- Reason: project beta\n'))
+        return path, self.root / 'cowork/coordinator.addr', {'HC_TERMINAL_ID': 't42', 'COWORK_TASK': str(path)}
 
     def test_fresh_first_project_not_gated_and_copies_default(self):
         self.install(live=True)
@@ -92,12 +105,15 @@ class ProjectCoordinatorTests(unittest.TestCase):
         self.cw('project', 'new', 'alpha')
         self.cw('project', 'new', 'beta')
         successor = self.record('successor', 'alpha', 'coordinator', 'seat', 'coordinator')
-
+        original = successor.read_text()
         for reason, expected in (
                 ('context', '* t2 caller\nalpha t2 caller\nbeta t8 other\n'),
+                ('tokens', '* t2 caller\nalpha t2 caller\nbeta t8 other\n'),
+                ('adopt', '* t2 caller\nalpha t2 caller\nbeta t8 other\n'),
                 ('project alpha', '* t1 original\nalpha t2 caller\nbeta t8 other\n')):
             self.address('* t1 original\nalpha t1 original\nbeta t8 other\n')
-            successor.write_text(records.replace_section(successor.read_text(), 'Handover', f'- Reason: {reason}\n'))
+            text = records.replace_section(original, 'Handover', f'- Reason: {reason}\n')
+            successor.write_bytes(text.replace('\n', '\r\n').encode())
             self.clear_calls()
             self.cw('handover', '--accept', '--notify', live=True,
                     env={'COWORK_TASK': str(successor), 'HC_TERMINAL_ID': 't2'})
@@ -106,6 +122,198 @@ class ProjectCoordinatorTests(unittest.TestCase):
             self.clear_calls()
             self.cw('handover', '--accept', '--notify', live=True,
                     env={'COWORK_TASK': str(successor), 'HC_TERMINAL_ID': 't2'})
+            self.assertFalse(any(c[0] == 'send' for c in self.calls()))
+
+    def test_scope_required_and_header_not_editable(self):
+        self.install(live=True)
+        path = self.record('successor', 'alpha', 'coordinator', 'seat', 'coordinator')
+        original = path.read_text()
+        env = {'COWORK_TASK': str(path), 'HC_TERMINAL_ID': 't2'}
+        self.address('* t1 caller\nalpha t1 caller\nbeta t1 caller\n')
+        addr = self.root / 'cowork/coordinator.addr'
+        for body in ('', '- Now: first transfer\n', '- Reason: project\n',
+                     '- Reason: context\n- Reason: project alpha\n'):
+            path.write_text(records.replace_section(original, 'Handover', body))
+            before = path.read_bytes(), addr.read_bytes()
+            result = self.cw('handover', '--accept', '--notify', env=env, code=1)
+            self.assertIn('handover scope', result.stderr)
+            self.assertEqual(before, (path.read_bytes(), addr.read_bytes()))
+        self.assertFalse(self.calls())
+        for scope in ('', 'context', 'project *', 'project a b', 'all\nhandover: project alpha'):
+            with self.assertRaisesRegex(core.CWError, 'handover scope'):
+                records.header(original.replace('---\n', f'---\nhandover: {scope}\n', 1))
+        path.write_text(records.new_text('successor', 'seat', 'coordinator', 'coordinator', handover='project alpha'))
+        self.cw('set', path, 'handover=all', code=1)
+        self.assertEqual(records.load_task(self.root, path)[2]['handover'], 'project alpha')
+
+    def test_scoped_launch_accept_and_compacted_crlf_replay(self):
+        self.install(live=True)
+        for project in ('alpha', 'beta'):
+            self.cw('project', 'new', project)
+        addr = self.root / 'cowork/coordinator.addr'
+        initial = addr.read_text()
+        self.configure(accept=True)
+        self.cw('handover', 'project', 'beta', live=True)
+        self.configure()
+        path = self.root / f'cowork/projects/beta/{test_cw.DAY}/coordinator-2.md'
+        _, launched, values = records.load_task(self.root, path)
+        self.assertEqual(values['handover'], 'project beta')
+        env = {'COWORK_TASK': str(path), 'HC_TERMINAL_ID': 't42'}
+        summary = '- Now: review\n- Active: beta\n'
+        for flag in ('--notify', '--no-notify'):
+            # Undo the fake launcher's simulated transfer and drive the real accept path.
+            self.address(initial)
+            text = records.replace_section(launched, 'Handover', summary)
+            text = records.receipt_append(text, 'REPORT (fyi): preparing; notes', 'fyi')
+            path.write_bytes(text.replace('\n', '\r\n').encode())
+            self.clear_calls()
+            self.cw('handover', '--accept', flag, env=env)
+            self.assertEqual(addr.read_text(), '* t1 caller\nalpha t1 caller\nbeta t42 caller\n')
+            self.assertEqual([c[1] for c in self.calls() if c[0] == 'send'], ['t1'] if flag == '--notify' else [])
+            self.assertEqual(path.read_text().count('HANDOVER acceptance '), 1)
+            self.assertRegex(path.read_text(), r'HANDOVER acceptance .* \[receipt: 2\]')
+            text = records.replace_section(path.read_text(), 'Handover', '- Now: running\n')
+            path.write_bytes(text.replace('\n', '\r\n').encode())
+            self.clear_calls()
+            before = self.snapshot()
+            self.cw('handover', '--accept', '--notify', env=env)
+            self.assertEqual(before, self.snapshot())
+            self.assertFalse(any(c[0] == 'send' for c in self.calls()))
+
+    def test_legacy_ambiguous_reasons_refuse_before_transfer_but_header_wins(self):
+        path, addr, env = self.pending_beta()
+        original = path.read_text()
+        legacy = original.replace('handover: project beta\n', '')
+        self.clear_calls()
+        for candidate in ('## Handover\n- Reason: project beta', '- Reason:\tproject beta',
+                          '  - Reason: project beta', '-  Reason: project beta', '- Reason : project beta',
+                          '- Reason:  project beta', '- Reason: project beta '):
+            with self.subTest(candidate=candidate):
+                prefix = '' if candidate.endswith(' ') else '- Reason: context\n'
+                text = records.replace_section(legacy, 'Handover', prefix + candidate + '\n')
+                path.write_bytes(text.replace('\n', '\r\n').encode())
+                before = path.read_bytes(), addr.read_bytes()
+                result = self.cw('handover', '--accept', '--notify', env=env, code=1)
+                self.assertIn('handover scope', result.stderr)
+                self.assertEqual(before, (path.read_bytes(), addr.read_bytes()))
+        self.assertFalse(self.calls())
+        path.write_text(original + '## Handover\n- Reason: context\n')
+        self.cw('handover', '--accept', env=env)
+        self.assertEqual(addr.read_text(), '* t1 caller\nalpha t1 caller\nbeta t42 caller\n')
+
+    def test_header_edit_rejects_all_splitlines_separators(self):
+        path, addr, env = self.pending_beta()
+        path.write_text(path.read_text().replace('handover: project beta\n', ''))
+        before = path.read_bytes(), addr.read_bytes()
+        for separator in ('\n', '\r', '\r\n', '\v', '\f', '\x1c', '\x1d', '\x1e', '\x85', '\u2028', '\u2029'):
+            with self.subTest(separator=repr(separator)):
+                result = self.cw('set', path, f'worktree=-{separator}handover: all', code=1)
+                self.assertIn('one line', result.stderr)
+                with self.assertRaisesRegex(core.CWError, 'one line'):
+                    records.edit_header(path.read_text(), {'terminal': 'caller' + separator})
+                self.assertEqual(before, (path.read_bytes(), addr.read_bytes()))
+        self.cw('handover', '--accept', env=env)
+        self.assertEqual(addr.read_text(), '* t1 caller\nalpha t1 caller\nbeta t42 caller\n')
+
+    def test_first_lookup_preserves_concurrent_report_and_fyi_even_on_rollback(self):
+        path, addr, env = self.pending_beta()
+        initial, table = path.read_bytes(), addr.read_bytes()
+        write = core.write
+
+        def fail_address(root, target, *args, **kwargs):
+            if target == 'cowork/coordinator.addr':
+                raise OSError('address failed')
+            write(root, target, *args, **kwargs)
+
+        def lookup(verb, tid, *args, **kwargs):
+            self.assertEqual((verb, tid), ('get', 't42'))
+            for report in (['ready; proof.md'], ['--fyi', 'during lookup; proof.md']):
+                result = subprocess.run([sys.executable, str(test_cw.CW), 'report', *report], cwd=self.root,
+                                        env={**self.env, **env}, capture_output=True, text=True, timeout=8)
+                self.assertEqual(result.returncode, 0, result.stderr)
+            return {'address': tid, 'name': 'caller', 'state': 'live'}
+
+        for flag in ('--notify', '--no-notify'):
+            for rollback in (False, True):
+                path.write_bytes(initial)
+                addr.write_bytes(table)
+                args = cli.parser().parse_args(['handover', '--accept', flag])
+                with self.subTest(flag=flag, rollback=rollback), mock.patch.dict(os.environ, env), \
+                        mock.patch.object(handover.herdr, 'hc', side_effect=lookup), \
+                        mock.patch.object(handover, 'handover_pack'), \
+                        mock.patch.object(handover.report, 'send_report', return_value=(True, '')) as send, \
+                        mock.patch.object(core, 'write', fail_address if rollback else write):
+                    if rollback:
+                        with self.assertRaisesRegex(OSError, 'address failed'):
+                            handover.handover(self.root, args)
+                    else:
+                        self.assertEqual(handover.handover(self.root, args), 0)
+                    text = path.read_text()
+                    self.assertEqual(records.unresolved_reports(text, unread=True), {('coordinator', 'ready; proof.md')})
+                    self.assertEqual(records.pending_fyi(text), [(2, 'during lookup; proof.md')])
+                    self.assertEqual(text.count('HANDOVER acceptance '), int(not rollback))
+                    self.assertEqual(send.call_count, int(flag == '--notify' and not rollback))
+                    self.assertEqual(addr.read_bytes(), table if rollback else table.replace(b'beta t1 ', b'beta t42 '))
+
+    def test_successor_binding_revalidated_after_lookup(self):
+        path, addr, env = self.pending_beta()
+        table = addr.read_bytes()
+        changed = records.edit_header(path.read_text(), {'terminal': 'other (t9)'})
+        def lookup(*args, **kwargs):
+            path.write_text(changed)
+            return {'address': 't42', 'name': 'caller'}
+        args = cli.parser().parse_args(['handover', '--accept'])
+        with mock.patch.dict(os.environ, env), mock.patch.object(handover.herdr, 'hc', side_effect=lookup):
+            with self.assertRaisesRegex(core.CWError, 'changed during inspection'):
+                handover.handover(self.root, args)
+        self.assertEqual(path.read_text(), changed)
+        self.assertEqual(addr.read_bytes(), table)
+        self.assertIn('bound to another terminal', self.cw('handover', '--accept', env=env, code=1).stderr)
+
+    def test_interrupted_address_commit_requires_inspection_on_replay(self):
+        path, addr, env = self.pending_beta()
+        initial, table = path.read_bytes(), addr.read_bytes()
+        write = core.write
+        def interrupt(root, target, *args, **kwargs):
+            if target == 'cowork/coordinator.addr':
+                raise KeyboardInterrupt()
+            write(root, target, *args, **kwargs)
+        for flag in ('--notify', '--no-notify'):
+            path.write_bytes(initial)
+            addr.write_bytes(table)
+            args = cli.parser().parse_args(['handover', '--accept', flag])
+            with mock.patch.dict(os.environ, env), mock.patch.object(core, 'write', interrupt):
+                with self.assertRaises(KeyboardInterrupt):
+                    handover.handover(self.root, args)
+            self.assertIn('HANDOVER acceptance ', records.section(path.read_text(), 'Receipts'))
+            self.assertEqual(addr.read_bytes(), table)
+            for ownership in (table, table.replace(b'alpha t1 ', b'alpha t42 ')):
+                addr.write_bytes(ownership)
+                before = self.snapshot()
+                result = self.cw('handover', '--accept', '--notify', env=env, code=1)
+                self.assertIn('Inspect', result.stderr)
+                self.assertNotIn('Rows:', result.stdout)
+                self.assertEqual(before, self.snapshot())
+                self.assertFalse(any(c[0] == 'send' for c in self.calls()))
+
+    def test_interrupted_notify_and_legacy_ownership_are_read_only(self):
+        self.install(live=True)
+        path = test_cw.pending_successor(self.root)
+        env = {'COWORK_TASK': str(path), 'HC_TERMINAL_ID': 't2'}
+        args = cli.parser().parse_args(['handover', '--accept', '--notify'])
+        with mock.patch.dict(os.environ, env), mock.patch.object(handover.report, 'send_report',
+                                                               side_effect=OSError('interrupted')):
+            with self.assertRaisesRegex(OSError, 'interrupted'):
+                handover.handover(self.root, args)
+        text = path.read_text()
+        self.assertIn('HANDOVER acceptance to t1 (pending)', records.section(text, 'Receipts'))
+        for address, body, code in (('* t1 caller\n', text, 1),
+                                    ('* t1 caller\nalpha t2 caller\n', records.replace_section(text, 'Receipts', ''), 0)):
+            self.address(address)
+            path.write_text(body)
+            before = self.snapshot()
+            self.cw('handover', '--accept', '--notify', env=env, code=code)
+            self.assertEqual(before, self.snapshot())
             self.assertFalse(any(c[0] == 'send' for c in self.calls()))
 
     def test_handover_project_mode_and_multiple_project_placement(self):
@@ -176,6 +384,7 @@ class ProjectCoordinatorTests(unittest.TestCase):
         second = self.record('second', 'beta', 'coordinator', 'seat', 'beta-coord')
 
         first.write_text(records.replace_section(first.read_text(), 'Handover', '- Reason: project alpha\n'))
+        second.write_text(records.replace_section(second.read_text(), 'Handover', '- Reason: context\n'))
         self.address('* t1 default\nalpha t1 default\nbeta t2 beta\n')
         def accept(item):
             record, tid = item

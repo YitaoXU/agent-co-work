@@ -90,6 +90,7 @@ class HandoverAdoptTests(unittest.TestCase):
         self.assertEqual([values[k] for k in ('kind', 'seat', 'status', 'parent', 'terminal', 'project')],
                          ['seat', 'coordinator-alt', 'running', 'coordinator', f'{name} (t2)', 'alpha'])
         self.assertIn(f'- Read outgoing coordinator record: {self.old.relative_to(self.root)}\n- Reason: adopt\n', body)
+        self.assertEqual(values['handover'], 'all')
         self.assertIn('[no-notify]', records.section(body, 'Receipts'))
         self.assertIn('tab.rename', self.log.read_text())
         self.assertIn('Rows:', result.stdout)
@@ -105,13 +106,43 @@ class HandoverAdoptTests(unittest.TestCase):
         self.cw('handover', 'adopt', '--from', self.old, '--project', 'beta', '--seat', 'coordinator-alt', env=self.fresh)
         successor = self.root / f'cowork/projects/beta/{test_cw.DAY}/coordinator-2.md'
         self.assertEqual(records.header(successor.read_text())[0]['seat'], 'coordinator-alt')
+        self.assertEqual(records.header(successor.read_text())[0]['handover'], 'project beta')
         address = '* t1 caller\nalpha t1 caller\nbeta t2 caller\n'
         self.assertEqual(self.addr.read_text(), address)
         self.assertNotIn('read', [call[0] for call in self.calls()])
         self.clear_calls()
-        repeat = self.cw('handover', '--accept', env=self.fresh)
+        text = records.replace_section(successor.read_text(), 'Handover', '- Now: beta only\n')
+        successor.write_bytes(text.replace('\n', '\r\n').encode())
+        before = self.snapshot()
+        repeat = self.cw('handover', '--accept', '--notify', env=self.fresh)
+        self.assertEqual(before, self.snapshot())
+        self.assertEqual(successor.read_text().count('HANDOVER acceptance '), 1)
         self.assertIn('beta t2 caller', repeat.stdout)
         self.assertEqual(self.addr.read_text(), address)
+        self.assertNotIn('send', [call[0] for call in self.calls()])
+
+    def test_receiptless_legacy_scoped_adopt_rejects_competing_caller(self):
+        self.cw('project', 'new', 'beta')
+        self.cw('handover', 'adopt', '--project', 'beta', env=self.fresh)
+        path = self.root / f'cowork/projects/beta/{test_cw.DAY}/coordinator-2.md'
+        legacy = path.read_text().replace('handover: project beta\n', '')
+        path.write_text(records.replace_section(legacy, 'Receipts', ''))
+        self.assertIn('- Reason: adopt', path.read_text())
+        self.assertEqual(self.addr.read_text(), '* t1 caller\nalpha t1 caller\nbeta t2 caller\n')
+        self.clear_calls()
+        before = self.snapshot()
+        for caller, code in (('t2', 0), ('t9', 1)):
+            result = self.cw('handover', '--accept', '--notify', code=code,
+                             env={'HC_TERMINAL_ID': caller, 'COWORK_TASK': str(path)})
+            if code:
+                self.assertIn('bound to another terminal', result.stderr)
+            self.assertEqual(before, self.snapshot())
+            self.assertNotIn('send', [call[0] for call in self.calls()])
+        self.addr.write_text('* t1 caller\nalpha t1 caller\nbeta t3 next\n')
+        before = self.snapshot()
+        result = self.cw('handover', '--accept', '--notify', env=self.fresh | {'COWORK_TASK': str(path)}, code=1)
+        self.assertIn('Inspect', result.stderr)
+        self.assertEqual(before, self.snapshot())
         self.assertNotIn('send', [call[0] for call in self.calls()])
 
     def test_working_or_already_holding_rows_refuses_before_mutation(self):
@@ -160,8 +191,7 @@ class HandoverAdoptTests(unittest.TestCase):
         self.assertEqual(before, self.snapshot())
 
     def test_competing_adopt_and_accept_have_one_owner_and_one_receipt(self):
-        successor = self.new('pending', seat='coordinator-alt', kind='step')
-        self.cw('set', successor, 'kind=seat', 'parent=coordinator')
+        successor = test_cw.pending_successor(self.root, name="pending", seat='coordinator-alt')
         commands = [(['adopt', '--from', str(self.old)], self.fresh),
                     (['--accept'], {'HC_TERMINAL_ID': 't3', 'COWORK_TASK': str(successor)})]
         procs = [subprocess.Popen([sys.executable, str(test_cw.CW), 'handover', *args], cwd=self.root,

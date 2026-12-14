@@ -87,6 +87,24 @@ class MonitorTests(unittest.IsolatedAsyncioTestCase):
             self.add()
             self.assertTrue(monitor.active(self.root, self.path))
 
+    async def test_state_block_pauses_and_unblock_resumes_existing_schedule(self):
+        self.path.write_text(records.state_append(self.path.read_text(), 'BLOCKED: waiting for approval'))
+        await self.assert_inactive('paused (blocked)')
+        self.path.write_text(records.state_append(self.path.read_text(), 'UNBLOCKED: approved'))
+        self.assertTrue(monitor.active(self.root, self.path))
+        self.assertIn('; active;', monitor.lines(self.root)[0])
+        await self.due()
+        self.assertEqual([r[:2] for r in self.requests], [('get', 't8'), ('send', 't8')])
+
+    async def test_state_block_during_inspection_cancels_before_send(self):
+        async def block(verb, target, *args):
+            result = await self.hc(verb, target, *args)
+            self.path.write_text(records.state_append(self.path.read_text(), 'BLOCKED: stop'))
+            return result
+        await monitor.tick(self.root, self.schedule, block, now=monitor.read(self.root, self.schedule)['next_due'])
+        self.assertEqual(self.requests, [('get', 't8', '--json')])
+        self.assertFalse(monitor.active(self.root, self.path))
+
     async def test_reject_coordinator_and_open_chat_header_or_override(self):
         self.change(terminal='coord (t1)')
         await self.assert_inactive('inactive (coordinator target)')
@@ -429,6 +447,7 @@ cmd = args[0]""")
             self.assertIsNone(proc.poll())
             owner = json.loads((self.root / 'cowork/.watch.lock').read_text())
             self.assertTrue(owner['monitor_timers'])
+            self.assertTrue(owner['compact_read_receipts'])
             started = time.monotonic()
             monitor.remove(self.root, other)
             self.assertLess(time.monotonic() - started, 1)
@@ -601,17 +620,65 @@ cmd = args[0]""")
             guard.flush()
             self.clear_calls()
             result = self.cw('monitor', 'add', self.path, '--every', '2h')
-            self.assertEqual(result.stdout.count(watch.MONITOR_RESTART_WARNING), 1)
-            self.assertIn(watch.MONITOR_RESTART_WARNING, self.cw('status').stdout)
-            self.assertIn(watch.MONITOR_RESTART_WARNING, self.cw('status', '--compact').stdout)
+            warning = '! watcher lacks monitor timers and compact read receipts'
+            self.assertEqual(result.stdout.count(warning), 1)
+            self.assertIn(warning, self.cw('status').stdout)
+            self.assertIn(warning, self.cw('status', '--compact').stdout)
             self.assertFalse(self.calls())
             guard.seek(0)
             guard.truncate()
-            json.dump(dict(name='new-watch', tid='t88', monitor_timers=True), guard)
+            json.dump(dict(name='new-watch', tid='t88', monitor_timers=True, compact_read_receipts=True), guard)
             guard.flush()
             result = self.cw('monitor', 'add', self.path, '--every', '2h')
-            self.assertNotIn(watch.MONITOR_RESTART_WARNING, result.stdout)
-            self.assertNotIn(watch.MONITOR_RESTART_WARNING, self.cw('status').stdout)
+            self.assertNotIn('watcher lacks', result.stdout)
+            self.assertNotIn('watcher lacks', self.cw('status').stdout)
+
+    def test_watcher_restart_guidance_tracks_capabilities_and_preserves_mode(self):
+        lock = self.root / 'cowork/.watch.lock'
+        self.clear_calls()
+        with watch.watch_lease(lock, 'busy') as guard:
+            for monitored in (True, False):
+                if not monitored:
+                    self.cw('monitor', 'rm', self.path)
+                for notify_only in (True, False):
+                    for missing in ('compact_read_receipts', 'monitor_timers', None):
+                        info = dict(name='watch', tid='t88', managed='managed-tag', monitor_timers=True, compact_read_receipts=True,
+                                    argv=watch.watcher_command(self.root, notify_only))
+                        info.pop(missing, None)
+                        guard.seek(0)
+                        guard.truncate()
+                        json.dump(info, guard)
+                        guard.flush()
+                        for command in (('watch', 'start'), ('status',), ('status', '--compact')):
+                            with self.subTest(monitored=monitored, mode=notify_only, missing=missing, command=command):
+                                out = self.cw(*command).stdout
+                                if not missing:
+                                    self.assertNotIn('watcher lacks', out)
+                                    continue
+                                self.assertEqual(out.count('! watcher lacks'), 1)
+                                self.assertIn('! watcher lacks ' + missing.replace('_', ' '), out)
+                                mode = ' --notify-only' if notify_only else ''
+                                self.assertIn(f"'cowork/cw watch stop' then 'cowork/cw watch start{mode}'", out)
+                                if command[0] == 'status':
+                                    self.assertIn(' ! watcher lacks', out.split('Details:\n')[1])
+        self.assertFalse(self.calls())
+
+    def test_foreground_watcher_warning_requires_manual_interrupt_and_same_mode(self):
+        lock = self.root / 'cowork/.watch.lock'
+        self.clear_calls()
+        with watch.watch_lease(lock, 'busy') as guard:
+            for argv in (None, watch.watcher_command(self.root, True)):
+                guard.seek(0)
+                guard.truncate()
+                json.dump(dict(name='watch', tid='t88', monitor_timers=True, managed=None, argv=argv), guard)
+                guard.flush()
+                for command in (('watch', 'start'), ('status',), ('status', '--compact')):
+                    out = self.cw(*command).stdout
+                    self.assertIn('interrupt the foreground watcher', out)
+                    self.assertIn('restart it manually in its previous mode', out)
+                    self.assertEqual('--notify-only' in out, bool(argv))
+                    self.assertNotIn('watch stop', out)
+        self.assertFalse(self.calls())
 
     def test_real_watcher_process_ticks_without_event_traffic(self):
         fake = self.work / 'fake-bin/hc'

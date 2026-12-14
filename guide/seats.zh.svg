@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 660" width="960" height="660" role="img" aria-labelledby="title desc">
   <title id="title">agent-co-work 席位协作与交接</title>
-  <desc id="desc">详细五泳道席位协作图：展示你、协调员、顾问、执行者（重型 / 轻量 / 文本，复用热执行者）与审计员在五个阶段（Direction、Plan、Brief、执行与审查、Wrap-up）中的分工，含五张用户决策卡片、你泳道下方随时同意高风险操作横带、右侧按需 discussion / 可选 research 独立席位、协调员标签区内的交接标记（约 50-60% 上下文或 &gt;1h 空闲），以及底部轻量单行绿/黄/红三档风险审查与每项目一位协调员示意。</desc>
+  <desc id="desc">详细五泳道席位协作图：展示你、协调员、顾问、执行者（重型 / 轻量 / 文本，复用热执行者）与审计员在五个阶段（Direction、Plan、Brief、执行与审查、Wrap-up）中的分工，含五张用户决策卡片、你泳道下方随时同意高风险操作横带、右侧按需 discussion / 可选 research 独立席位、协调员标签区内的交接标记（约 50-60% 上下文；长空闲前先暂存），以及底部轻量单行绿/黄/红三档风险审查与每项目一位协调员示意。</desc>
   <style>
     :root {
       --bg: #f6f7f9;
@@ -174,7 +174,7 @@
   <rect x="20" y="309" width="131" height="49" rx="6" class="ho-pill"/>
   <text x="27" y="323" class="ho-title">→ 交接</text>
   <text x="27" y="337" class="ho-sub">约 50-60% 上下文</text>
-  <text x="27" y="350" class="ho-sub">或 &gt;1h 空闲</text>
+  <text x="27" y="350" class="ho-sub">长空闲前先暂存</text>
 
   <rect x="12" y="372" width="936" height="56" rx="8" class="lane-odd"/>
   <rect x="12" y="372" width="4" height="56" rx="2" class="lane-bar-muted"/>

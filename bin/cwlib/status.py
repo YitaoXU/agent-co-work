@@ -162,18 +162,15 @@ def collect_status(root, for_handover=False):
 def status(root, compact=False):
     board = collect_status(root)
     path = core.inside(root, 'cowork') / '.watch.lock'
+    held, owner = watch.watch_lock_info(path)
     if path.exists():
-        held, owner = watch.watch_lock_info(path)
-        board['Details'].append(f'watcher: {"running" if held else "stopped"} {owner.get("name", "-")} ({owner.get("tid") or "-"})')
+        detail = f'watcher: {"running" if held else "stopped"} {owner.get("name", "-")} ({owner.get("tid") or "-"})'
+        if held and (warning := watch.restart_warning(owner)):
+            detail += ' ' + warning
+        board['Details'].append(detail)
     monitored = monitor.lines(root)
     if monitored:
-        held, owner = watch.watch_lock_info(path)
-        warning = []
-        if not held:
-            warning.append('! watcher stopped')
-        elif not owner.get('monitor_timers'):
-            warning.append(watch.MONITOR_RESTART_WARNING)
-        board['Monitors'] = monitored + warning
+        board['Monitors'] = monitored if held else monitored + ['! watcher stopped']
     if compact:
         board['Details'] = [line for line in board['Details'] if ' ! ' in line or line.startswith('lock ')]
         if not any(board.values()):

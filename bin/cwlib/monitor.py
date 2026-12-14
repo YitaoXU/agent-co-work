@@ -90,12 +90,14 @@ def terminal_binding(values):
     return (named[2], named[1]) if named else (header, header)
 
 
-def ineligible_reason(root, task, values, data_target=None, live=None):
+def ineligible_reason(root, task, text, values, data_target=None, live=None):
     """Check both the owning seat and the current destination, including pinned overrides."""
     if values.get('seat') in (*core.COORDINATOR_SEATS, *core.CHAT_SEATS):
         return 'disallowed seat'
     if values['status'] in ('wrap-up', 'closed', 'blocked'):
         return f'status={values["status"]}'
+    if records.state_blocked(text):
+        return 'status=blocked'
     key, name = terminal_binding(values)
     target = data_target or key
     if target == '-':
@@ -143,7 +145,7 @@ def add(root, args):
         raise core.CWError('--target needs a terminal ID, for example t8.')
     with task_lock(root, args.taskfile), core.directory_lock(root / 'cowork'):
         task, text, values = records.load_task(root, args.taskfile)
-        reason = ineligible_reason(root, task, values, args.target)
+        reason = ineligible_reason(root, task, text, values, args.target)
         if reason:
             if reason == 'status=closed':
                 raise core.CWError('Cannot add a monitor to a closed task.')
@@ -185,8 +187,8 @@ def active(root, task):
         data = read(root, path)
         if data.get('until') is not None and time.time() >= data['until']:
             return False
-        task, _, values = records.load_task(root, task)
-        return ineligible_reason(root, task, values, data.get('target')) is None
+        task, text, values = records.load_task(root, task)
+        return ineligible_reason(root, task, text, values, data.get('target')) is None
     except (core.CWError, OSError, ValueError, KeyError):
         return False
 
@@ -201,9 +203,9 @@ def lines(root):
     result = []
     for path, data in entries(root):
         try:
-            task, _, values = records.load_task(root, data['taskfile'])
+            task, text, values = records.load_task(root, data['taskfile'])
             target = data.get('target') or terminal_binding(values)[0]
-            reason = ineligible_reason(root, task, values, data.get('target'))
+            reason = ineligible_reason(root, task, text, values, data.get('target'))
         except (core.CWError, OSError, ValueError):
             target = data.get('target') or 'missing record'
             reason = 'unreadable record or routing'
@@ -254,8 +256,8 @@ async def tick(root, path, hc, now=None):
         data = read(root, path)
         if now < data['next_due'] or (data['until'] is not None and now >= data['until']):
             return
-        task, _, values = records.load_task(root, data['taskfile'])
-        if ineligible_reason(root, task, values, data.get('target')):
+        task, text, values = records.load_task(root, data['taskfile'])
+        if ineligible_reason(root, task, text, values, data.get('target')):
             return
         data['next_due'] = now + data['every']
         core.write(root, path, json.dumps(data, indent=2) + '\n')
@@ -273,8 +275,8 @@ async def tick(root, path, hc, now=None):
             info = {'state': 'not_found'}
         # Removal/replacement, expiry, closure and a header change during inspection
         # cancel this check. Never write back an old generation after rm/add.
-        _, _, fresh = records.load_task(root, task)
-        if (not current(root, path, data) or ineligible_reason(root, task, fresh, data.get('target'), info)
+        _, text, fresh = records.load_task(root, task)
+        if (not current(root, path, data) or ineligible_reason(root, task, text, fresh, data.get('target'), info)
                 or (not data.get('target') and terminal_binding(fresh)[0] != target)
                 or (data['until'] is not None and time.time() >= data['until'])):
             outcome = 'cancelled'

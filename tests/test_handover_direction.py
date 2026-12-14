@@ -81,8 +81,7 @@ class HandoverDirectionTests(unittest.TestCase):
         self.cw('project', 'new', 'beta')
         beta = self.root / 'cowork/projects/beta/README.md'
         beta.write_text(records.replace_section(beta.read_text(), 'Direction', '`local.md`\n'))
-        successor = self.new('successor', seat='coordinator', kind='step')
-        self.cw('set', successor, 'kind=seat', 'parent=coordinator')
+        successor = test_cw.pending_successor(self.root)
         pack = self.cw('handover', 'pack', live=True)
         accept = self.cw('handover', '--accept', env={'HC_TERMINAL_ID': 't2', 'COWORK_TASK': str(successor)})
         adopt = self.cw('handover', 'adopt', env={'HC_TERMINAL_ID': 't3'})
