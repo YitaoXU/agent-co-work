@@ -5,7 +5,7 @@ description: Rules every agent-co-work seat follows; coordinators also load cowo
 
 # Seat rules
 
-Follow AGENTS.md; run `cowork/cw` standalone (no `&&`/`;`/`|` chains), prefer simple single commands.
+Follow AGENTS.md; run `cowork/cw` standalone (no `&&`/`;`/`|`), prefer simple single commands.
 
 ## Work
 
@@ -24,16 +24,16 @@ Follow AGENTS.md; run `cowork/cw` standalone (no `&&`/`;`/`|` chains), prefer si
 
 ## Reports and stops
 
-- Plain `cw report [--to <task>] "<conclusion>; <path>"` (1-line, no prose; never `--fyi`): MUST send for completion/stage wrap-up, stops/blockers/decisions, sync, gates (early gate, awaited phase/job, lock release/`next`), idle/waiting. Mid-run batch counts/checkpoints while continuing -> `State` (`--fyi` if notable; no wake). Run `cowork/cw report` + lock release/expect unsandboxed.
+- Plain `cw report [--to <task>] "<conclusion>; <path>"` (1-line, no prose; never `--fyi`): MUST send for completion/stage wrap-up, stops/blockers/decisions, sync, gates (early gate, awaited phase/job, lock release/`next`), idle/waiting. Non-blocking sub-stages/counts while continuing -> `State` (`--fyi` if notable; no wake). Run `cowork/cw report` + lock release/expect unsandboxed.
 - Stop: State `BLOCKED: <reason>` (`UNBLOCKED:` clears), then report.
-- Unexpected failure: stop+report state-changing work (launches/shared envs/moving or deleting data); re-runnable work fixes code until decision gate, frozen value, shared dep, or budget limit.
+- Unexpected failure: stop+report state-changing work (launches/shared envs/moving/deleting data); re-runnable work fixes code until decision gate, frozen value, shared dep/budget limit.
 - Sandbox errors never prove missing hardware/services: recheck in real context, note where.
 - Read evidence before concluding. Advisors cite path/cmd output per fact (<=2 rounds). Auditors: fresh session, never author, findings in outputs.
 - To user (not `cw report`): end decisions with 1 `**▶ Decision needed**` block (chat language/question tool); open completions/Wrap-ups/failed gates/escalations (not routine) with 2-3 line `diff` (`+` done/rec, `-` risk); numbered bold self-contained questions (rec first); code-quote names/paths/numbers; no ANSI/HTML/LaTeX color; long math once in `.md` (chat: 2-3 lines+`file://`).
 
 ## Git and code
 
-- Never stage/commit (`mv`, not `git mv`), `git reset --hard`, `checkout -- .`, `restore .`, `clean`, `stash`, `push --force` or rewrite history.
+- Never stage/commit (`mv`, not `git mv`), `git reset --hard`, `checkout -- .`, `restore .`, `clean`, `stash`, `push --force`, rewrite history.
 - Work only in project root or `.worktrees/<task>`.
 - Code: simple, general; extend owning module; delete superseded code/tests; compat only for named retained artifacts; no case/run literals in shared layers; core compute edits -> new runs only (record commit).
 - Tests: nontrivial logic, regressions, critical-path preflight/e2e (not mocks alone); docs: link/lint checks.
@@ -41,7 +41,7 @@ Follow AGENTS.md; run `cowork/cw` standalone (no `&&`/`;`/`|` chains), prefer si
 
 ## Locks and jobs
 
-- Check host/resources before `cw lock take`; multi-resource phases reserve via `next`, take in fixed order, hold on failure, advance `next` after verify; locks never replace host guards.
+- Check host/resources before `cw lock take`; multi-resource phases reserve via `next`, fixed-order take, hold on failure, advance `next` after verify; locks never replace host guards.
 - `cw lock expect`: advisory (never early launch); `cw lock release <r> --evidence <path>` is the phase report; exit 3/error -> check `cw status` before retry.
-- Lock release, data return, closure, archiving: separate State lines (time+evidence path).
-- Detached long job: `cw monitor add <taskfile> --every 2h` (`10m` near end, `--until` hard stop); record path+target; `cw monitor rm` before close. Heavy before long wait: `/compact`.
+- Lock release, data return, close, archive: separate State lines (time+evidence path).
+- Detached/remote jobs >3-5m: no short `sleep`/`ssh`/`wait` polls; run detached + `cw monitor add <taskfile> --every 2h` (`10m` near end, `--until` stop; record path+target; `cw monitor rm` before close) & end turn, or 1 remote wait script; keep log/stdout lean.
