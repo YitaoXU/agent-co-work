@@ -1,6 +1,6 @@
 """Monitor scheduling, delivery, lifecycle guards and CLI integration."""
 import asyncio
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
 import os
@@ -38,10 +38,12 @@ class MonitorTests(unittest.IsolatedAsyncioTestCase):
     def change(self, **values):
         self.path.write_text(records.edit_header(self.path.read_text(), values, self.path))
 
-    def add(self, *options):
-        args = cli.parser().parse_args(['monitor', 'add', str(self.path), '--every', '1m', *options])
-        with redirect_stdout(io.StringIO()):
+    def add(self, *options, every='1m'):
+        cadence = ['--every', every] if every is not None else []
+        args = cli.parser().parse_args(['monitor', 'add', str(self.path), *cadence, *options])
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as errors:
             monitor.add(self.root, args)
+        return errors.getvalue()
 
     async def hc(self, verb, target, *args):
         self.requests.append((verb, target, *args))
@@ -192,12 +194,311 @@ class MonitorTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.requests)
         await self.due(extra=3600)
         self.assertEqual(len([r for r in self.requests if r[0] == 'send']), 1)
-        self.assertIn('[cw monitor] scheduled check: ' + test_cw.DAY + '/work;', self.requests[-1][2])
+        self.assertEqual(self.requests[-1][2], f'[cw monitor] scheduled check: {test_cw.DAY}/work; '
+                         'check job status/log tail only (no full audit/analysis while running; '
+                         'no in-session polling); end turn if unchanged')
         after = monitor.read(self.root, self.schedule)
         self.assertEqual(after['next_due'], data['next_due'] + 3660)
         await monitor.tick(self.root, self.schedule, self.hc, now=after['next_due'] - 1)
         self.assertEqual(len(self.monitor_log.read_text().splitlines()), 1)
         self.assertNotIn('--force', str(self.requests))
+
+    async def test_file_trigger_once_with_hourly_fallback(self):
+        with self.assertRaisesRegex(core.CWError, '--every or --on-file'):
+            self.add(every=None)
+        self.assertEqual(self.add('--on-file', './job//done', every=None), '')
+        data = monitor.read(self.root, self.schedule)
+        self.assertEqual(data['every'], 3600)
+        self.assertEqual(data['on_file'], 'job/done')
+        self.assertIn('; every 1h; target current terminal header; until -; on-file job/done', self.path.read_text())
+        self.assertTrue(monitor.lines(self.root)[0].endswith('; on-file job/done'))
+        due = data['next_due']
+        (self.root / 'job').mkdir()
+        (self.root / 'job/done').touch()
+        await monitor.tick(self.root, self.schedule, self.hc, now=due - 1)
+        self.assertEqual(self.requests[-1], ('send', 't8',
+                         f'[cw monitor] trigger file detected (job/done): {test_cw.DAY}/work; '
+                         'inspect job completion/error, remove monitor before closing, and proceed per Brief', '--json'))
+        self.assertIn('sent (on-file)', self.monitor_log.read_text())
+        after = monitor.read(self.root, self.schedule)
+        self.assertTrue(after['on_file_fired'])
+        self.assertIsNone(after['on_file_retry_at'])
+        self.assertEqual(after['next_due'], due - 1 + 3600)
+        self.assertTrue(monitor.lines(self.root)[0].endswith('; on-file job/done (fired)'))
+        self.assertTrue(monitor.active(self.root, self.path))
+        with self.assertRaisesRegex(core.CWError, 'monitor rm'):
+            monitor.refuse_close(self.root, self.path)
+        await monitor.tick(self.root, self.schedule, self.hc, now=due)
+        self.assertEqual(len(self.requests), 2)
+        await self.due()
+        self.assertIn('scheduled check:', self.requests[-1][2])
+
+    def test_invalid_trigger_add_preserves_previous_schedule_and_record(self):
+        before = self.schedule.read_bytes(), self.path.read_bytes()
+        (self.root / 'stale').touch()
+        (self.root / 'link').symlink_to(self.root)
+        (self.root / 'leaf').symlink_to(self.root / 'stale')
+        (self.root / 'broken').symlink_to(self.root / 'missing')
+        for rel in ('', '.', '..', '../escape', 'job/../../escape', str(self.work / 'outside'),
+                    str(self.root), 'bad\npath', 'link/done', 'leaf', 'broken', 'stale/done', 'cowork'):
+            with self.subTest(rel=rel), self.assertRaises(core.CWError):
+                self.add('--on-file', rel)
+        with self.assertRaises(core.CWError) as error:
+            self.add('--on-file', 'stale')
+        self.assertEqual(str(error.exception),
+                         '--on-file path already exists: stale; inspect the job or remove the stale file first.')
+        self.assertEqual((self.schedule.read_bytes(), self.path.read_bytes()), before)
+
+    async def test_trigger_parent_swap_preserves_fallback_and_real_wake(self):
+        job = self.root / 'job'
+        saved = self.root / 'saved'
+        sibling = self.work / 'sibling'
+        (job / 'run').mkdir(parents=True)
+        (sibling / 'run').mkdir(parents=True)
+        (sibling / 'run/flag').touch()
+        self.add('--on-file', 'job/run/flag', every=None)
+        due = monitor.read(self.root, self.schedule)['next_due']
+        before = self.schedule.read_bytes()
+        real_open = os.open
+
+        def swap_parent(name, flags, *args, **kwargs):
+            fd = real_open(name, flags, *args, **kwargs)
+            if name == 'job' and kwargs.get('dir_fd') is not None:
+                job.rename(saved)
+                job.symlink_to(sibling)
+            return fd
+
+        with mock.patch.object(os, 'open', swap_parent):
+            await monitor.tick(self.root, self.schedule, self.hc, now=due - 1)
+        self.assertTrue(job.is_symlink())
+        self.assertFalse((saved / 'run/flag').exists())
+        self.assertEqual(self.schedule.read_bytes(), before)
+        self.assertFalse(self.requests)
+        self.assertFalse(self.monitor_log.exists())
+        await monitor.tick(self.root, self.schedule, self.hc, now=due)
+        self.assertIn('scheduled check:', self.requests[-1][2])
+        job.unlink()
+        saved.rename(job)
+        (job / 'run/flag').touch()
+        await monitor.tick(self.root, self.schedule, self.hc, now=due + 1)
+        await monitor.tick(self.root, self.schedule, self.hc, now=due + 32)
+        sends = [r[2] for r in self.requests if r[0] == 'send']
+        self.assertEqual(len(sends), 2)
+        self.assertIn('trigger file detected (job/run/flag)', sends[-1])
+        self.assertTrue(monitor.read(self.root, self.schedule)['on_file_fired'])
+
+    def test_unsearchable_parent_and_dangling_leaf_refuse_install_without_mutation(self):
+        parent = self.root / 'private'
+        parent.mkdir()
+        (parent / 'stale').touch()
+        (parent / 'dangling').symlink_to(parent / 'absent')
+        before = self.schedule.read_bytes(), self.path.read_bytes()
+        with self.assertRaisesRegex(core.CWError, 'path already exists: private/dangling'):
+            self.add('--on-file', 'private/dangling')
+        mode = parent.stat().st_mode & 0o777
+        try:
+            parent.chmod(0)
+            # Privileged processes may still see the stale entry and must reject it too.
+            with self.assertRaisesRegex(core.CWError, 'private/stale'):
+                self.add('--on-file', 'private/stale')
+        finally:
+            parent.chmod(mode)
+        self.assertTrue((parent / 'stale').is_file())
+        self.assertEqual((self.schedule.read_bytes(), self.path.read_bytes()), before)
+
+    async def test_leaf_lookup_failure_refuses_install_and_keeps_fallback(self):
+        (self.root / 'job').mkdir()
+        self.add('--on-file', 'job/flag', every=None)
+        due = monitor.read(self.root, self.schedule)['next_due']
+        (self.root / 'job/flag').touch()
+        before = self.schedule.read_bytes(), self.path.read_bytes()
+        real_lstat = os.lstat
+
+        def denied(name, *args, **kwargs):
+            if name == 'flag' and kwargs.get('dir_fd') is not None:
+                raise PermissionError('lookup denied')
+            return real_lstat(name, *args, **kwargs)
+
+        with mock.patch.object(os, 'lstat', denied):
+            with self.assertRaisesRegex(core.CWError, 'lookup denied'):
+                self.add('--on-file', 'job/flag')
+            with self.assertRaisesRegex(core.CWError, 'lookup denied'):
+                monitor.read(self.root, self.schedule)
+            await monitor.tick(self.root, self.schedule, self.hc, now=due - 1)
+            self.assertEqual((self.schedule.read_bytes(), self.path.read_bytes()), before)
+            self.assertFalse(self.requests)
+            self.assertFalse(self.monitor_log.exists())
+            await monitor.tick(self.root, self.schedule, self.hc, now=due)
+        self.assertIn('scheduled check:', self.requests[-1][2])
+        self.assertFalse(monitor.read(self.root, self.schedule)['on_file_fired'])
+
+    async def test_trigger_missing_or_unsafe_is_silent_and_does_not_disable_timer(self):
+        (self.root / 'real').mkdir()
+        (self.root / 'real/done').touch()
+        for kind in ('missing', 'link', 'linked_parent', 'file_parent', 'directory', 'fifo'):
+            rel = kind + '/done'
+            self.add('--on-file', rel)
+            due = monitor.read(self.root, self.schedule)['next_due']
+            before = self.schedule.read_bytes()
+            parent = self.root / kind
+            if kind == 'linked_parent':
+                parent.symlink_to(self.root / 'real')
+            elif kind == 'file_parent':
+                parent.touch()
+            elif kind != 'missing':
+                parent.mkdir()
+                if kind == 'link':
+                    (parent / 'done').symlink_to(self.root / 'real/done')
+                elif kind == 'directory':
+                    (parent / 'done').mkdir()
+                else:
+                    os.mkfifo(parent / 'done')
+            if kind in ('link', 'linked_parent', 'file_parent'):
+                with self.assertRaises(core.CWError):
+                    monitor.read(self.root, self.schedule)
+                self.assertTrue(monitor.active(self.root, self.path))
+                self.assertIn('; active;', monitor.lines(self.root)[0])
+            with self.subTest(kind=kind), mock.patch.object(records, 'load_task', side_effect=AssertionError):
+                await monitor.tick(self.root, self.schedule, self.hc, now=due - 1)
+            self.assertEqual(self.schedule.read_bytes(), before)
+            self.assertFalse(self.requests)
+            self.assertFalse(self.monitor_log.exists())
+        await monitor.tick(self.root, self.schedule, self.hc, now=due)
+        self.assertIn('scheduled check:', self.requests[-1][2])
+
+    async def test_trigger_retries_busy_and_failed_send_after_thirty_seconds(self):
+        self.add('--on-file', 'done', every=None)
+        (self.root / 'done').touch()
+        now = time.time()
+        for state in ('working', 'blocked', 'unknown', 'idle'):
+            self.live['status']['state'] = state
+            async def failed(verb, target, *args):
+                claim = monitor.read(self.root, self.schedule)
+                self.assertEqual(claim['on_file_retry_at'], now + 30)
+                result = await self.hc(verb, target, *args)
+                if verb == 'send':
+                    raise core.CWError('delivery failed')
+                return result
+            await monitor.tick(self.root, self.schedule, failed, now=now)
+            self.assertFalse(monitor.read(self.root, self.schedule)['on_file_fired'])
+            count = len(self.requests)
+            await monitor.tick(self.root, self.schedule, self.hc, now=now + 29)
+            self.assertEqual(len(self.requests), count)
+            now += 30
+        self.assertIn('failed: delivery failed', self.monitor_log.read_text())
+        self.live['status']['state'] = 'done'
+        await monitor.tick(self.root, self.schedule, self.hc, now=now)
+        self.assertTrue(monitor.read(self.root, self.schedule)['on_file_fired'])
+        self.assertEqual(len(self.monitor_log.read_text().splitlines()), 5)
+
+    async def test_trigger_delivery_survives_log_failure(self):
+        self.add('--on-file', 'done', every=None)
+        (self.root / 'done').touch()
+        self.monitor_log.mkdir(parents=True)
+        now = time.time()
+        with self.assertRaises(IsADirectoryError):
+            await monitor.tick(self.root, self.schedule, self.hc, now=now)
+        await monitor.tick(self.root, self.schedule, self.hc, now=now + 30)
+        self.assertEqual(len(self.requests), 2)
+        self.assertTrue(monitor.read(self.root, self.schedule)['on_file_fired'])
+
+    async def test_trigger_block_and_expiry_leave_claim_untouched(self):
+        self.add('--on-file', 'done', '--until', monitor.timestamp(time.time() + 300))
+        (self.root / 'done').touch()
+        before = self.schedule.read_bytes()
+        data = monitor.read(self.root, self.schedule)
+        await monitor.tick(self.root, self.schedule, self.hc, now=data['until'])
+        self.path.write_text(records.state_append(self.path.read_text(), 'BLOCKED: waiting'))
+        await self.due()
+        self.assertEqual(self.schedule.read_bytes(), before)
+        self.assertFalse(self.requests)
+        self.assertFalse(self.monitor_log.exists())
+        self.path.write_text(records.state_append(self.path.read_text(), 'UNBLOCKED: ready'))
+        await self.due()
+        self.assertEqual(len(self.requests), 2)
+        self.assertIn('trigger file detected', self.requests[-1][2])
+        self.assertEqual(monitor.read(self.root, self.schedule)['next_due'], data['next_due'] + 60)
+
+    async def test_trigger_dead_target_waits_for_fallback_and_alerts_once(self):
+        self.add('--on-file', 'done', every=None)
+        (self.root / 'done').touch()
+        now = time.time()
+        for dead in (dict(state='finished'), core.HCError('missing', {'kind': 'not_found'})):
+            self.live = dead
+            await monitor.tick(self.root, self.schedule, self.hc, now=now)
+            data = monitor.read(self.root, self.schedule)
+            self.assertFalse(data['on_file_fired'])
+            self.assertEqual(data['on_file_retry_at'], data['next_due'])
+            count = len(self.requests)
+            await monitor.tick(self.root, self.schedule, self.hc, now=now + 30)
+            self.assertEqual(len(self.requests), count)
+            now = data['next_due']
+        self.assertEqual([r[1] for r in self.requests if r[0] == 'send'], ['t1'])
+        self.live = dict(state='live', status=dict(state='idle'))
+        await self.due()
+        self.assertIn('trigger file detected', self.requests[-1][2])
+        self.assertIsNone(monitor.read(self.root, self.schedule)['alerted'])
+
+    async def test_trigger_newer_claim_cancels_inspection_and_replacement_survives_send(self):
+        self.add('--on-file', 'done', every=None)
+        (self.root / 'done').touch()
+        now = time.time()
+        async def changed(verb, target, *args):
+            result = await self.hc(verb, target, *args)
+            data = monitor.read(self.root, self.schedule)
+            data['on_file_retry_at'] = now + 60
+            self.schedule.write_text(json.dumps(data))
+            return result
+        await monitor.tick(self.root, self.schedule, changed, now=now)
+        self.assertEqual(self.requests, [('get', 't8', '--json')])
+        self.assertIn('cancelled', self.monitor_log.read_text())
+        async def replaced(verb, target, *args):
+            result = await self.hc(verb, target, *args)
+            if verb == 'send':
+                self.add('--on-file', 'other')
+            return result
+        await monitor.tick(self.root, self.schedule, replaced, now=now + 60)
+        data = monitor.read(self.root, self.schedule)
+        self.assertEqual(data['on_file'], 'other')
+        self.assertFalse(data['on_file_fired'])
+        self.assertIsNone(data['on_file_retry_at'])
+
+    async def test_legacy_schedule_and_invalid_trigger_fields(self):
+        legacy = json.loads(self.schedule.read_text())
+        for key in ('on_file', 'on_file_fired', 'on_file_retry_at'):
+            legacy.pop(key, None)
+        self.schedule.write_text(json.dumps(legacy))
+        data = monitor.read(self.root, self.schedule)
+        self.assertIsNone(data['on_file'])
+        self.assertFalse(data['on_file_fired'])
+        self.assertIsNone(data['on_file_retry_at'])
+        await self.due()
+        self.assertIn('scheduled check:', self.requests[-1][2])
+        for key, value in (('on_file', 1), ('on_file', '../bad'), ('on_file', 'a//b'),
+                           ('on_file_fired', 1), ('on_file_retry_at', True), ('on_file_retry_at', float('nan'))):
+            self.schedule.write_text(json.dumps({**legacy, key: value}))
+            with self.subTest(key=key, value=value), self.assertRaises(core.CWError):
+                monitor.read(self.root, self.schedule)
+
+    def test_short_interval_warning_boundaries_and_active_rows_only(self):
+        now = int(time.time())
+        with mock.patch.object(monitor.time, 'time', return_value=now):
+            self.assertEqual(self.add(every='20m'), '')
+            self.assertNotIn('short interval', monitor.lines(self.root)[0])
+            self.assertEqual(self.add('--until', monitor.timestamp(now + 5400)), '')
+            self.assertNotIn('short interval', monitor.lines(self.root)[0])
+            for options in ((), ('--until', monitor.timestamp(now + 5401))):
+                warning = self.add('--on-file', 'flag', *options, every='1199s')
+                self.assertEqual(len(warning.splitlines()), 1)
+                self.assertIn('short interval', warning)
+                self.assertTrue(monitor.lines(self.root)[0].endswith('; on-file flag ! short interval'))
+            for status in ('blocked', 'wrap-up', 'closed'):
+                self.change(status=status)
+                self.assertNotIn('short interval', monitor.lines(self.root)[0])
+            self.change(status='running')
+        for later in (now + 1, now + 5401):
+            with mock.patch.object(monitor.time, 'time', return_value=later):
+                self.assertNotIn('short interval', monitor.lines(self.root)[0])
 
     async def test_busy_unknown_done_and_current_header_override(self):
         for state in ('working', 'blocked', 'error', 'unknown', 'done'):
@@ -360,6 +661,22 @@ class MonitorTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('not_found', sent[0][2])
         self.assertIn('alerted t1: not_found', self.monitor_log.read_text())
 
+    async def test_expiry_during_timer_lock_wait_leaves_due_trigger_and_timer_untouched(self):
+        expiry = int(time.time()) + 120
+        self.add('--on-file', 'flag', '--until', monitor.timestamp(expiry))
+        (self.root / 'flag').touch()
+        before = self.schedule.read_bytes()
+        with mock.patch.object(monitor.time, 'time', return_value=expiry - 1) as wall:
+            with core.directory_lock(self.root / 'cowork'):
+                pending = asyncio.create_task(monitor.tick(self.root, self.schedule, self.hc))
+                await asyncio.sleep(0)
+                self.assertFalse(pending.done())
+                wall.return_value = expiry + 4
+            await pending
+        self.assertEqual(self.schedule.read_bytes(), before)
+        self.assertFalse(self.requests)
+        self.assertFalse(self.monitor_log.exists())
+
     async def test_timer_lock_wait_is_cancellable_during_stop(self):
         with core.directory_lock(self.root / 'cowork'):
             pending = asyncio.create_task(self.due())
@@ -448,6 +765,7 @@ cmd = args[0]""")
             owner = json.loads((self.root / 'cowork/.watch.lock').read_text())
             self.assertTrue(owner['monitor_timers'])
             self.assertTrue(owner['compact_read_receipts'])
+            self.assertTrue(owner['monitor_on_file'])
             started = time.monotonic()
             monitor.remove(self.root, other)
             self.assertLess(time.monotonic() - started, 1)
@@ -620,14 +938,15 @@ cmd = args[0]""")
             guard.flush()
             self.clear_calls()
             result = self.cw('monitor', 'add', self.path, '--every', '2h')
-            warning = '! watcher lacks monitor timers and compact read receipts'
+            warning = '! watcher lacks monitor timers, compact read receipts and on-file monitors'
             self.assertEqual(result.stdout.count(warning), 1)
             self.assertIn(warning, self.cw('status').stdout)
             self.assertIn(warning, self.cw('status', '--compact').stdout)
             self.assertFalse(self.calls())
             guard.seek(0)
             guard.truncate()
-            json.dump(dict(name='new-watch', tid='t88', monitor_timers=True, compact_read_receipts=True), guard)
+            json.dump(dict(name='new-watch', tid='t88', monitor_timers=True, compact_read_receipts=True,
+                           monitor_on_file=True), guard)
             guard.flush()
             result = self.cw('monitor', 'add', self.path, '--every', '2h')
             self.assertNotIn('watcher lacks', result.stdout)
@@ -641,8 +960,9 @@ cmd = args[0]""")
                 if not monitored:
                     self.cw('monitor', 'rm', self.path)
                 for notify_only in (True, False):
-                    for missing in ('compact_read_receipts', 'monitor_timers', None):
-                        info = dict(name='watch', tid='t88', managed='managed-tag', monitor_timers=True, compact_read_receipts=True,
+                    for missing in ('compact_read_receipts', 'monitor_timers', 'monitor_on_file', None):
+                        info = dict(name='watch', tid='t88', managed='managed-tag', monitor_timers=True,
+                                    compact_read_receipts=True, monitor_on_file=True,
                                     argv=watch.watcher_command(self.root, notify_only))
                         info.pop(missing, None)
                         guard.seek(0)
@@ -656,7 +976,8 @@ cmd = args[0]""")
                                     self.assertNotIn('watcher lacks', out)
                                     continue
                                 self.assertEqual(out.count('! watcher lacks'), 1)
-                                self.assertIn('! watcher lacks ' + missing.replace('_', ' '), out)
+                                label = 'on-file monitors' if missing == 'monitor_on_file' else missing.replace('_', ' ')
+                                self.assertIn('! watcher lacks ' + label, out)
                                 mode = ' --notify-only' if notify_only else ''
                                 self.assertIn(f"'cowork/cw watch stop' then 'cowork/cw watch start{mode}'", out)
                                 if command[0] == 'status':
@@ -701,6 +1022,13 @@ else:
                 time.sleep(0.05)
             self.assertTrue(self.monitor_log.exists())
             self.assertIn('sent', self.monitor_log.read_text())
+            self.add('--on-file', 'done', every=None)
+            (self.root / 'done').touch()
+            deadline = time.monotonic() + 6
+            while 'sent (on-file)' not in self.monitor_log.read_text() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertIn('sent (on-file)', self.monitor_log.read_text())
+            self.assertTrue(monitor.read(self.root, self.schedule)['on_file_fired'])
         finally:
             proc.send_signal(signal.SIGTERM)
             out, err = proc.communicate(timeout=5)

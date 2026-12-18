@@ -77,12 +77,14 @@ def watch_lock_info(path):
 
 def restart_warning(info):
     missing = [label for key, label in (('monitor_timers', 'monitor timers'),
-                                       ('compact_read_receipts', 'compact read receipts'))
+                                       ('compact_read_receipts', 'compact read receipts'),
+                                       ('monitor_on_file', 'on-file monitors'))
                if not info.get(key)]
     if not missing:
         return ''
     mode = ' --notify-only' if '--notify-only' in (info.get('argv') or []) else ''
-    warning = f"! watcher lacks {' and '.join(missing)}"
+    labels = ' and '.join(missing) if len(missing) < 3 else ', '.join(missing[:-1]) + ' and ' + missing[-1]
+    warning = f'! watcher lacks {labels}'
     if not info.get('managed'):
         return f'{warning}; interrupt the foreground watcher and restart it manually in its previous mode{mode}'
     return f"{warning}; run 'cowork/cw watch stop' then 'cowork/cw watch start{mode}'"
@@ -783,7 +785,7 @@ async def watch_foreground(root, notify_only):
         current = herdr.terminal(herdr.hc('get', tid, '--json')) if tid else {}
         labels = current.get('labels') or {}
         argv = current.get('argv')
-        info = dict(tid=tid, pid=os.getpid(), monitor_timers=True, compact_read_receipts=True,
+        info = dict(tid=tid, pid=os.getpid(), monitor_timers=True, compact_read_receipts=True, monitor_on_file=True,
                     name=current.get('name') or 'foreground',
                     space=labels.get('herdr.space'), started=dt.datetime.now(dt.timezone.utc).isoformat(),
                     created_ms=current.get('created_ms'), argv=argv if argv == watcher_command(root, notify_only) else None,

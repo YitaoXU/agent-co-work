@@ -7,7 +7,10 @@ import fcntl
 import json
 import math
 import os
+from pathlib import Path
 import re
+import stat
+import sys
 import time
 import uuid
 
@@ -44,7 +47,49 @@ def task_lock(root, task):
         yield
 
 
-def read(root, path):
+def on_file_relative(root, value):
+    if not isinstance(value, str) or not value.isprintable():
+        raise core.CWError('Invalid --on-file path.')
+    target = root / value
+    if target == root or '..' in target.parts or not target.is_relative_to(root):
+        raise core.CWError(f'--on-file must name a file inside the project: {value}')
+    return target.relative_to(root).as_posix()
+
+
+def on_file_mode(root, rel, *, installing=False):
+    """Pin each directory so a concurrent rename cannot redirect the next lookup."""
+    *parents, leaf = Path(rel).parts
+    flags = os.O_RDONLY | os.O_DIRECTORY
+    try:
+        dfd = os.open(root, flags)
+        try:
+            for part in parents:
+                previous = dfd
+                dfd = os.open(part, flags | os.O_NOFOLLOW, dir_fd=previous)
+                os.close(previous)
+            mode = os.lstat(leaf, dir_fd=dfd).st_mode
+        except FileNotFoundError:
+            return None
+        finally:
+            os.close(dfd)
+    except OSError as exc:
+        raise core.CWError(f'Cannot inspect --on-file path {rel}: {exc}') from exc
+    if installing:
+        raise core.CWError(f'--on-file path already exists: {rel}; inspect the job or remove the stale file first.')
+    if stat.S_ISLNK(mode):
+        raise core.CWError(f'--on-file must not use a symlink: {rel}')
+    return mode
+
+
+def is_regular_on_file(root, rel):
+    try:
+        mode = on_file_mode(root, rel)
+        return mode is not None and stat.S_ISREG(mode)
+    except (core.CWError, OSError):
+        return False
+
+
+def read(root, path, *, check_trigger=True):
     if path.is_symlink():
         raise core.CWError(f'Monitor must not be a symlink: {path}')
     data = json.loads(core.read(core.inside(root, path)))
@@ -56,8 +101,22 @@ def read(root, path):
     for key in ('every', 'next_due'):
         if type(data[key]) not in (int, float) or not math.isfinite(data[key]) or data[key] <= 0:
             raise core.CWError(f'Invalid monitor {key}: {path}')
-    if data.get('until') is not None and (type(data['until']) not in (int, float) or not math.isfinite(data['until'])):
-        raise core.CWError(f'Invalid monitor until: {path}')
+    for key in ('until', 'on_file_retry_at'):
+        if data.get(key) is not None and (type(data[key]) not in (int, float) or not math.isfinite(data[key])):
+            raise core.CWError(f'Invalid monitor {key}: {path}')
+    data.setdefault('on_file', None)
+    data.setdefault('on_file_retry_at', None)
+    if data.get('on_file_fired') is None:
+        data['on_file_fired'] = False
+    elif not isinstance(data['on_file_fired'], bool):
+        raise core.CWError(f'Invalid monitor on_file_fired: {path}')
+    rel = data['on_file']
+    if rel is not None:
+        if on_file_relative(root, rel) != rel:
+            raise core.CWError(f'Invalid monitor on_file: {path}')
+        if check_trigger:
+            on_file_mode(root, rel)
+            core.inside(root, rel)
     if data.get('target') is not None and not re.fullmatch(core.TID_RE, data['target']):
         raise core.CWError(f'Invalid monitor target: {path}')
     if not isinstance(data.get('generation'), str):
@@ -66,7 +125,8 @@ def read(root, path):
 
 
 def entries(root):
-    return [(path, read(root, path)) for path in sorted(directory(root).glob('*.json'))]
+    # A changed trigger cannot hide an installed fallback schedule from status.
+    return [(path, read(root, path, check_trigger=False)) for path in sorted(directory(root).glob('*.json'))]
 
 
 def timestamp(value):
@@ -127,8 +187,15 @@ def ineligible_reason(root, task, text, values, data_target=None, live=None):
     return None
 
 
+def short_interval(data, now):
+    return data['every'] < 1200 and (data.get('until') is None or data['until'] - now > 5400)
+
+
 def add(root, args):
-    every = duration(args.every)
+    if args.every is None and args.on_file is None:
+        raise core.CWError('Specify at least one of --every or --on-file.')
+    interval = '1h' if args.every is None else args.every
+    every = duration(interval)
     now = time.time()
     until = None
     if args.until:
@@ -156,10 +223,20 @@ def add(root, args):
         records.default_outputs(root, task, values)  # Validate before installing.
         data = dict(taskfile=str(task.relative_to(root)), every=every, until=until,
                     target=args.target, next_due=now + every, generation=uuid.uuid4().hex, alerted=None)
+        if args.on_file is not None:
+            rel = on_file_relative(root, args.on_file)
+            on_file_mode(root, rel, installing=True)
+            core.inside(root, rel)
+            data.update(on_file=rel, on_file_fired=False, on_file_retry_at=None)
         core.write(root, path, json.dumps(data, indent=2) + '\n')
         target = args.target or 'current terminal header'
-        line = f'{timestamp(now)}: MONITOR {path.relative_to(root)}; every {args.every}; target {target}; until {args.until or "-"}'
+        line = f'{timestamp(now)}: MONITOR {path.relative_to(root)}; every {interval}; target {target}; until {args.until or "-"}'
+        if data.get('on_file'):
+            line += f'; on-file {data["on_file"]}'
         core.write(root, task, records.state_append(text, line))
+    if short_interval(data, now):
+        print('Warning: short interval over a long window. Consider --on-file, --every 30m to 2h, or a nearer --until.',
+              file=sys.stderr)
     print(line)
 
 
@@ -184,7 +261,7 @@ def active(root, task):
         path = monitor_path(root, task)
         if not path.exists():
             return False
-        data = read(root, path)
+        data = read(root, path, check_trigger=False)
         if data.get('until') is not None and time.time() >= data['until']:
             return False
         task, text, values = records.load_task(root, task)
@@ -201,6 +278,7 @@ def refuse_close(root, task):
 
 def lines(root):
     result = []
+    now = time.time()
     for path, data in entries(root):
         try:
             task, text, values = records.load_task(root, data['taskfile'])
@@ -209,7 +287,7 @@ def lines(root):
         except (core.CWError, OSError, ValueError):
             target = data.get('target') or 'missing record'
             reason = 'unreadable record or routing'
-        if data['until'] is not None and time.time() >= data['until']:
+        if data['until'] is not None and now >= data['until']:
             state = 'expired'
         elif reason == 'status=blocked':
             state = 'paused (blocked)'
@@ -217,17 +295,23 @@ def lines(root):
             state = f'stopped ({values["status"]})'
         else:
             state = f'inactive ({reason})' if reason else 'active'
-        result.append(f'{records.task_identity(root, data["taskfile"])}: every {data["every"]}s; target {target}'
-                      f' ({"override" if data.get("target") else "header"}); {state}; next {timestamp(data["next_due"])};'
-                      f' until {timestamp(data["until"]) if data["until"] is not None else "-"}; {path.relative_to(root)}')
+        line = (f'{records.task_identity(root, data["taskfile"])}: every {data["every"]}s; target {target}'
+                f' ({"override" if data.get("target") else "header"}); {state}; next {timestamp(data["next_due"])};'
+                f' until {timestamp(data["until"]) if data["until"] is not None else "-"}; {path.relative_to(root)}')
+        if data.get('on_file'):
+            line += f'; on-file {data["on_file"]}' + (' (fired)' if data['on_file_fired'] else '')
+        if state == 'active' and short_interval(data, now):
+            line += ' ! short interval'
+        result.append(line)
     return result
 
 
-def current(root, path, data):
+def current(root, path, claimed):
     if not path.exists():
         return False
-    latest = read(root, path)
-    return latest['generation'] == data['generation'] and latest['next_due'] == data['next_due']
+    latest = read(root, path, check_trigger=False)
+    return all(latest.get(key) == claimed.get(key)
+               for key in ('generation', 'next_due', 'on_file_retry_at', 'on_file_fired'))
 
 
 @asynccontextmanager
@@ -249,23 +333,33 @@ async def timer_lock(root):
 
 async def tick(root, path, hc, now=None):
     """Claim one due check before I/O; missed intervals coalesce, including restarts."""
-    now = time.time() if now is None else now
     async with timer_lock(root):
+        now = time.time() if now is None else now
         if not path.exists():
             return
-        data = read(root, path)
-        if now < data['next_due'] or (data['until'] is not None and now >= data['until']):
+        # A changed filesystem entry disables only the trigger, never the fallback timer.
+        data = read(root, path, check_trigger=False)
+        if data['until'] is not None and now >= data['until']:
+            return
+        scheduled_due = now >= data['next_due']
+        file_due = (bool(data['on_file']) and not data['on_file_fired']
+                    and (data['on_file_retry_at'] is None or now >= data['on_file_retry_at'])
+                    and is_regular_on_file(root, data['on_file']))
+        if not (scheduled_due or file_due):
             return
         task, text, values = records.load_task(root, data['taskfile'])
         if ineligible_reason(root, task, text, values, data.get('target')):
             return
-        data['next_due'] = now + data['every']
+        if file_due:
+            data['on_file_retry_at'] = now + 30
+        if scheduled_due:
+            data['next_due'] = now + data['every']
         core.write(root, path, json.dumps(data, indent=2) + '\n')
+        claimed = dict(data)
     log = core.inside(root, records.default_outputs(root, task, values)) / 'monitor.log'
     target = data.get('target') or terminal_binding(values)[0]
     outcome = 'skipped'
     cancelled = False
-    alerted = data.get('alerted')
     try:
         try:
             info = herdr.terminal(await hc('get', target, '--json')) if target != '-' else {'state': 'not_found'}
@@ -276,12 +370,14 @@ async def tick(root, path, hc, now=None):
         # Removal/replacement, expiry, closure and a header change during inspection
         # cancel this check. Never write back an old generation after rm/add.
         _, text, fresh = records.load_task(root, task)
-        if (not current(root, path, data) or ineligible_reason(root, task, text, fresh, data.get('target'), info)
+        if (not current(root, path, claimed) or ineligible_reason(root, task, text, fresh, data.get('target'), info)
                 or (not data.get('target') and terminal_binding(fresh)[0] != target)
                 or (data['until'] is not None and time.time() >= data['until'])):
             outcome = 'cancelled'
         elif info.get('state') in ('finished', 'not_found'):
-            if alerted == target:
+            if file_due:
+                data['on_file_retry_at'] = data['next_due']
+            if data.get('alerted') == target:
                 outcome = 'unavailable (already alerted)'
             else:
                 dest, _ = coords.coordinator_address(root, task)
@@ -289,16 +385,25 @@ async def tick(root, path, hc, now=None):
                     raise core.CWError('No current coordinator to alert.')
                 await hc('send', dest, f'[cw monitor] {records.task_identity(root, task)} target {target} '
                          f'is {info["state"]}; inspect the task and its monitor.', '--json')
-                alerted = target
+                data['alerted'] = target
                 outcome = f'alerted {dest}: {info["state"]}'
         elif info.get('state') == 'live':
-            alerted = None
+            data['alerted'] = None
             state = (info.get('status') or {}).get('state', 'unknown')
             if state in ('idle', 'done'):
+                identity = records.task_identity(root, task)
+                if file_due:
+                    message = (f'[cw monitor] trigger file detected ({data["on_file"]}): {identity}; '
+                               'inspect job completion/error, remove monitor before closing, and proceed per Brief')
+                else:
+                    message = (f'[cw monitor] scheduled check: {identity}; check job status/log tail only '
+                               '(no full audit/analysis while running; no in-session polling); end turn if unchanged')
                 # Pin delivery to the inspected ID even when the header was a name.
-                await hc('send', info['address'], f"[cw monitor] scheduled check: {records.task_identity(root, task)}; "
-                         "read the job's log, do not poll in-session", '--json')
-                outcome = 'sent'
+                await hc('send', info['address'], message, '--json')
+                if file_due:
+                    data.update(on_file_fired=True, on_file_retry_at=None,
+                                next_due=max(data['next_due'], now + data['every']))
+                outcome = 'sent (on-file)' if file_due else 'sent'
             else:
                 outcome = f'skipped {state}'
         else:
@@ -310,15 +415,15 @@ async def tick(root, path, hc, now=None):
     except (core.CWError, OSError, ValueError, asyncio.TimeoutError) as exc:
         outcome = 'failed: ' + ' '.join(str(exc).split())
     finally:
+        # A log failure must not replay a successfully delivered trigger.
+        if not cancelled and outcome != 'cancelled' and data != claimed:
+            async with timer_lock(root):
+                if current(root, path, claimed):
+                    core.write(root, path, json.dumps(data, indent=2) + '\n')
         log = core.inside(root, log)
         log.parent.mkdir(parents=True, exist_ok=True)
         with log.open('a', encoding='utf-8') as stream:
             stream.write(f'{timestamp(now)} target={target} {outcome}\n')
-        if not cancelled and outcome != 'cancelled' and alerted != data.get('alerted'):
-            async with timer_lock(root):
-                if current(root, path, data):
-                    data['alerted'] = alerted
-                    core.write(root, path, json.dumps(data, indent=2) + '\n')
 
 
 async def run(root, hc, extra=None):
