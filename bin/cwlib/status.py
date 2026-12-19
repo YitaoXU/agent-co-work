@@ -6,7 +6,6 @@ import json
 import os
 import re
 import shlex
-import stat
 
 from . import coords, core, git, herdr, index, locks, monitor, records, report, seats, watch
 
@@ -103,31 +102,6 @@ def bounded_summary(lines, source):
     return '\n'.join([*lines, marker])
 
 
-def inbox_item(root, directory, name):
-    """Read a regular queue entry without following a replaced directory or file."""
-    if not name.endswith('.json') or not stat.S_ISREG(os.stat(name, dir_fd=directory, follow_symlinks=False).st_mode):
-        raise ValueError('expected a regular JSON file')
-    fd = os.open(name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=directory)
-    with os.fdopen(fd, 'r', encoding='utf-8') as stream:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            raise ValueError('expected a regular file')
-        item = json.load(stream)
-    if (not isinstance(item, dict) or type(item['queued_receipt']) is not int or item['queued_receipt'] < 1
-            or not all(isinstance(item[k], str) for k in ('sender_task', 'text', 'message'))
-            or not all(isinstance(item[k], bool) for k in ('directed', 'include_fyi'))
-            or records.task_identity(root, item['sender_task']) != item['sender_identity']):
-        raise ValueError('invalid queue fields')
-    if item['dest_kind'] == 'task':
-        records.task_identity(root, item['dest_task'])
-        if not isinstance(item['dest_label'], str) or not item['directed']:
-            raise ValueError('invalid peer')
-    elif item['dest_kind'] == 'coordinator' and 'dest_label' not in item:
-        records.project_name(item['dest_project'])
-    else:
-        raise ValueError('invalid destination')
-    return item
-
-
 def queue_snapshot(root, candidates, tasks, details):
     """Refresh entire candidate records so all delivery flags use the inbox snapshot."""
     rows, destinations, pending = [], [], {}
@@ -144,46 +118,30 @@ def queue_snapshot(root, candidates, tasks, details):
                 pending[str(path.relative_to(root)), number] = (label, payload)
         if not pending:
             return rows, destinations
-        resolver = watch.WatchEvents(root, True)
         try:
-            directory = os.open(report.inbox_directory(root), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        except FileNotFoundError:
-            pass
-        except (core.CWError, OSError) as exc:
-            details.append(f'.inbox ! unavailable inbox: {exc}')
-            return rows, destinations
-        else:
-            try:
-                for name in sorted(os.listdir(directory)):
+            with report.inbox_files(root) as (directory, names):
+                for name in names:
                     try:
-                        item = inbox_item(root, directory, name)
+                        item = report.inbox_item(root, directory, name)
                         key = item['sender_task'], item['queued_receipt']
                         if key not in pending:  # Acknowledged or superseded, awaiting watcher cleanup.
                             continue
                         label = item.get('dest_label', 'coordinator')
                         if pending[key] != (label, item['text']):
                             raise ValueError('queue receipt mismatch')
-                        if item['dest_kind'] == 'task':
+                        tid = report.resolve_destination(root, item)
+                        if item['dest_kind'] == 'task' and '/' not in label:
                             target = core.inside(root, item['dest_task'])
-                            # A new day's record can change name lookup after publication.
-                            if '/' in label:
-                                if records.resolve_task(root, item['sender_task'], label, [target]) != target:
-                                    raise ValueError('peer destination mismatch')
-                            elif target.stem != label:
-                                raise ValueError('peer destination mismatch')
-                            elif any(p.stem == label and p != target for p in tasks):
+                            if any(p.stem == label and p != target for p in tasks):
                                 details.append(f'{item["sender_identity"]} queued #{key[1]} ! ambiguous bare peer '
                                                f'name {label}. Inspect stored dest_task: {item["dest_task"]}')
-                        tid = resolver.resolve_destination(item)
                         destinations.append((item['sender_identity'], key[1], label, tid))
                         del pending[key]
                     except (core.CWError, OSError, KeyError, TypeError, ValueError, RecursionError) as exc:
                         details.append(f'.inbox/{name} ! invalid or unreadable inbox entry: {exc}')
-            except OSError as exc:
-                details.append(f'.inbox ! unavailable inbox: {exc}')
-                return rows, destinations
-            finally:
-                os.close(directory)
+        except (core.CWError, OSError) as exc:
+            details.append(f'.inbox ! unavailable inbox: {exc}')
+            return rows, destinations
         for (sender, number), (label, _) in pending.items():
             details.append(f'{sender} ! orphan queued receipt #{number} to {label} (no matching .inbox file)')
     return rows, destinations

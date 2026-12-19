@@ -585,6 +585,7 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
         self.snapshot()
         await self.tick()
         self.assertIn('error', self.verbs('send')[1][2])
+        self.assertFalse(self.verbs('read'))
 
     async def test_parent_suppression_handover_and_excluded_seats(self):
         self.watcher.notify_only = True
@@ -658,7 +659,7 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(self.verbs('send'))
         self.assertEqual(self.delays.count(12.0), 2)
 
-    async def test_idle_read_rechecks_latest_report_ownership_monitor_and_destination(self):
+    async def test_idle_probe_rechecks_latest_report_ownership_monitor_and_destination(self):
         self.live['status'] = dict(state='done')
         original = self.path.read_text()
         for change in ('report', 'owner', 'monitor', 'handover', 'fyi'):
@@ -667,9 +668,9 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
                 self.path.write_text(original)
                 self.address.write_text('* t1 coordinator\n')
                 self.requests.clear()
-                async def during_read(verb, *args, **kwargs):
+                async def during_probe(verb, *args, **kwargs):
                     result = await self.call(verb, *args, **kwargs)
-                    if verb == 'read' and len(self.verbs('read')) == 1:
+                    if verb == 'get' and len(self.verbs('get')) == 1:
                         if change == 'report':
                             self.receipt('REPORT (delivered): completed; log', 'delivered')
                             self.receipt('REPORT (read): completed; log', 'read')
@@ -682,10 +683,11 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
                         else:
                             self.receipt('REPORT (fyi): new; log', 'fyi')
                     return result
-                with mock.patch.object(watch, 'watch_hc', side_effect=during_read):
+                with mock.patch.object(watch, 'watch_hc', side_effect=during_probe):
                     self.turn()
                     await self.tick(12)
-                self.assertTrue(self.verbs('read'))
+                self.assertEqual(self.verbs('get')[0][1], 't8')
+                self.assertFalse(self.verbs('read'))
                 if change == 'handover':
                     self.assertEqual([call[1] for call in self.verbs('send')], ['t2'])
                 elif change == 'fyi':
@@ -825,12 +827,34 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(records.pending_fyi(self.path.read_text()))
 
     def test_plain_reports_classifies_only_outer_timestamped_notice(self):
-        plain = ['- 15:41 REPORT (delivered): done; out', '- 2026-12-02 15:42: LOCK gpu released',
+        plain = ['- REPORT (delivered): complete; out [receipt: 1]',
+                 '- REPORT to peer (t7) (queued): done; out [detail: ""] [receipt: 2]',
+                 '- REPORT to peer (skipped): unavailable; out', '- REPORT (undelivered): done; out',
+                 '- LOCK gpu-1 released (forced); evidence', '- LOCK gpu expected release soon',
+                 '- 15:41 REPORT (delivered): done; out', '- 2026-12-02 15:42: LOCK gpu released',
                  '- 2026-12-02T07:43:01+00:00: LOCK gpu expected release soon']
-        other = ['- 2026-12-02: REPORT (fyi): REPORT generated; file',
+        other = ['- REPORT coverage pending', '- 12:00 REPORT coverage pending',
+                 '- LOCK notes: expected behavior still under review', '- 12:45 LOCK notes: released build needs testing',
+                 '- REPORT (pending): done', '- REPORT (queued) missing colon', '- LOCK gpu releasing',
+                 '- REPORT to peer (read): REPORT (delivered): done; out',
+                 '- 2026-12-02: REPORT (fyi): REPORT generated; file',
                  '- REPORT (read): REPORT generated; file', '- REPORT (carried): LOCK gpu released; file',
                  '- Status: REPORT generated; file', '- Notes: LOCK gpu expected release soon']
         self.assertEqual(records.plain_reports('## State\n' + '\n'.join(plain + other)), set(plain))
+
+    async def test_report_prose_does_not_hide_idle(self):
+        self.live['status'] = dict(state='done')
+        self.snapshot()
+        for note in ('REPORT coverage pending', 'LOCK notes: expected behavior still under review',
+                     '12:45 LOCK notes: released build needs testing'):
+            with self.subTest(note=note):
+                self.requests.clear()
+                self.event('status', status=dict(state='working'))
+                self.path.write_text(records.state_append(self.path.read_text(), note))
+                self.event('status', status=dict(state='done'))
+                await self.tick()
+                self.assertEqual([call[2] for call in self.verbs('send')],
+                                 [f'[cw watch] t8 ({self.identity}) idle without a report; hc read t8 and check its State.'])
 
     async def test_ack_of_previous_report_during_warm_turn_does_not_hide_idle(self):
         self.live['status'] = dict(state='done')
@@ -900,53 +924,6 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
         self.turn()
         await self.tick(12)
         self.assertIn('idle (+1 FYI: submitted)', self.verbs('send')[-1][2])
-
-    def test_quota_reset_parses_known_notices_and_rejects_unknown(self):
-        import datetime as dt
-        from zoneinfo import ZoneInfo
-        now = dt.datetime(2026, 12, 10, 15, 30, tzinfo=ZoneInfo('Asia/Hong_Kong'))
-        claude = (test_cw.SCREENS / 'claude-usage-limit.txt').read_text()
-        codex = (test_cw.SCREENS / 'codex-usage-limit.txt').read_text()
-        self.assertEqual(watch.quota_reset(claude, now), now.replace(hour=19, minute=0))
-        self.assertEqual(watch.quota_reset(codex, now), now + dt.timedelta(hours=2, minutes=13))
-        cases = {
-            "You've hit your weekly limit · resets Dec 12, 9am (Asia/Hong_Kong)": now.replace(day=12, hour=9, minute=0),
-            'Limit reached · try again at 9:02 PM.': now.replace(hour=21, minute=2),
-            "You've hit your limit · resets 3pm": now.replace(hour=15, minute=0),  # Just passed: nudge now.
-            "You've hit your limit · resets 8am": now.replace(day=11, hour=8, minute=0),
-            "You've hit your limit · resets 7pm (Mars/Base)": None,
-            "You've hit your limit, please wait": None,
-            'resets 7pm': None,
-            'usage limit reached; resets 25:00': None,
-        }
-        for screen, expected in cases.items():
-            with self.subTest(screen=screen):
-                self.assertEqual(watch.quota_reset(screen, now), expected)
-        old = claude.replace('/upgrade', '\n'.join(['later output'] * 15))
-        self.assertIsNone(watch.quota_reset(old, now))  # Only the screen's tail counts.
-
-    async def test_usage_limit_nudges_the_seat_once_per_reset_instead_of_alerting(self):
-        self.screen = (test_cw.SCREENS / 'claude-usage-limit.txt').read_text()
-        self.live['status'] = dict(state='error')
-        self.snapshot()
-        await self.tick(12)
-        self.assertEqual(self.verbs('send'), [('send', 't8', watch.RESUME_NOTE, '--json')])
-        self.live['status'] = dict(state='done')
-        self.turn()  # Same reset still on screen: no second nudge; the usual idle note goes out.
-        await self.tick(12)
-        self.assertEqual(self.verbs('send')[-1][1:3], ('t1', f'[cw watch] t8 ({self.identity}) idle without a report; '
-                                                       'hc read t8 and check its State.'))
-        self.screen = self.screen.replace('7pm', '11pm')
-        self.turn()
-        await self.tick(12)
-        self.assertEqual([c[1] for c in self.verbs('send')], ['t8', 't1', 't8'])
-        self.screen = 'Error: connection reset by peer\n'  # Unknown format: existing error alert.
-        self.live['status'] = dict(state='error')
-        self.event('status', status=dict(state='working'))
-        self.event('status', status=dict(state='error'))
-        await self.tick(12)
-        self.assertEqual(self.verbs('send')[-1][1:3], ('t1', f'[cw watch] t8 ({self.identity}) reported an error; '
-                                                       'hc read t8 and answer per skill cowork.'))
 
     async def test_lock_idle_holder_and_stalled_queue_alert_once_per_episode(self):
         folder = self.root / 'cowork/locks'

@@ -1,9 +1,11 @@
 """Report delivery, receipts, and acknowledgement."""
 
+from contextlib import contextmanager
 import errno
 import json
 import os
 import re
+import stat
 import sys
 import time
 import uuid
@@ -68,6 +70,77 @@ def inbox_directory(root):
     if path.is_symlink():
         raise core.CWError(f'Inbox directory must not be a symlink: {path}')
     return core.inside(root, path)
+
+
+@contextmanager
+def inbox_files(root):
+    try:
+        directory = os.open(inbox_directory(root), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        yield None, ()
+        return
+    try:
+        yield directory, sorted(os.listdir(directory))
+    finally:
+        os.close(directory)
+
+
+def inbox_item(root, directory, name):
+    """Read a regular queue entry without following a replaced directory or file."""
+    if not name.endswith('.json') or not stat.S_ISREG(os.stat(name, dir_fd=directory, follow_symlinks=False).st_mode):
+        raise ValueError('expected a regular JSON file')
+    fd = os.open(name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=directory)
+    with os.fdopen(fd, 'r', encoding='utf-8') as stream:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError('expected a regular file')
+        item = json.load(stream)
+    if (not isinstance(item, dict) or type(item['queued_receipt']) is not int or item['queued_receipt'] < 1
+            or not all(isinstance(item[k], str) for k in ('sender_task', 'text', 'message'))
+            or not all(isinstance(item[k], bool) for k in ('directed', 'include_fyi'))
+            or records.task_identity(root, item['sender_task']) != item['sender_identity']):
+        raise ValueError('invalid queue fields')
+    if item['dest_kind'] == 'task':
+        records.task_identity(root, item['dest_task'])
+        if not isinstance(item['dest_label'], str) or not item['directed']:
+            raise ValueError('invalid peer')
+    elif item['dest_kind'] == 'coordinator' and 'dest_label' not in item:
+        records.project_name(item['dest_project'])
+    else:
+        raise ValueError('invalid destination')
+    item['_directory'], item['_file'] = os.fstat(directory), info
+    return item
+
+
+def unlink_inbox_item(path, item):
+    """Under the caller's lock, remove only the directory entry scanned before transport."""
+    try:
+        directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            if (os.path.samestat(item['_directory'], os.fstat(directory))
+                    and os.path.samestat(item['_file'], os.stat(path.name, dir_fd=directory, follow_symlinks=False))):
+                os.unlink(path.name, dir_fd=directory)
+        finally:
+            os.close(directory)
+    except OSError as exc:
+        if exc.errno not in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP):
+            print(f'Inbox cleanup {path}: {exc}', flush=True)
+
+
+def resolve_destination(root, item):
+    if item['dest_kind'] == 'coordinator':
+        rows = coords.coordinator_rows(root)
+        return rows.get(item['dest_project'], rows['*'])[0]
+    target = core.inside(root, item['dest_task'])
+    records.task_identity(root, target)
+    # Validate the published target, even if a newer record now has the same name.
+    if records.resolve_task(root, item['sender_task'], item['dest_label'], [target]) != target:
+        raise ValueError('peer destination mismatch')
+    try:
+        values = records.load_task(root, target)[2]
+    except FileNotFoundError:
+        return '-'
+    return '-' if values['status'] == 'closed' else records.task_terminal(values)
 
 
 def receipt(text, outcome, destination=None, detail='', marker=''):

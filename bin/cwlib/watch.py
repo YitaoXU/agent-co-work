@@ -9,7 +9,6 @@ import json
 import os
 import re
 import signal
-import stat
 import subprocess
 import sys
 import time
@@ -188,67 +187,6 @@ def runtime_cw_keys(root, screen, status):
     return approve.approval_keys(root, '\n'.join(active), 'agy', require_selected=True)
 
 
-LIMIT = re.compile(r'(?i)\b(?:usage limit|(?:hit|reached) your [\w -]{0,20}limit|limit reached|limit will reset)')
-RELATIVE = re.compile(r'(?i)\b(?:resets?|try again|available again)\s+in\s+'
-                      r'((?:\d+\s*(?:days?|hours?|hrs?|minutes?|mins?|[dhm])\b[,\s]*(?:and\s+)?)+)')
-ABSOLUTE = re.compile(r'(?i)\b(?:resets?(?:\s+at)?|try again at|available again at)\s+'
-                      r'(?:(?P<mon>jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(?P<day>\d{1,2})'
-                      r'(?:st|nd|rd|th)?,?\s*(?:(?P<year>\d{4}),?\s*)?(?:at\s+)?)?'
-                      r'(?P<hour>\d{1,2})(?::(?P<minute>\d{2}))?\s*(?P<ampm>[ap]\.?m\b\.?)?'
-                      r'(?:\s*\((?P<tz>UTC|[A-Za-z_]+(?:/[A-Za-z0-9_+-]+)+)\))?')
-MONTHS = 'jan feb mar apr may jun jul aug sep oct nov dec'.split()
-RESUME_NOTE = '[cw watch] usage limit reset; continue your Brief per skill cowork-worker.'
-
-
-def quota_reset(screen, now):
-    """Reset time of a usage-limit notice near the end of a screen, else None (unknown formats)."""
-    tail = [line.strip() for line in core.strip_ansi(screen).splitlines() if line.strip()][-15:]
-    for i in reversed([i for i, line in enumerate(tail) if LIMIT.search(line)]):
-        reset = notice_reset(' '.join(tail[i:i + 3]), now)
-        if reset is not None:
-            return reset
-    return None
-
-
-def notice_reset(text, now):
-    match = RELATIVE.search(text)
-    if match:
-        units = dict(d=86400, h=3600, m=60)
-        seconds = sum(int(n) * units[u[0].lower()] for n, u in re.findall(r'(\d+)\s*([a-zA-Z]+)', match[1]))
-        return now + dt.timedelta(seconds=seconds) if seconds else None
-    match = ABSOLUTE.search(text)
-    if not match or not (match['ampm'] or match['minute']):
-        return None
-    hour, minute = int(match['hour']), int(match['minute'] or 0)
-    if match['ampm']:
-        if not 1 <= hour <= 12:
-            return None
-        hour = hour % 12 + (12 if match['ampm'][0].lower() == 'p' else 0)
-    if hour > 23 or minute > 59:
-        return None
-    zone = now.tzinfo
-    if match['tz']:
-        try:
-            from zoneinfo import ZoneInfo
-            zone = ZoneInfo('UTC' if match['tz'].upper() == 'UTC' else match['tz'])
-        except (ImportError, ValueError, KeyError, OSError):
-            return None
-    local = now.astimezone(zone)
-    try:
-        if match['mon']:
-            year = int(match['year'] or local.year)
-            reset = local.replace(year=year, month=MONTHS.index(match['mon'].lower()) + 1, day=int(match['day']),
-                                  hour=hour, minute=minute, second=0, microsecond=0)
-            if not match['year'] and reset < local - dt.timedelta(days=1):
-                reset = reset.replace(year=year + 1)
-            return reset
-        reset = local.replace(hour=hour, minute=minute, second=0, microsecond=0)
-    except ValueError:
-        return None
-    # A time-only reset is within a day; one passed less than 6 h ago has already happened.
-    return reset + dt.timedelta(days=1) if reset <= local - dt.timedelta(hours=6) else reset
-
-
 BLOCKED_BATCH_WINDOW = 3.0
 IDLE_SETTLE = 2.5
 SPINNER = r'[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]'
@@ -310,7 +248,6 @@ class WatchEvents:
         self.lock_seen = {}
         self.lock_alerted = set()
         self.locks_due = 0
-        self.resumed = set()
         self.transport = hc
         self.alerts = {}
         self.gates = {}
@@ -326,17 +263,6 @@ class WatchEvents:
     def hc(self):
         return self.transport or watch_hc
 
-    def resolve_destination(self, item):
-        if item['dest_kind'] == 'coordinator':
-            rows = coords.coordinator_rows(self.root)
-            return rows.get(item['dest_project'], rows['*'])[0]
-        task_records.task_identity(self.root, item['dest_task'])
-        try:
-            values = task_records.load_task(self.root, item['dest_task'])[2]
-        except FileNotFoundError:
-            return '-'
-        return '-' if values['status'] == 'closed' else task_records.task_terminal(values)
-
     def pending_sender(self, path, item):
         """Called under the directory lock, including after transport I/O."""
         sender = item['sender_task']
@@ -345,34 +271,34 @@ class WatchEvents:
         sender, text, values = task_records.load_task(self.root, sender)
         key = (item.get('dest_label', 'coordinator'), item['text'])
         if values['status'] == 'closed' or task_records.queued_reports(text).get(key) != item['queued_receipt']:
-            path.unlink(missing_ok=True)
+            report.unlink_inbox_item(path, item)
             self.missing_since.pop(path, None)
             return None
         return sender, text, values
 
     async def inbox(self):
         groups = {}
-        paths = sorted(report.inbox_directory(self.root).glob('*.json'))
-        if not paths:
+        folder = report.inbox_directory(self.root)
+        if not any(folder.glob('*.json')):
             return groups
         async with monitor.timer_lock(self.root):
-            for path in paths:
-                try:
-                    if not stat.S_ISREG(path.lstat().st_mode):
-                        raise core.CWError('Expected a regular inbox file')
-                    item = json.loads(core.read(path))
-                    if path in self.inflight or not self.pending_sender(path, item):
-                        continue
-                    dest = self.resolve_destination(item)
-                    groups.setdefault(dest, []).append((path, item))
-                except (core.CWError, OSError, ValueError, KeyError, TypeError) as exc:
-                    print(f'Inbox {path}: {exc}', flush=True)
+            with report.inbox_files(self.root) as (directory, names):
+                for name in names:
+                    path = folder / name
+                    try:
+                        item = report.inbox_item(self.root, directory, name)
+                        if path in self.inflight or not self.pending_sender(path, item):
+                            continue
+                        dest = report.resolve_destination(self.root, item)
+                        groups.setdefault(dest, []).append((path, item))
+                    except (core.CWError, OSError, KeyError, TypeError, ValueError, RecursionError) as exc:
+                        print(f'Inbox {path}: {exc}', flush=True)
         return groups
 
     def finish_locked(self, dest, batch, outcome, detail='', *, expired=False):
         for path, item, marker in batch:
             pending = self.pending_sender(path, item)
-            if not pending or (expired and self.resolve_destination(item) != dest):
+            if not pending or (expired and report.resolve_destination(self.root, item) != dest):
                 continue
             sender, text, values = pending
             label = item.get('dest_label', 'coordinator')
@@ -389,7 +315,7 @@ class WatchEvents:
                             dest_kind='coordinator', dest_project=item['fallback_project'],
                             directed=True, include_fyi=False, text=item['text'], enqueued_at=time.time(),
                             message=report.fallback_message(item['message'], label, detail))
-                coordinator = self.resolve_destination(copy)
+                coordinator = report.resolve_destination(self.root, copy)
                 if report.is_self_copy(values, task_records.task_terminal(values), coordinator):
                     copy = None
             if copy:
@@ -399,7 +325,7 @@ class WatchEvents:
                     self.inbox_due.set()
             else:
                 core.write(self.root, sender, updated)
-            path.unlink(missing_ok=True)
+            report.unlink_inbox_item(path, item)
             self.missing_since.pop(path, None)
 
     async def finish(self, dest, batch, outcome, detail='', *, expired=False):
@@ -410,7 +336,7 @@ class WatchEvents:
     async def missing(self, dest, items):
         now = time.monotonic()
         expired = [(path, item, '') for path, item in items
-                   if path not in self.inflight and self.resolve_destination(item) == dest
+                   if path not in self.inflight and report.resolve_destination(self.root, item) == dest
                    and now - self.missing_since.setdefault(path, now) >= 15]
         await self.finish(dest, expired, 'undelivered', 'destination unavailable', expired=True)
 
@@ -444,7 +370,7 @@ class WatchEvents:
         messages, batch, carried, duplicates = {}, [], set(), []
         for path, item in items:
             pending = self.pending_sender(path, item)
-            if not pending or path in self.inflight or self.resolve_destination(item) != dest:
+            if not pending or path in self.inflight or report.resolve_destination(self.root, item) != dest:
                 continue
             sender, text, _ = pending
             key = (item['sender_identity'], dest, ' '.join(item['text'].split()))
@@ -832,8 +758,6 @@ class WatchEvents:
                             continue  # A still-blocked command after Enter needs a coordinator.
                         if reconsider:
                             continue
-                if reason in ('idle', 'error') and await self.quota_resume(tid, context):
-                    return
                 latest = context()
                 if not latest:
                     return
@@ -986,25 +910,6 @@ class WatchEvents:
             receipt = f'REPORT (carried): watcher idle note to {dest}{marker}'
             task_records.update_task(self.root, path, lambda current: task_records.receipt_append(current, receipt, 'carried'))
         print(f'Notified {dest}: {note}', flush=True)
-        return True
-
-    async def quota_resume(self, tid, context):
-        """Nudge a seat stopped by a usage limit shortly after its reset, once per reset.
-
-        False (the caller sends its usual note) when no new reset shows: unknown format or already nudged."""
-        screen = await watch_hc('read', tid, '--lines', '0', raw=True)
-        reset = quota_reset(screen, dt.datetime.now().astimezone())
-        key = (tid, reset.isoformat() if reset else None)
-        if reset is None or key in self.resumed:
-            return False
-        print(f'Watcher: {tid} hit a usage limit; resume nudge after {reset.isoformat()}.', flush=True)
-        await asyncio.sleep(max(0, reset.timestamp() - time.time()) + 120)
-        live = herdr.terminal(await watch_hc('get', tid, '--json'))
-        if (live.get('state') == 'live' and (live.get('status') or {}).get('state') in ('error', 'idle', 'done')
-                and context()):
-            self.resumed.add(key)
-            await watch_hc('send', tid, RESUME_NOTE, '--json')
-            print(f'Nudged {tid}: {RESUME_NOTE}', flush=True)
         return True
 
     async def check_locks(self):

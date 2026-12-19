@@ -495,9 +495,10 @@ def plain_reports(text):
         if not line.startswith('- '):
             continue
         notice = _without_timestamp(line[2:])
-        if notice.startswith(('REPORT (fyi)', 'REPORT (carried)', 'REPORT (read)')):
-            continue
-        if re.match(r'REPORT\b|LOCK \S+ (?:released|expected)\b', notice):
+        # Classify the outer outcome before considering any quoted payload.
+        report = re.match(r'REPORT(?: to .+?)? \(([^()]+)\): ', notice)
+        if ((report and report[1] in ('undelivered', 'queued', 'delivered', 'skipped'))
+                or re.match(rf'LOCK {core.TASK_RE.pattern} (?:released|expected)\b', notice)):
             reports.add(line)
     return reports
 

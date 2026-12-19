@@ -143,6 +143,56 @@ class InboxTests(unittest.TestCase):
         self.flush()
         self.assertFalse(path.exists() or self.sent)
 
+    def test_completion_preserves_replacements_without_replay(self):
+        for stale in (False, True):
+            for swap in ('symlink', 'directory', 'file'):
+                with self.subTest(stale=stale, swap=swap):
+                    self.check_replaced_entry(stale, swap)
+
+    def check_replaced_entry(self, stale, swap):
+        self.sent.clear()
+        self.queue()
+        path, = self.inbox.glob('*.json')
+        original = path.read_bytes()
+        saved = self.work / path.stem
+        replacement = self.work / (path.stem + '-new')
+        before = self.sender.read_text().count('REPORT (delivered)')
+
+        async def transport(*args):
+            result = await self.transport(*args)
+            if args[0] == 'send':
+                if stale:
+                    records.update_task(self.root, self.sender, lambda text: report.acknowledge(text)[0])
+                if swap == 'file':
+                    path.rename(saved)
+                    path.write_bytes(original)
+                else:
+                    self.inbox.rename(saved)
+                    replacement.mkdir()
+                    os.link(saved / path.name, replacement / path.name)
+                    if swap == 'symlink':
+                        self.inbox.symlink_to(replacement, target_is_directory=True)
+                    else:
+                        replacement.rename(self.inbox)
+            return result
+
+        self.events = watch.WatchEvents(self.root, True, transport)
+        self.flush()
+        preserved = path.exists()
+        if swap == 'file':
+            saved.replace(path)
+        else:
+            self.inbox.rename(self.work / (path.stem + '-swapped'))
+            saved.rename(self.inbox)
+        text = self.sender.read_text()
+        self.assertFalse(records.queued_reports(text))
+        self.assertEqual(text.count('REPORT (delivered)'), before + int(not stale))
+        self.events = watch.WatchEvents(self.root, True, self.transport)
+        self.flush()
+        self.assertFalse(path.exists())
+        self.assertEqual(len(self.sent), 1)
+        self.assertTrue(preserved)
+
     def test_interrupted_publish_and_no_inbox_creation(self):
         self.cw('status')
         self.assertFalse(self.inbox.exists())
@@ -175,11 +225,29 @@ class InboxTests(unittest.TestCase):
         output = self.cw('status', '--compact').stdout
         self.assertEqual(output.count(' ! invalid or unreadable inbox entry'), 4)
         self.assertIn(' ! orphan queued receipt #1', output)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.flush()
+        self.assertFalse(self.sent)
+        self.assertTrue(path.is_symlink())
         self.inbox.rename(self.work / 'elsewhere')
         self.inbox.symlink_to(self.work / 'elsewhere')
         self.assertIn(' ! unavailable inbox', self.cw('status', '--compact').stdout)
         self.cw('ack', self.sender)
         self.assertNotIn('.inbox', self.cw('status').stdout)
+
+    def test_boolean_receipt_cannot_claim_first_queue_entry(self):
+        self.queue()
+        path, = self.inbox.glob('*.json')
+        item = json.loads(path.read_text())
+        self.assertEqual(item['queued_receipt'], 1)
+        item['queued_receipt'] = True
+        path.write_text(json.dumps(item))
+        before = self.sender.read_bytes(), path.read_bytes()
+        self.assertIn('orphan queued receipt #1', self.cw('status', '--compact').stdout)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.flush()
+        self.assertFalse(self.sent)
+        self.assertEqual((self.sender.read_bytes(), path.read_bytes()), before)
 
     def test_status_after_send_before_durable_completion(self):
         self.queue()
@@ -264,6 +332,10 @@ class InboxTests(unittest.TestCase):
         output = self.cw('status', '--compact', live=True).stdout
         self.assertEqual(output.count('invalid or unreadable inbox entry: peer destination mismatch'), len(targets))
         self.assertEqual(output.count('orphan queued receipt'), len(targets))
+        self.assertEqual(before, test_cw.CWTests.snapshot(self))
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.flush()
+        self.assertFalse(self.sent)
         self.assertEqual(before, test_cw.CWTests.snapshot(self))
 
     def queue_before_peer_rollover(self, explicit=False):
