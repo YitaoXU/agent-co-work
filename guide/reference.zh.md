@@ -98,11 +98,28 @@ Claude 的 effort 为 `low`、`medium`、`high`、`xhigh`、`max`；agy 列出�
 | 层级 | 边界 |
 |---|---|
 | **直接查询（Direct）** | 单次有界、已授权的查找、计数或定位（附来源作答）。协调员直接编辑上限仍为 1–3 个小型文档/记录，不改代码/测试。 |
-| **热执行者（Warm owner）** | 同一获批问题与风险级别；在已有热执行者上串联相关探测并汇总返回单份结果（不为每次探测冷启动）。 |
+| **热执行者（Warm owner）** | 同一获批问题与风险级别；在已有热执行者上串联相关探测并汇总返回单份结果（不为每次探测冷启动）。在存在实测延迟收益时，可按下方规则使用经显式授权的有界只读辅助子代理处理独立只读分片。 |
 | **轻量 `cw`（Lightweight `cw`）** | 已批准父任务下的有界绿档工作且需要独立可恢复负责人：用 `cw new <id> --kind step --parent <name> --seat worker-light`，记录内写明精确输入、停止/预算与验收，走正常 `cw start`、一次 `Wrap-up` 与 `cw report` 及正常关闭。 |
 | **完整 `cw`（Full `cw`）** | 新范围、代码归属、较大黄档改动、红档关卡、共享资源、长作业或独立/面向用户角色（保留完整审批与角色检查）。 |
 
-**三层解耦、`Pilot / Exploration / Formal` 对齐与增量红档审查：**将领域代码与 GPU 调度代码严格留在项目本地（`cw` 不内置 GPU 调度器），并将实验流水线拆分为三层——**Layer 1（冻结基础设施）**（运行器、调度、资源/驱逐护栏、锁、监控挂钩与硬预算上限，按 `<入口>@<SHA>` 冻结引用、启动前校验干净/精确 SHA、禁止按任务重写监控/驱逐/硬预算护栏）、**Layer 2（协议层）**（数据集、划分、指标、对照与验收契约）与 **Layer 3（候选方案层）**（算法差异、超参数、提示词与扫描配置）。通过冻结的 Layer 1 基础设施保证安全、权限、数据与硬预算全档位一致，并与绿/黄/红三档对齐（绝不重跑已通过的审计或运行）：
+### 有界只读辅助子代理边界（Claude、Codex、AGY）
+
+外层 `cw` 掌握**全部**权威；内层 CLI 辅助子代理严格采用按需启用（默认 `0`），仅可通过 Brief 中 `Budget limits` 行的显式条款授权（见 [templates/brief-template.md](../templates/brief-template.md)，例如 `local readers <=2 total, <=2 concurrent, 90 s, 12k combined tokens, read <paths> only; stop & join before handover/close`）。
+
+- **外层 `cw` 掌握全部权威**：独立非作者红档 `auditor` 与人工关卡、独占锁/GPU 持有者、长作业与 `cw monitor`、持久化写入者、权限升级审批、`coordinator`、`research` 以及面向用户的 `discussion`。工作席位的辅助子代理**绝不可**独立验证其父任务。
+- **内层辅助子代理（按需启用，默认 `0`）**：仅限严格有界的只读本地代码检索、文档/日志提取或无副作用微检查；由父席位核验引用、汇总并单次汇报。**辅助子代理内严禁**：文件编辑、二次派生、worktree、网络访问、锁操作、后台作业、审批、联系用户或任何 `cw` 写操作。
+- **配额、计账、生命周期与证据**：协调员在派发前将空闲 **Agent** 槽位分配给各负责人，保证 `active seats + outstanding helper reservations <= global Agent cap`（含同时运行的多个父席位），且不额外授予任务线、worktree 或资源额度。子代理的启动引导、缓存、输出、重试、审批、汇总、耗时与费用一次性计入父任务。同时适用用户、离席、项目与运行时中最严格的约束。交接或关闭前必须停止并回收全部辅助子代理，未确认终止前不确定槽位继续占额。在父任务现有证据中按 `parent task / child ID / source@revision:lines or command+exit / finding / usage` 记录，并保留分歧。
+
+| CLI / 运行时 | 原生辅助能力（当界面暴露且获准时） | 契约与优雅回退 |
+|---|---|---|
+| **Claude** | `Agent` | 相同只读契约；绝不按品牌推断能力 |
+| **Codex** | 原生子代理（native subagents） | 相同只读契约；绝不按品牌推断能力 |
+| **AGY** | `invoke_subagent` | 相同只读契约；绝不按品牌推断能力 |
+| **无原生辅助能力的 CLI** | 无 | 同一工作席位顺序执行相同的有界检查 |
+
+**回退与部分失败**：若工具缺失、委派被禁用、范围不清、权限/边界无法强制执行、配额余量不足或不支持取消，则同一工作席位直接顺序执行，绝不静默启动替代席位。部分失败时保留已核验结果，仅在剩余预算内补做缺失部分。
+
+**三层解耦、`Pilot / Exploration / Formal` 对齐与增量红档审查：**将领域代码与 GPU 调度代码严格留在项目本地（`cw` 不内置 GPU 调度器），并将实验流水线拆分为三层——**Layer 1（冻结基础设施）**（运行器、调度、资源/驱逐护栏、锁、监控挂钩与硬预算上限，按 `<入口>@<SHA>` 冻结引用并在现有证据旁维护项目自管的小型冻结基础设施清单，见[定时任务检查](#定时任务检查)；启动前校验干净/精确 SHA、禁止按任务重写监控/驱逐/硬预算护栏，基础设施变更即回到红档）、**Layer 2（协议层）**（数据集、划分、指标、对照与验收契约）与 **Layer 3（候选方案层）**（算法差异、超参数、提示词与扫描配置）。通过冻结的 Layer 1 基础设施保证安全、权限、数据与硬预算全档位一致，并与绿/黄/红三档对齐（绝不重跑已通过的审计或运行）：
 
 | 实验档位 | 审计档位 | 变更边界 | 校验与资格继承规则 |
 |---|---|---|---|
@@ -136,6 +153,8 @@ Claude 的 effort 为 `low`、`medium`、`high`、`xhigh`、`max`；agy 列出�
 - **存储方式**：以无扩展名 TSV 文件存于 `cowork/locks/<resource>`，记录 `yyyymmdd/<task>` 标识，通过 `cowork/locks/.flock` 上的 `fcntl.flock` 串行化，并借助 `COWORK_ROOT` 在各 worktree 间共享。
 
 锁命令在变更前失败时返回 1，变更后通知或回执写入失败时返回 3（包括 `expect`）。遇到 3 或结果不明确时，重试前先用 `cw status` 检查 holder/since。`--holder` 能保护其他任务的获取，但不能区分同一任务后来再次获取。详见 [资源规则](../skills/cowork/SKILL.md#resources) 和 [席位锁规则](../skills/cowork-worker/SKILL.md#locks-and-jobs)。
+
+- **逻辑依赖与锁唤醒闭环**：逻辑依赖直接使用常规完成汇报（`cw report`，`cw` 不内置 DAG 引擎）。`cw lock next` 预留一名后继、`cw lock release` 通知后继与协调员、`cw lock expect` 仅作参考预计，且 `cw watch` 在持锁方空闲或空闲锁 `next` 停滞满 10 分钟后发出提醒。GPU 忙碌时可提前准备 CPU 输入；收到唤醒后先复核前置条件、预算、真实主机状态与锁状态，再按固定顺序显式执行 `cw lock take`——绝不凭 ETA（`expect`）或过期释放提前启动，并在新增任何唤醒机制前先实测释放到接管的空档耗时。
 
 ## 记录、Wrap-up 与经验教训
 
@@ -312,7 +331,7 @@ kit 自身的 4 行 `AGENTS.md` 标记块（`<!-- agent-co-work:begin v2 -->` �
 - 未设置 `HC_TERMINAL_ID` 时，`cw init --apply` 会将 `cowork/coordinator.addr` 设为 `* - -`；记录类命令（`project new`、`new`、`set`、`seat set`、`index`、`lessons`、`lint` 以及锁状态操作）均可离线运行。
 - `cowork/cw start <taskfile>`（或随时加上 `--print`）会打印准确的 `hc` 启动命令，不实际启动也不修改记录；`cowork/cw check <taskfile>`（默认原始视图）会打印 `hc get` 命令（或状态，即使终端为 `-` 或 `not_found`）、最后 3 条 `State` 行，以及至多 10 条非占位符的非空 `Wrap-up` 行（超出时显示 `... (truncated)`，绝不输出 `Brief` 或 `Receipts`），而 `cowork/cw check <taskfile> --compact` 返回只读的 `<= 1 KiB` 紧凑视图（标识、记录/实测状态、阻塞标记/错误、最近一条有效工作行、待处理回执 ID 与目标、首条结果/证据行，以及明确的溢出提示与源文件路径）。
 - `cowork/cw status` 列出活跃且已分配终端的任务、未被覆盖的未关闭记录（含已批准未启动步骤与离线记录），以及任何有未解决报告回执的任务，显示 `Herdr unavailable`，同时仍会标出其 `State` 中的 `BLOCKED:`、`.inbox/` 孤儿/无效/不可达入队异常（标 `! ` 且只读不创建 `.inbox/`）、未送达对端目标以及已关闭或缺失的过期锁持有者。
-- `cowork/cw status` 开头依次列出 `Needs you`（待你批准的任务草稿和待你拍板的 Wrap-up、BLOCKED 记录）、`Needs coordinator`（未读或清晰注明对端目标的未送达报告、已关闭但终端仍活跃的记录、过期锁持有者；有待冲刷 `.inbox/` 条目的未关闭记录单独显示 `queued report`，监听器停止时标记 `! watcher stopped`，并对 `.inbox/` 孤儿/无效/不可达异常标 `! ` 且不创建 `.inbox/`）和 `Running`（最新一条非回执 State 行，没有则为 `-`），同时列出未被覆盖的未关闭记录（含已批准未启动步骤与离线记录），其后在 `Details:` 下给出详细行。运行任务没有固定数量上限；`Needs you` 中同时保持约三项，后续 Brief 和 Wrap-up 排队，只在资源与上下文允许时启动新工作。`Needs you` 超过三项时，列表下方显示 `! N items wait for the user; queue further Briefs/Wrap-ups`。运行中的长期席位若记录日期目录已有两天或更久，会标记 `running >1d; hand over at next natural break`。例行巡检使用 `cowork/cw status --compact`：仅保留非空的 `Needs you`、`Needs coordinator`、`Running`、`Other open`、`FYI pending`、`Queued` 与 `Monitors` 区块，以及 `Details` 中带 `! ` 或以 `lock ` 开头的行（全为空时输出单行 `Status: OK`），不再输出机械的 `running >12h` 提示（≥2 个日历日的 `running >1d; hand over at next natural break` 保留）。需要完整监听器、Git 与终端诊断时运行普通 `cowork/cw status`。临时测试夹具放在 `.tmp/<task>/`。
+- `cowork/cw status` 开头依次列出 `Needs you`（待你批准的任务草稿和待你拍板的 Wrap-up、BLOCKED 记录）、`Needs coordinator`（未读或清晰注明对端目标的未送达报告、已关闭但终端仍活跃的记录、过期锁持有者；有待冲刷 `.inbox/` 条目的未关闭记录单独显示 `queued report`，监听器停止时标记 `! watcher stopped`，并对 `.inbox/` 孤儿/无效/不可达异常标 `! ` 且不创建 `.inbox/`）和 `Running`（最新一条非回执 State 行，没有则为 `-`），同时列出未被覆盖的未关闭记录（含已批准未启动步骤与离线记录），其后在 `Details:` 下给出详细行——包含一行紧凑只读的实测容量摘要（`Observed: roots=<N> standalone=<N> seats=<N> unknown_terminals=<N> worktrees=<N> locks=<held>/<reserved> native_helpers=unmeasured`，只要任一计数非零即复用现有看板扫描输出，不增加 Herdr 探测也不创建目录：`seats` 统计去重后的活跃已分配终端 ID，`worktrees` 统计未关闭记录上去重后的非 `-` worktree 路径字符串，`unknown_terminals` 统计已分配终端但实时状态未验证／不可用／离线的未关闭记录条数——因此离线或探测失败时按已分配记录计数——`roots` 仅是研究主线的近似代理，`Limits` 仍是唯一权威，绝不据此推断容量或自动启动）。运行任务没有固定数量上限；`Needs you` 中同时保持约三项，后续 Brief 和 Wrap-up 排队，只在资源与上下文允许时启动新工作。`Needs you` 超过三项时，列表下方显示 `! N items wait for the user; queue further Briefs/Wrap-ups`。运行中的长期席位若记录日期目录已有两天或更久，会标记 `running >1d; hand over at next natural break`。例行巡检使用 `cowork/cw status --compact`：仅保留非空的 `Needs you`、`Needs coordinator`、`Running`、`Other open`、`FYI pending`、`Queued` 与 `Monitors` 区块，以及 `Details` 中带 `! `、以 `lock ` 或 `Observed:` 开头的行（完全空闲干净的工作区全为空时仍输出单行 `Status: OK`），不再输出机械的 `running >12h` 提示（≥2 个日历日的 `running >1d; hand over at next natural break` 保留）。需要完整监听器、Git 与终端诊断时运行普通 `cowork/cw status`。临时测试夹具放在 `.tmp/<task>/`。
 - `cowork/cw report` 会向 `State` 追加 `REPORT (undelivered): ...`、打印供人工转发的 `Relay to coordinator:` 行并以退出码 1 退出。启动继任者或转移地址需要 `HC_TERMINAL_ID`，只读的交接资料也可离线查看。
 
 ## 运行时提示通知
@@ -320,6 +339,18 @@ kit 自身的 4 行 `AGENTS.md` 标记块（`<!-- agent-co-work:begin v2 -->` �
 在 Herdr 中成功启动席位后，监听器会出现在调用方的空间。它按项目根目录的任务记录识别终端，也能覆盖其他空间的席位。**空闲安全 `.inbox/` 与统一告警闸门：**入队在 `cowork/.inbox/` 中的 `cw report` 条目、发往协调员的监听器告警（`blocked`、`error`/`finished`、`idle`、锁停滞告警）、`monitor` 目标不可用告警以及 `cw lock release`/`expect` 通知共用按目标管理的空闲安全闸门，避免打断处于 `working` 或 `blocked` 状态的目标。入队条目在目标稳定进入 `idle`/`done`（`2.5–3.0 s` 稳定窗口；`idle` 时使用原子 `hc send --if idle`）后冲刷，跨交接/重绑重新解析逻辑目标（目标暂不可达时给予约 15 秒宽限期，否则转写 `REPORT (undelivered)` 到 `## State`），将发往同一目标的 `N >= 2` 条更新以 ` || ` 合并到**单行**（`[cw inbox] <N> updates: ...`；单条保持 `[<task>] <text>`）、去重重复项，并在锁内原子写入 `REPORT (delivered)` 且删除 `.inbox/` 文件（冲刷时动态汇总待发 FYI）。权限提示持续 2.5 秒（且完成任何 `agy` 自动放行检查）后，监听器根据 `status`（`app`、`kind`、`msg`）与规范化后的最后 25 行非空屏幕内容（剔除 ANSI 转义、旋转指示符、耗时计时器与水平分隔线）计算 `blocked_fingerprint`，对相同的 `(tid, dest, fingerprint)` 去重，仅在 `hc send` 成功后记录并在 `idle`、`done`、`finished`、`error` 或终端移除/`forget` 时清除（不在瞬时 `working`/`None` 重绘抖动时清除；交接给新的 `dest` 会通知新协调员）。目标忙碌时阻塞告警暂存于内存，通过去重检查的阻塞告警按目标 `dest` 合并 3.0 秒，发送前复核记录上下文、归属、实时 `blocked` 状态（丢弃期间已自行解除阻塞的席位）及父通知/去重条件：仅剩 1 个席位时保持原有单条格式 `[cw watch] <tid> (<identity>) is blocked on a prompt; hc read <tid> and answer per skill cowork.`；`N >= 2` 个席位（按终端 ID 排序）合并为一条 `[cw watch] <N> seats blocked on prompts: <tid1> (<id1>), <tid2> (<id2>), ...; hc read each and answer per skill cowork.`。遇到退出或错误时，它会等 1.5 秒，再检查任务状态和报告回执。运行中任务的席位结束一轮后转为空闲时，监听器等待 12 秒防抖（并在等待读屏后复核最新报告基线与归属），每个空闲期发送一次：有待发 FYI 时发送 `[cw watch] <tid> (<task>) idle (+N FYI: ...)`，并记录 `REPORT (carried) ... [fyi<=N]`，之后的汇报不再重复；否则若该轮没有普通汇报，发送 `[cw watch] <tid> (<task>) idle without a report; hc read <tid> and check its State.`。存在未读或入队中（`queued`）报告、该任务有生效中的 `cw monitor`（其 FYI 留给下一条普通汇报携带）、处于启动窗口或适用父终端规则时不发送。若屏幕显示带重置时间的用量上限提示（例如 `hit your 5-hour limit · resets 7pm`），监听器改为在重置约 2 分钟后直接向该席位发送一次 `continue` 续跑提示，每次重置只发一次，因为协调员通常共用同一额度；无法识别的提示仍按原方式通知。监听器的定时器还会在锁持有者的终端空闲满 10 分钟（持有者任务有生效中的 `cw monitor` 时除外）、或空闲锁的 `next` 已设置满 10 分钟时，每个时段通知一次该锁所属项目的协调员。协调员、讨论和研究席位不触发通知。若启动时已有活跃监听器（且未设 `COWORK_NO_WATCH=1`），`cw start` 会对短期席位附加 `--no-notify` 以避免 Herdr 重复发父终端通知，监听器也会检查实时 `notify` 元数据自行接管；否则仍由 Herdr 提供父终端回退通知。启动时的信任和更新提示由启动器处理。运行期间，监听器只会在 agy 的普通 `cowork/cw` 命令权限菜单中选择本会话授权；Codex 运行时命令审批的自动按键保持暂缓（见[故障排查](#故障排查)）。操作记录在监听终端。
 
 用 `cw watch start --notify-only` 让提示都由人处理。切换模式或升级后重启时，先运行 `cw watch stop`。运行中的监听器会在 `.watch.lock` 中声明 `monitor_timers`、`compact_read_receipts`、`monitor_on_file` 与 `idle_inbox`；若旧版监听器缺少任一能力（`monitor timers`、`compact read receipts`、`on-file monitors` 或 `idle-safe inbox`，例如跨过 Plan 70、Plan 76 或 Plan 77），`cw status`（含 0 个监控时的 `--compact`）、`cw watch start` 与 `cw monitor add` 会打印一行手动重启提示且绝不自动重启：托管监听器运行 `cowork/cw watch stop` 后再 `cowork/cw watch start`（原监听器带 `--notify-only` 时保留），非托管／前台监听器无法用 `cw watch stop` 停止，须手动中断并按原模式重启。协调员写入的 `REPORT (read)` 确认行不计入热执行者的空闲基线（在热执行者下一轮期间确认前序汇报不会抑制 `idle without a report`，同时保留关闭竞态检查）。设置 `COWORK_NO_WATCH=1` 可跳过自动启动。离线和仅打印启动命令时也会跳过。用 `cw status` 可从项目锁文件查看监听器状态。
+
+## 离线遥测与基准协议
+
+在默认启用有界只读辅助子代理或将遥测能力升级进入 `cw` 之前，先在源码仓库中使用**仅源码仓库提供的**纯标准库离线试点脚本 `tools/cw-stats --events <redacted.jsonl> [--events <more.jsonl> ...] [--json]`（`--json` 为可选参数，两种模式均输出 JSON，传入 `--json` 时输出紧凑而非缩进 JSON；由 `tools/test_cw_stats.py` 测试；`tools/` 不会导出到 `~/.agent-co-work` 等公开 kit 检出目录）评估配对运行数据。不设常驻守护进程、不抓取实时会话、不加运行时钩子、无第三方依赖；仅当两个独立导出器在同一组测试夹具上结果一致后，才可将 `tools/cw-stats` 升级进入公开 CLI 成为 `cw stats`。
+
+- **规范化脱敏事件与不变量**：权威输入模式以 `tools/cw-stats --help`（及 `tools/test_cw_stats.py` 示例）为准。项目侧适配器导出的脱敏 JSONL 分为：**必填字段**（在所有传入文件间全局唯一的 `event_id`、`timestamp`、`cli`、`scenario`、`arm` 取 `cw_only` | `native_only` | `hybrid`、`model`、`run` 配对种子、`session_id` 单次启动标识）、**可选字段**（`task_id`、`parent_id`、`revision`、`role`、`operation`、单一归属 `phase` 取 `work` | `context` | `communications` | `management` | `audit` | `monitor` | `handover` | `unknown`、`elapsed_s`、`artifact_digest`、`evidence_ptr`、`user_intervention_reason`、按会话二选一的 `token_deltas` 或从零累计的 `token_totals`、`resource_interval`、`recovery`、`outcome`）以及**布尔标注**（`productive` 默认取 `work` 阶段调用以界定引导阶段结束、`verified` 用于标注协调员有效调用以计算有效占比、`independent_check` 将必需独立核验排除出重复占比、`evidence_resolved` 需标在 `operation=finding` 记录上——仅有负责人、`revision` 与 `evidence_ptr` 而不带该标注时可追溯率返回 `null`——以及 `child_inclusive`、`sequential_fallback`、`ineligible_safety`）。`tools/cw-stats` 按全局唯一来源 `event_id` 去重且不允许重复事件掩盖安全/回退排除标记、按 `session_id` 时间顺序对累计计数器做差分（遇到负增量非零退出报错）、汇总子事件时排除 `child_inclusive: true` 汇总行（整次运行或实验臂被完全排除时保持缺失而非向对比提供合成零值）、拒绝原始提示词以及回显标识符与原因码中的疑似凭据值/赋值（导出器仍负责首要脱敏），并显式输出 `unknown` 计数与指标覆盖率（缺失字段与未定义比率保持 `null`／未测量，绝不静默归零）。
+- **三组冻结基准场景**（各实验臂使用相同冻结输入、隔离副本与合成作业，绝不重跑已验收工作）：
+  - **短任务：定位/计数**（已知标准答案）：核验精确答案与引用，并包含直接顺序基线。
+  - **中任务：双模块改动含植入回归**：相同测试真值、允许 diff 边界、独立验收与返工次数。
+  - **长任务：无人值守重放（延迟完成、锁竞争与强制协调员重启）**：零重复启动、正确后继归属、全部待决项恢复且无重复用户回复（模拟资源，绝不豁免真实红档关卡）。
+- **三臂与配对对比协议**：对比 `cw_only`（77 后基线对照；Plan 78 版本单独记录）、`native_only`（单宿主加获准辅助子代理，仅用于安全夹具，不支持的安全职能记为 `ineligible_safety`）与 `hybrid`（同套持久席位加获准辅助子代理），并将 `sequential_fallback` 与 `ineligible_safety` 单独标注。在每个 CLI（`Claude`、`Codex`、`AGY`）内保持模型/推理强度、权限、预算、初始缓存状态与夹具一致；冒烟通过后在三个配对随机种子上轮换实验臂顺序。按 CLI 报告配对中位数与最小..最大区间、失败与缺失数据，跨 CLI 费用严格分开统计。
+- **指标与严格晋升门槛**：统计总 token（`input_incl_cache + output`）、`fresh_input`、缓存命中率（`cache_read / eligible_input`）、单一归属的按阶段 token 与调用计数（`<phase>_tokens`、`<phase>_calls`，阶段占比由此派生；加权负载暴露单独列示）、单次启动平均引导 token 与耗时（首个 `productive` 调用前）、协调员有效调用占比（带 `verified` 标注的决策/汇总/验收/派发调用 ÷ 全部协调员调用，并抽检标注）、未变输入上的 `read`/`write`/`run` 重复占比（排除带 `independent_check` 的记录）、按原因分类的用户介入次数、`accepted / attempted`、`reworked / attempted`、单份获验产出的墙钟耗时与 token（含失败返工）、可追溯率（带 `evidence_resolved` 且具备可解析负责人/版本/证据的 `operation=finding` 记录 ÷ 全部发现）、资源利用率（有效忙碌 ÷ 已分配可用）、唤醒延迟与空闲空档，以及恢复指标（`time_to_first_action_s`、已恢复/预期义务数、重复回复、转向中止与孤儿回执）。仅当安全性、可追溯性与验收率不下降、零遗漏指令且零越界超额，并呈现可复现的延迟或 fresh-token 收益且无其他维度实质退化时才允许晋升；否则保持默认顺序执行（`0` 辅助子代理）。
 
 ## 故障排查
 
@@ -352,7 +383,7 @@ kit 自身的 4 行 `AGENTS.md` 标记块（`<!-- agent-co-work:begin v2 -->` �
 | `cw watch [start\|stop] [--notify-only]` | 在前台监听事件、启动可见的监听终端（声明 `idle_inbox: true`，目标空闲稳定后将 `cowork/.inbox/` 单行 ` \|\| ` 合并投递），或停止已登记的监听器 |
 | `cw check <taskfile> [--compact]` | 默认显示终端 `hc get` 状态、最后 3 条 `State` 行及至多 10 条非占位符 `Wrap-up` 行；`--compact` 返回只读 `<= 1 KiB` 视图（标识、状态、阻塞/错误、最近工作行、待处理回执 ID/目标、首条结果/证据行、溢出与源路径） |
 | `cw approve <terminal>` | 自动响应可识别的根目录信任或 `agy` 的 `cowork/cw` 提示（否则退出码 2） |
-| `cw status [--compact]` | 列出终端、未覆盖的未关闭记录（含已批准未启动步骤与离线记录）、未送达（含对端目标）／未读／`queued` 报告、`.inbox/` 孤儿/无效/不可达异常（`! `，只读）、待发 FYI 和锁；标记已关闭但仍活跃的终端、过期锁持有者及运行超过 1 天（≥2 个日历日）的长期席位（`--compact`：精简看板与 `! `/lock 细节、无异常输出 `Status: OK`，不再输出机械的 `>12h` 提示） |
+| `cw status [--compact]` | 列出终端、未覆盖的未关闭记录（含已批准未启动步骤与离线记录）、未送达（含对端目标）／未读／`queued` 报告、`.inbox/` 孤儿/无效/不可达异常（`! `，只读）、待发 FYI、锁与紧凑只读 `Observed:` 容量行（`roots`、`standalone`、去重活跃 `seats`、按已分配未关闭记录计数的 `unknown_terminals`、去重 `worktrees`、`locks`、`native_helpers=unmeasured`；`Limits` 仍是唯一权威）；标记已关闭但仍活跃的终端、过期锁持有者及运行超过 1 天（≥2 个日历日）的长期席位（`--compact`：精简看板与 `! `/lock/`Observed:` 细节、干净空闲时输出 `Status: OK`，不再输出机械的 `>12h` 提示） |
 | `cw lock next <resource> <task\|->` | 协调员设置或清空唯一队首 |
 | `cw lock take <resource>` | 为调用方任务获取空闲或排队就绪的锁 |
 | `cw lock expect <resource> <time>` | 以空闲安全方式向活跃的后继任务发送参考释放时间，否则只发给协调员 |
@@ -384,6 +415,8 @@ kit 自身的 4 行 `AGENTS.md` 标记块（`<!-- agent-co-work:begin v2 -->` �
 ## 定时任务检查
 
 工作席位不得对超过 `3–5` 分钟的后台或远程作业使用短间隔 `sleep`/`ssh`/`wait` 轮询循环：应后台启动作业、注册 `cw monitor add`——能写完成/出错标记文件时优先使用 `--on-file <flag>`，或按预计耗时选用周期（`<30m` 作业用 `10-15m` 或单条远程阻塞等待；`30m-2h` 用 `30m`；`>2h` 用 `1h-2h` 或 `--on-file`；`10m` 仅限带 `--until` 的最后 `<=90m` 收尾阶段，绝不在 Brief 中对多小时任务规定 `--every 10m`）——并结束回合。收到定时检查唤醒的工作席位只需查看作业状态或日志尾部，若无变化则直接结束回合，将完整审计与分析推迟到完工或出错之后。
+
+**项目自管冻结基础设施清单与 `--on-file` 桥接：**计算作业由项目在现有证据旁维护一份小型冻结基础设施清单，记录入口点、精确提交 SHA、依赖摘要、护栏/预算版本、资质路径及单次运行专属的本地完成/出错标记文件路径。项目执行器校验干净输入并原子发布本地标记文件（将远程事件桥接到本地）；基础设施发生任何改动即回到红档。在标记文件可能出现前注册 `cw monitor add <taskfile> --on-file <fresh-path>`（省略 `--every` 时保留默认 `1h` 活性兜底）。触发标记仅代表“需要检查”——务必核验真实退出状态与证据，并在关闭前运行 `cw monitor rm <taskfile>`。
 
 工作席位任务使用 `cw monitor add <taskfile> [--every DURATION] [--on-file PATH] [--until ISO8601] [--target TID]` 监听后台长作业：`--every` 与 `--on-file` 至少提供其一，仅给 `--on-file` 时 `--every` 默认 `1h`（`3600s`，保留活性兜底）。`--on-file PATH` 监听项目内的普通触发文件：在 `add` 时拒绝已存在路径、符号链接（任意祖先目录或叶节点）、非目录祖先或项目根目录外路径。短周期护栏（仅告警、不阻断）：在无上限或剩余窗口 `>90m`（`5400s`）内设置 `--every < 20m`（`1200s`）（含同时指定 `--on-file`）时，`cw monitor add` 在 stderr 打印告警，且 `cw monitor ls`、`cw status`、`cw status --compact` 与 `cw handover pack` 中的活跃行末尾附带 ` ! short interval`。`cw monitor` 仅允许工作席位：`add` 拒绝协调员与对话席位（`COORDINATOR_SEATS | CHAT_SEATS`，含 `seat: coordinator` 的 `away.md`）、指向协调员或未关闭对话席位终端的目标，以及处于 `wrap-up`、`closed`、`blocked` 状态或 `## State` 中存在未解除 `BLOCKED:` 的任务（`UNBLOCKED:` 可解除；仍允许未阻塞的 `draft`、`approved`、`running` 工作任务）。周期为正整数加 `s/m/h/d`（秒、分、时、天，最多 3650 天）。可加 `--until 2026-12-05T18:00:00+08:00`，到该时刻起停止发送；时间必须带时区且在未来。默认跟随任务当前 `terminal:`；`--target t8` 固定目标。再次 add 会替换原计划并重置未提供的选项，首次定时检查在一个周期后进行。`cw monitor ls` 查看，`cw monitor rm <taskfile>` 移除并在 State 记录验证结果。过期、已暂停或已停止的计划仍保留，关闭任务前必须移除，即使使用 `--keep-terminal`。
 

@@ -23,7 +23,7 @@ Write one action per step. Name phase transitions, who acts and which reports ar
 
 - Files allowed to change: `<exact paths>`; do not touch `<out-of-scope paths>`.
 - Frozen Layer-1 infra guard: use `<entry point>@<SHA>` as-is (verify before launch; no per-task monitoring/eviction/hard-budget guard rewrites; escalate to Red if infra changes are needed).
-- Budget limits: `<time / GPU / tokens; Task / Agent / Resource concurrency caps; reuse warm worker on this line; no autonomous extra seats or worktrees>`.
+- Budget limits: `<time / GPU / tokens; Task / Agent / Resource concurrency caps; reuse warm worker on this line; no autonomous extra seats or worktrees; optional bounded read-only helpers: default 0 — if authorized: local readers <=2 total, <=2 concurrent, 90 s, 12k combined tokens, read <paths> only; stop & join before handover/close>`.
 - Actions not allowed: `<e.g. staging/commits, schema or seat edits>`; put disposable scratch and test fixtures in `.tmp/<task>/`.
 
 ## Acceptance checks

@@ -64,6 +64,7 @@ class StatusBoardTests(TestCase):
             f'- {day}/coordinator | running | project=_misc',
             f'- {day}/queued | draft | project=_misc',
             'Details:',
+            'Observed: roots=4 standalone=1 seats=0 unknown_terminals=0 worktrees=0 locks=0/0 native_helpers=unmeasured',
             f'cowork/projects/_misc/{day}/blocked.md: - Herdr unavailable ! BLOCKED: in State' + age,
             f'cowork/projects/_misc/{day}/report.md: - Herdr unavailable ! unread report' + age,
             f'cowork/projects/_misc/{day}/stopped.md: - Herdr unavailable ! BLOCKED: in State' + age,
@@ -117,6 +118,40 @@ class StatusBoardTests(TestCase):
         self.record('coordinator', kind='seat', status='closed')
         self.assertEqual(self.cw('status').stdout.splitlines(), ['Details:', 'coordinator *: - -'])
         self.assertEqual(self.cw('status', '--compact').stdout, 'Status: OK\n')
+
+    def test_observed_capacity_in_both_views_without_extra_probes_or_directories(self):
+        task = self.record('root', status='running', terminal='t1', day='20000101')
+        child = self.record('child', 'step', status='running', parent='root', terminal='t1')
+        closed = self.record('past', status='closed', terminal='t2')
+        for path in (task, child, closed):
+            tree = 'old' if path == closed else 'shared'
+            path.write_text(records.edit_header(path.read_text(), {'worktree': '.worktrees/' + tree}))
+        self.record('orphan', 'step', parent='past', terminal='t3')
+        self.record('missing', 'step', parent='absent', terminal='t4')
+        self.record('solo', 'step')
+        self.configure(get={'t3': {'state': 'finished'}, 't4': {'state': 'unknown'}})
+        before = set(self.root.rglob('*'))
+        for options in ((), ('--compact',)):
+            self.clear_calls()
+            offline = self.cw('status', *options).stdout
+            self.assertIn('Observed: roots=1 standalone=3 seats=0 unknown_terminals=4 worktrees=1 locks=0/0', offline)
+            self.assertEqual(self.calls(), [])
+            live = self.cw('status', *options, live=True).stdout
+            self.assertIn('Observed: roots=1 standalone=3 seats=1 unknown_terminals=1 worktrees=1 locks=0/0', live)
+            self.assertCountEqual(self.calls(), [['get', f't{i}', '--json'] for i in range(1, 5)])
+        self.assertEqual(set(self.root.rglob('*')), before)
+
+    def test_observed_counts_next_even_on_free_lock_and_unavailable_terminal(self):
+        self.record('holder', status='running', terminal='t8')
+        self.record('next', 'step', parent='holder')
+        directory = self.root / 'cowork/locks'
+        directory.mkdir(exist_ok=True)
+        for name, holder in [('cpu', test_cw.DAY + '/holder'), ('gpu', '-')]:
+            (directory / name).write_text(f'{holder}\t-\t-\t{test_cw.DAY}/next\n')
+        self.configure(fail=['get'])
+        output = self.cw('status', '--compact', live=True).stdout
+        self.assertIn('Observed: roots=1 standalone=0 seats=0 unknown_terminals=1 worktrees=0 locks=1/2', output)
+        self.assertEqual(self.calls(), [['get', 't8', '--json']])
 
     def test_compact_keeps_queues_warnings_flags_and_even_healthy_locks(self):
         for i in range(4):

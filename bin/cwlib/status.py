@@ -211,6 +211,8 @@ def collect_status(root, for_handover=False):
             queued_paths.append(p)
     queued_rows, destinations = queue_snapshot(root, queued_paths, tasks, details) if queued_paths else ([], [])
     stale_records = set()
+    live_terminals, worktrees = set(), set()
+    roots = standalone = unknown = held_locks = reserved = 0
     for p, (text, values) in tasks.items():
         tid = records.task_terminal(values)
         status = values['status']
@@ -249,6 +251,20 @@ def collect_status(root, for_handover=False):
                             and error.error.get('kind') == 'not_found' else str(error))
                 flags.append('unavailable')
         live = terminal_state == 'live'
+        if not closed and not for_handover:
+            if kind == 'task':
+                roots += 1
+            elif kind == 'step':
+                parent = values.get('parent', '-')
+                owner = records.resolve_task(root, p, parent, paths) if parent != '-' else None
+                if owner is None or tasks[owner][1]['kind'] != 'task' or tasks[owner][1]['status'] == 'closed':
+                    standalone += 1
+            if live:
+                live_terminals.add(tid)
+            elif tid != '-' and terminal_state != 'finished':
+                unknown += 1
+            if values.get('worktree', '-') != '-':
+                worktrees.add(values['worktree'])
         if closed or terminal_state == 'finished':
             stale_records.add(p)
         if not closed and live and records.is_coordinator_seat(values):
@@ -300,6 +316,8 @@ def collect_status(root, for_handover=False):
         holder, since, expected, successor = locks.read_lock(core.inside(root, path))
         if holder == successor == '-':
             continue
+        held_locks += holder != '-'
+        reserved += successor != '-'
         stale = False
         if holder != '-':
             record = records.resolve_task(root, root / f'cowork/projects/_misc/{core.today()}/status.md', holder, paths)
@@ -331,6 +349,10 @@ def collect_status(root, for_handover=False):
         if details:
             board['Live terminals and locks'] = details
         return board
+    if roots or standalone or live_terminals or unknown or worktrees or held_locks or reserved:
+        details.insert(0, f'Observed: roots={roots} standalone={standalone} seats={len(live_terminals)} '
+                       f'unknown_terminals={unknown} worktrees={len(worktrees)} locks={held_locks}/{reserved} '
+                       'native_helpers=unmeasured')
     trunk, items = git.git_hygiene(root)
     if items:
         counts = {}
@@ -355,7 +377,7 @@ def status(root, compact=False):
     if monitored:
         board['Monitors'] = monitored if held else monitored + ['! watcher stopped']
     if compact:
-        board['Details'] = [line for line in board['Details'] if ' ! ' in line or line.startswith('lock ')]
+        board['Details'] = [line for line in board['Details'] if ' ! ' in line or line.startswith(('lock ', 'Observed:'))]
         if not any(board.values()):
             print('Status: OK')
             return
