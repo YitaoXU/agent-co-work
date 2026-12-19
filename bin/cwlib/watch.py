@@ -348,7 +348,7 @@ class WatchEvents:
             path.unlink(missing_ok=True)
             self.missing_since.pop(path, None)
             return None
-        return sender, text
+        return sender, text, values
 
     async def inbox(self):
         groups = {}
@@ -374,13 +374,14 @@ class WatchEvents:
             pending = self.pending_sender(path, item)
             if not pending or (expired and self.resolve_destination(item) != dest):
                 continue
-            sender, text = pending
+            sender, text, values = pending
             label = item.get('dest_label', 'coordinator')
             directed = item['directed'] or (outcome == 'undelivered' and not expired)
             destination = f'{label} ({dest})' if directed else None
             line = report.receipt(item['text'], outcome, destination, detail,
                                   marker if outcome == 'delivered' else '')
             updated = task_records.receipt_append(text, line, outcome)
+            copy = None
             if expired and 'fallback_project' in item:
                 # Replace the failed peer with one durable, logically routed coordinator copy.
                 # Ordinary --to already has that copy and never sets fallback_project.
@@ -389,6 +390,9 @@ class WatchEvents:
                             directed=True, include_fyi=False, text=item['text'], enqueued_at=time.time(),
                             message=report.fallback_message(item['message'], label, detail))
                 coordinator = self.resolve_destination(copy)
+                if report.is_self_copy(values, task_records.task_terminal(values), coordinator):
+                    copy = None
+            if copy:
                 report.publish(self.root, sender, text, copy, f'coordinator ({coordinator})', prior=updated)
                 self.rerouted = True
                 if self.inbox_due:
@@ -442,7 +446,7 @@ class WatchEvents:
             pending = self.pending_sender(path, item)
             if not pending or path in self.inflight or self.resolve_destination(item) != dest:
                 continue
-            sender, text = pending
+            sender, text, _ = pending
             key = (item['sender_identity'], dest, ' '.join(item['text'].split()))
             if time.monotonic() - self.recent.get(key, -float('inf')) < 20:
                 duplicates.append((path, item, ''))
@@ -732,9 +736,10 @@ class WatchEvents:
             # A monitored seat waits by design. Its FYIs ride the next plain report.
             if monitor.active(self.root, path):
                 return None
-            fyi = task_records.pending_fyi(text)
-            if not fyi and task_records.plain_reports(text) - baseline:
+            # A peer handoff counts as a report even when --fyi-cc left a pending FYI.
+            if task_records.plain_reports(text) - baseline:
                 return None
+            fyi = task_records.pending_fyi(text)
         return values, dest, fyi
 
     async def handle(self, tid, reason, baseline=None, blocked=None):

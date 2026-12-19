@@ -128,6 +128,10 @@ def fallback_message(message, target, reason):
     return f'{message} [Target {target} skipped: {" ".join(reason.split())}; coordinator woken]'
 
 
+def is_self_copy(values, terminal, coordinator):
+    return coordinator != '-' and terminal == coordinator and values['seat'] in core.COORDINATOR_SEATS
+
+
 def spawn_denied(error):
     cause = getattr(error, '__cause__', None)
     return ((isinstance(cause, OSError) and cause.errno == errno.EPERM)
@@ -310,7 +314,6 @@ def target_terminal(root, sender, target, deadline=None):
 def report_to(root, sender, target, text, message, address, recorder=None, deadline=None,
               urgent=False, fyi_cc=False):
     path, live, reason = target_terminal(root, sender, target, deadline)
-    coordinator = address[0]
     outcomes = []
     failed = False
 
@@ -336,21 +339,24 @@ def report_to(root, sender, target, text, message, address, recorder=None, deadl
             live, reason = None, str(exc)
         else:
             record(destination, outcome, detail)
-            if fyi_cc:
-                record_fyi(root, sender, f'[to {target}] {text}')
-                print(' | '.join([*outcomes, 'FYI recorded for coordinator.']))
-                return int(failed)
-    if not live:
-        if fyi_cc:
-            message = fallback_message(message, target, reason)
-            reason += '; coordinator woken'
-            coordinator = coords.coordinator_address(root, sender)[0]
+    # A handover may have completed during peer I/O. Lock notifications keep their caller's route.
+    coordinator = address[0] if recorder is not None else coords.coordinator_address(root, sender)[0]
+    skip_copy = recorder is None and is_self_copy(records.load_task(root, sender)[2],
+                                                  os.environ.get('HC_TERMINAL_ID'), coordinator)
+    if live and fyi_cc:
+        if skip_copy:
+            notice = 'FYI skipped (sender is current coordinator).'
+        elif tid == coordinator:
+            notice = 'FYI skipped (target is the coordinator).'
         else:
-            reason = ' '.join(reason.split()) + '; coordinator only.'
-            message += f' [Target {target} skipped: {reason}]'
+            record_fyi(root, sender, f'[to {target}] {text}')
+            notice = 'FYI recorded for coordinator.'
+        print(' | '.join([*outcomes, notice]))
+        return int(failed)
+    if not live and not fyi_cc:
+        reason = ' '.join(reason.split()) + '; coordinator only.'
+        message += f' [Target {target} skipped: {reason}]'
     copy = f'coordinator ({coordinator})'
-    skip_copy = (recorder is None and os.environ.get('HC_TERMINAL_ID') == coordinator
-                 and records.load_task(root, sender)[2]['seat'] in core.COORDINATOR_SEATS)
     if skip_copy:
         outcome, detail = 'skipped', 'sender is current coordinator'
         failed |= not live
@@ -360,8 +366,12 @@ def report_to(root, sender, target, text, message, address, recorder=None, deadl
         else:
             detail = 'same terminal as target; sent once' + (f'; {detail}' if detail else '')
     else:
-        outcome, detail = deliver(root, sender, coordinator, text, message, destination=copy,
+        wire = fallback_message(message, target, reason) if fyi_cc else message
+        outcome, detail = deliver(root, sender, coordinator, text, wire, destination=copy,
                                   deadline=deadline, urgent=urgent, prior_send=bool(live))
+        if fyi_cc:
+            reason += {'delivered': '; coordinator woken', 'queued': '; coordinator delivery queued',
+                       'undelivered': '; coordinator delivery failed'}[outcome]
     # Defer the skipped receipt until a local spawn denial can no longer abort the whole report.
     if not live:
         record(target, 'skipped', reason, append=True)

@@ -508,6 +508,113 @@ elif cmd == 'ls':"""))
         self.assertIn('REPORT (read)', self.sender.read_text())
         self.assertFalse(list(self.inbox.glob('*.json')))
 
+    def test_fyi_cc_from_coordinator_skips_self_copy(self):
+        coordinator = self.sender.with_name('coordinator.md')
+        env = dict(COWORK_TASK=str(coordinator), HC_TERMINAL_ID='t1')
+        result = self.cw('report', '--to', 'work', '--fyi-cc', 'start; out', env=env)
+        self.assertEqual([c for c in self.calls() if c[0] == 'send'],
+                         [['send', '--if', 'idle', 't8', '[coordinator] start; out', '--json']])
+        self.assertIn('REPORT to work (t8) (delivered): start; out', coordinator.read_text())
+        self.assertIn('FYI skipped (sender is current coordinator).', result.stdout)
+        self.assertEqual(records.pending_fyi(coordinator.read_text()), [])
+
+        self.configure(get={'t8': {'state': 'finished'}})
+        self.clear_calls()
+        result = self.cw('report', '--to', 'work', '--fyi-cc', 'resume; out', env=env, code=1)
+        self.assertFalse([c for c in self.calls() if c[0] == 'send'])
+        self.assertIn('REPORT to work (skipped): resume; out', coordinator.read_text())
+        self.assertIn('REPORT to coordinator (t1) (skipped)', result.stdout)
+        self.assertIn('sender is current coordinator', result.stdout)
+        self.assertNotIn('coordinator woken', result.stdout + coordinator.read_text())
+        self.assertNotIn('REPORT (fyi)', coordinator.read_text())
+        self.assertEqual(records.pending_fyi(coordinator.read_text()), [])
+
+    def test_fyi_cc_to_coordinator_delivers_once(self):
+        self.cw('set', self.sender.with_name('coordinator.md'), 'terminal=coordinator (t1)')
+        result = self.send('--to', 'coordinator', '--fyi-cc', 'review; out')
+        self.assertEqual([c for c in self.calls() if c[0] == 'send'],
+                         [['send', '--if', 'idle', 't1', '[work] review; out', '--json']])
+        self.assertIn('FYI skipped (target is the coordinator).', result.stdout)
+        self.assertEqual(self.sender.read_text().count('REPORT to coordinator (t1) (delivered)'), 1)
+        self.assertNotIn('REPORT (fyi)', self.sender.read_text())
+        self.assertEqual(records.pending_fyi(self.sender.read_text()), [])
+
+    def test_peer_failure_uses_coordinator_after_handover(self):
+        peer = self.new('peer', kind='step')
+        self.cw('set', peer, 'terminal=peer (t7)')
+        chair = dict(COWORK_TASK=str(self.sender.with_name('coordinator.md')), HC_TERMINAL_ID='t1')
+        for env, old, new, flags, expected, code in (
+                (chair, 't1', 't9', ['--fyi-cc'], ['t9'], 0),
+                (chair, 't1', 't9', ['--fyi-cc', '--urgent'], ['t9'], 0),
+                (chair, 't9', 't1', ['--fyi-cc', '--urgent'], [], 1),
+                (chair, 't1', 't1', ['--fyi-cc'], [], 1),
+                (self.worker, 't1', 't9', ['--fyi-cc', '--urgent'], ['t9'], 0),
+                (self.worker, 't1', 't9', ['--urgent'], ['t9'], 1)):
+            with self.subTest(sender=env['HC_TERMINAL_ID'], old=old, new=new, flags=flags):
+                self.address.write_text(f'* {old} original\n')
+                delivered = []
+
+                def transport(verb, *args, **kwargs):
+                    if verb == 'get':
+                        return live()
+                    if verb == 'read':
+                        return ''
+                    self.assertEqual(verb, 'send')
+                    if args[-3] == 't7':
+                        self.address.write_text(f'* {new} successor\n')
+                        raise core.HCError('gone', {'kind': 'not_found'})
+                    delivered.append(args[-3])
+                    if '--urgent' in flags:
+                        self.assertNotIn('--if', args)
+                    return {}
+
+                args = cli.parser().parse_args(['report', '--to', 'peer', *flags, 'stop; evidence'])
+                with mock.patch.dict(os.environ, env), mock.patch.object(herdr, 'hc', side_effect=transport):
+                    self.assertEqual(report.report(self.root, args), code)
+                self.assertEqual(delivered, expected)
+
+    def test_successful_peer_uses_refreshed_copy_identity(self):
+        peer = self.new('peer', kind='step')
+        self.cw('set', peer, 'terminal=peer (t7)')
+        chair = self.sender.with_name('coordinator.md')
+        for sender, old, new, expect_fyi in ((chair, 't9', 't1', False), (chair, 't1', 't9', True),
+                                             (self.sender, 't1', 't7', False)):
+            with self.subTest(old=old, new=new):
+                self.address.write_text(f'* {old} original\n')
+                env = dict(COWORK_TASK=str(sender), HC_TERMINAL_ID='t1' if sender == chair else 't8')
+
+                def transport(verb, *args, **kwargs):
+                    if verb == 'get':
+                        return live()
+                    self.assertEqual((verb, args[-3]), ('send', 't7'))
+                    self.address.write_text(f'* {new} successor\n')
+                    return {}
+
+                text = f'ready {new}; out'
+                args = cli.parser().parse_args(['report', '--to', 'peer', '--fyi-cc', text])
+                with mock.patch.dict(os.environ, env), mock.patch.object(herdr, 'hc', side_effect=transport):
+                    self.assertEqual(report.report(self.root, args), 0)
+                self.assertIn(f'REPORT to peer (t7) (delivered): {text}', sender.read_text())
+                pending = [msg for _, msg in records.pending_fyi(sender.read_text())]
+                self.assertEqual(f'[to peer] {text}' in pending, expect_fyi)
+
+    def test_quiet_offline_peer_reports_actual_fallback_outcome(self):
+        peer = self.new('peer', kind='step')
+        self.cw('set', peer, 'terminal=peer (t7)')
+        offline = dict(state='finished')
+        self.configure(get={'t7': offline, 't1': offline})
+        result = self.send('--to', 'peer', '--fyi-cc', 'failed; out', code=1)
+        self.assertNotIn('coordinator woken', result.stdout + self.sender.read_text())
+        self.assertIn('terminal t7 is not live; coordinator delivery failed', self.sender.read_text())
+        self.assertIn(('coordinator', 'failed; out'), records.unresolved_reports(self.sender.read_text()))
+        self.configure(get={'t7': offline, 't1': live('working')})
+        with self.lease():
+            result = self.send('--to', 'peer', '--fyi-cc', 'later; out')
+        self.assertNotIn('coordinator woken', result.stdout + self.sender.read_text())
+        self.assertIn('terminal t7 is not live; coordinator delivery queued', self.sender.read_text())
+        self.assertIn(('coordinator', 'later; out'), records.queued_reports(self.sender.read_text()))
+        self.assertFalse([c for c in self.calls() if c[0] == 'send'])
+
     def test_live_peer_failure_keeps_fyi_copy_quiet(self):
         peer = self.new('peer', kind='step')
         self.cw('set', peer, 'terminal=peer (t7)')
@@ -649,6 +756,34 @@ elif cmd == 'ls':"""))
         self.assertIn('[Target peer skipped: destination unavailable; coordinator woken]', self.sent[0][-2])
         self.assertIn('REPORT to coordinator (t9) (delivered): fix; out', self.sender.read_text())
         self.assertFalse(records.queued_reports(self.sender.read_text()) or copy.exists())
+
+    def test_expired_quiet_peer_skips_only_current_coordinator_sender(self):
+        chair = self.sender.with_name('coordinator.md')
+        self.cw('set', chair, 'terminal=coordinator (t1)')
+        env = dict(COWORK_TASK=str(chair), HC_TERMINAL_ID='t1')
+        self.configure(get={'t8': live('working')})
+
+        async def transport(*args):
+            if args[:2] == ('get', 't8'):
+                return dict(state='finished')
+            return await self.transport(*args)
+
+        self.events.transport = transport
+        for dest in ('t1', 't9'):
+            with self.subTest(dest=dest):
+                text = f'dispatch {dest}; out'
+                with self.lease():
+                    self.cw('report', '--to', 'work', '--fyi-cc', text, env=env)
+                self.flush()
+                path, = self.inbox.glob('*.json')
+                self.events.missing_since[path] -= 16
+                self.address.write_text(f'* {dest} current\n')
+                self.flush()
+                self.assertEqual([c[-3] for c in self.sent], [] if dest == 't1' else ['t9'])
+                self.assertIn(('work', text), records.unresolved_reports(chair.read_text()))
+                self.assertFalse(records.pending_fyi(chair.read_text()))
+                self.assertFalse(records.queued_reports(chair.read_text()))
+                self.assertFalse(list(self.inbox.glob('*.json')))
 
     def test_expired_peers_wake_only_for_quiet_copies(self):
         peer = self.new('peer', kind='step')

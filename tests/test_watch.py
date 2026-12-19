@@ -767,6 +767,71 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
         await self.tick(12)
         self.assertEqual(len(self.verbs('send')), 2)
 
+    async def test_fyi_cc_peer_handoff_keeps_coordinator_silent_at_idle(self):
+        self.live['status'] = dict(state='done')
+        self.snapshot()
+        peer = self.new('peer', kind='step')
+        self.cw('set', peer, 'terminal=peer (t7)')
+        worker = dict(COWORK_TASK=str(self.path), HC_TERMINAL_ID='t8')
+        for state in ('idle', 'working'):
+            with self.subTest(peer=state):
+                self.event('status', status=dict(state='working'))
+                self.configure(get={'t7': dict(status=dict(state=state))})
+                text = f'handoff {state}; out'
+                self.clear_calls()
+                with watch.watch_lease(self.root / 'cowork/.watch.lock', 'busy') as guard:
+                    json.dump(dict(idle_inbox=True), guard)
+                    guard.flush()
+                    self.cw('report', '--to', 'peer', '--fyi-cc', text, env=worker)
+                sends = [c[-3:-1] for c in self.calls() if c[0] == 'send']
+                if state == 'working':
+                    self.assertFalse(sends)
+                    self.assertIn(('peer', text), records.queued_reports(self.path.read_text()))
+                    await self.watcher.flush_inbox()
+                    self.assertEqual(self.verbs('send'), [('send', 't7', f'[work] {text}', '--json')])
+                    self.requests.clear()
+                else:
+                    self.assertEqual(sends, [['t7', f'[work] {text}']])
+                self.assertIn(f'REPORT to peer (t7) (delivered): {text}', self.path.read_text())
+                self.cw('report', '--fyi', 'trailing; file', env=worker)
+                # Clear the unread guard so the idle check must use the turn baseline.
+                self.cw('ack', self.path)
+                self.assertFalse(records.queued_reports(self.path.read_text()))
+                self.assertFalse(records.unresolved_reports(self.path.read_text(), unread=True))
+                self.event('status', status=dict(state='done'))
+                await self.tick(12)
+                self.assertFalse(self.verbs('send'))
+                self.assertEqual([msg for _, msg in records.pending_fyi(self.path.read_text())],
+                                 [f'[to peer] {text}', 'trailing; file'])
+                self.clear_calls()
+                self.cw('report', 'done; out', env=worker)
+                self.assertEqual([c[-3:-1] for c in self.calls() if c[0] == 'send'],
+                                 [['t1', f'[work] done; out (+2 FYI: [to peer] handoff {state} | trailing)']])
+                self.assertFalse(records.pending_fyi(self.path.read_text()))
+
+    async def test_idle_after_standalone_fyi_still_notifies(self):
+        self.live['status'] = dict(state='done')
+        self.snapshot()
+        worker = dict(COWORK_TASK=str(self.path), HC_TERMINAL_ID='t8')
+        for summary in ('submitted', 'REPORT generated', 'LOCK gpu released'):
+            with self.subTest(summary=summary):
+                self.requests.clear()
+                self.event('status', status=dict(state='working'))
+                self.cw('report', '--fyi', f'{summary}; file', env=worker)
+                self.event('status', status=dict(state='done'))
+                await self.tick(12)
+                self.assertEqual(self.verbs('send'), [('send', 't1', f'[cw watch] t8 ({self.identity}) idle '
+                                                       f'(+1 FYI: {summary})', '--json')])
+                self.assertFalse(records.pending_fyi(self.path.read_text()))
+
+    def test_plain_reports_classifies_only_outer_timestamped_notice(self):
+        plain = ['- 15:41 REPORT (delivered): done; out', '- 2026-12-02 15:42: LOCK gpu released',
+                 '- 2026-12-02T07:43:01+00:00: LOCK gpu expected release soon']
+        other = ['- 2026-12-02: REPORT (fyi): REPORT generated; file',
+                 '- REPORT (read): REPORT generated; file', '- REPORT (carried): LOCK gpu released; file',
+                 '- Status: REPORT generated; file', '- Notes: LOCK gpu expected release soon']
+        self.assertEqual(records.plain_reports('## State\n' + '\n'.join(plain + other)), set(plain))
+
     async def test_ack_of_previous_report_during_warm_turn_does_not_hide_idle(self):
         self.live['status'] = dict(state='done')
         self.snapshot()

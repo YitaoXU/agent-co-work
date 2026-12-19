@@ -483,10 +483,23 @@ def fyi_carry(fyi):
     return f' (+{len(fyi)} FYI: {" | ".join(shown)}{rest})', f' [fyi<={fyi[-1][0]}]'
 
 
+def _without_timestamp(line):
+    return re.sub(r'^(?:(?:\d{4}-\d{2}-\d{2}|\d{8})(?:[ T][0-9:.+Z-]+)?'
+                  r'|\d{1,2}:[0-9:.+Z-]+)(?: UTC)?:?\s+', '', line)
+
+
 def plain_reports(text):
     """Worker reports and lock notices, excluding FYIs, watcher carries and coordinator reads."""
-    return {line for line in (section(text, 'State') + section(text, 'Receipts')).splitlines()
-            if re.search(r'(?:^- |: )(?:REPORT(?! \((?:fyi|carried|read)\))|LOCK \S+ (?:released|expected))', line)}
+    reports = set()
+    for line in (section(text, 'State') + section(text, 'Receipts')).splitlines():
+        if not line.startswith('- '):
+            continue
+        notice = _without_timestamp(line[2:])
+        if notice.startswith(('REPORT (fyi)', 'REPORT (carried)', 'REPORT (read)')):
+            continue
+        if re.match(r'REPORT\b|LOCK \S+ (?:released|expected)\b', notice):
+            reports.add(line)
+    return reports
 
 
 def state_blocked(text):
@@ -507,8 +520,7 @@ def recent_work_state(text, limit, *, max_chars=100):
         line = raw.strip().removeprefix('- ').strip()
         if not line or re.search(r'\[receipt: \d+\]', line):
             continue
-        content = re.sub(r'^(?:(?:\d{4}-\d{2}-\d{2}|\d{8})(?:[ T][0-9:.+Z-]+)?'
-                         r'|\d{1,2}:[0-9:.+Z-]+)(?: UTC)?:?\s+', '', line)
+        content = _without_timestamp(line)
         if not content.startswith(('REPORT (', 'REPORT to ', 'HANDOVER ', 'LOCK ', 'TERMINAL ')):
             lines.append(line[:max_chars])
             if len(lines) == limit:
