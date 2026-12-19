@@ -63,6 +63,41 @@ class HandoverAdoptTests(unittest.TestCase):
         self.assertTrue(all(call[0] in ('get', 'read') for call in self.calls()))
         self.assertIn('templates/adopt-prompt.txt', (self.root / 'cowork/cwlib/_assets.py').read_text())
 
+    def test_pack_keeps_unstarted_lost_and_shared_work_visible(self):
+        day = test_cw.DAY
+        pending = self.root / f'cowork/projects/alpha/{day}/review.md'
+        pending.parent.mkdir(exist_ok=True)
+        text = records.new_text('review', 'step', '-', 'worker-light', 'alpha')
+        pending.write_text(records.edit_header(text, {'status': 'approved', 'approved': 'user, 2020-01-01'}))
+        lost = self.new('lost', kind='step')
+        text = records.edit_header(lost.read_text(), {'status': 'running', 'terminal': 'lost (t7)'})
+        lost.write_text(records.receipt_append(text, 'REPORT (queued): ready', 'queued'))
+        self.configure(get={'t7': {'error': {'kind': 'not_found', 'message': 'gone'}}})
+        locks = self.root / 'cowork/locks'
+        locks.mkdir(exist_ok=True)
+        (locks / 'cpu').write_text(f'{day}/lost\t-\t-\t{day}/review\n')
+        self.old.write_text(records.replace_section(self.old.read_text(), 'Handover', '- Now: inspect logs\n'))
+        before = self.snapshot()
+        for live in (False, True):
+            output = self.cw('handover', 'pack', live=live).stdout
+            for part in ('Handover summary unverified (single item)', f'{day}/review | approved | project=alpha',
+                         f'{day}/lost | running | queued report #1 to coordinator', 'orphan queued receipt #1',
+                         f'lock cpu: holder={day}/lost', f'next={day}/review', 'not_found' if live else 'Herdr unavailable'):
+                self.assertIn(part, output)
+        self.assertIn(f'{day}/review | approved | project=alpha', self.cw('status', '--compact').stdout)
+        self.assertEqual(before, self.snapshot())
+        self.assertFalse((self.root / 'cowork/.inbox').exists())
+
+    def test_wrapped_handover_counts_as_one_item(self):
+        summary = '- Now: check review\n  before continuing\n- Active: -\n'
+        for extra in ('', '- Open decisions: approval pending\n'):
+            self.old.write_text(records.replace_section(self.old.read_text(), 'Handover', summary + extra))
+            before = self.snapshot()
+            output = self.cw('handover', 'pack').stdout
+            self.assertIn(summary + extra, output)
+            self.assertEqual('Handover summary unverified' in output, not extra)
+            self.assertEqual(before, self.snapshot())
+
     def test_state_only_checkpoint_and_receipt_only_refusal(self):
         body = records.replace_section(self.old.read_text(), 'Handover', '- Reason: adopt\n')
         body = records.replace_section(body, 'State', '')

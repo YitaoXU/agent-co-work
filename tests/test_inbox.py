@@ -2,6 +2,7 @@
 import asyncio
 import contextlib
 from contextlib import contextmanager
+import datetime as dt
 import io
 import json
 import os
@@ -12,7 +13,7 @@ import unittest
 from unittest import mock
 
 import test_cw
-from cwlib import cli, core, herdr, monitor, records, report, watch
+from cwlib import cli, core, herdr, monitor, records, report, status, watch
 
 
 def live(state='idle', turn=1):
@@ -141,6 +142,181 @@ class InboxTests(unittest.TestCase):
         self.assertFalse(records.queued_reports(self.sender.read_text()))
         self.flush()
         self.assertFalse(path.exists() or self.sent)
+
+    def test_interrupted_publish_and_no_inbox_creation(self):
+        self.cw('status')
+        self.assertFalse(self.inbox.exists())
+        original = self.sender.read_text()
+        write = core.write
+
+        def interrupt(root, path, text):
+            if path.parent == self.inbox:
+                raise RuntimeError('interrupted')
+            write(root, path, text)
+
+        with mock.patch.object(core, 'write', interrupt):
+            with self.assertRaises(RuntimeError):
+                report.publish(self.root, self.sender, original, {'text': 'result'}, None)
+        before = self.sender.read_bytes()
+        output = self.cw('status', '--compact').stdout
+        self.assertIn(' ! orphan queued receipt #1 to coordinator', output)
+        self.assertFalse(self.inbox.exists())
+        self.assertEqual(self.sender.read_bytes(), before)
+
+    def test_invalid_entries_never_follow_symlinks_or_hide_orphans(self):
+        self.queue()
+        path, = self.inbox.glob('*.json')
+        external = self.work / 'copy.json'
+        path.rename(external)
+        path.symlink_to(external)
+        (self.inbox / 'bad.json').write_bytes(b'\xff')
+        (self.inbox / 'partial.json').write_text('{}')
+        (self.inbox / 'fifo.json').mkdir()
+        output = self.cw('status', '--compact').stdout
+        self.assertEqual(output.count(' ! invalid or unreadable inbox entry'), 4)
+        self.assertIn(' ! orphan queued receipt #1', output)
+        self.inbox.rename(self.work / 'elsewhere')
+        self.inbox.symlink_to(self.work / 'elsewhere')
+        self.assertIn(' ! unavailable inbox', self.cw('status', '--compact').stdout)
+        self.cw('ack', self.sender)
+        self.assertNotIn('.inbox', self.cw('status').stdout)
+
+    def test_status_after_send_before_durable_completion(self):
+        self.queue()
+        path, = self.inbox.glob('*.json')
+        before = self.sender.read_bytes(), path.read_bytes()
+        with mock.patch.object(self.events, 'finish', side_effect=OSError('interrupted')), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.flush()
+        self.assertEqual(len(self.sent), 1)
+        self.clear_calls()
+        output = self.cw('status', '--compact', live=True).stdout
+        self.assertIn('queued report #1 to coordinator', output)
+        self.assertNotIn('orphan', output)
+        self.assertEqual((self.sender.read_bytes(), path.read_bytes()), before)
+        self.assertFalse(any(call[0] == 'send' for call in self.calls()))
+
+    def test_ack_and_cleanup_between_scan_and_inbox_read(self):
+        self.send('prior delivery; evidence')
+        self.sender.write_text(records.receipt_append(self.sender.read_text(),
+                                                       'REPORT (undelivered): previous failure', 'undelivered'))
+        self.queue()
+        self.sent.clear()
+        snapshot = status.queue_snapshot
+
+        def after_ack(*args):
+            self.cw('ack', self.sender)
+            self.flush()
+            return snapshot(*args)
+
+        with mock.patch.object(status, 'queue_snapshot', after_ack):
+            board = status.collect_status(self.root)
+        self.assertFalse(list(self.inbox.iterdir()) or self.sent)
+        self.assertNotIn('Queued', board)
+        self.assertNotIn('orphan', str(board))
+        self.assertFalse(board['Needs coordinator'])
+        self.assertNotIn('undelivered report', str(board))
+        self.assertNotIn('unread report', str(board))
+
+    def test_delivery_or_expiry_between_scan_and_inbox_read(self):
+        snapshot = status.queue_snapshot
+
+        def after_flush(*args):
+            self.flush()
+            return snapshot(*args)
+
+        for outcome, expected in (('delivered', 'unread report'), ('expired', 'undelivered report')):
+            with self.subTest(outcome=outcome):
+                self.queue(f'{outcome}; evidence')
+                if outcome == 'expired':
+                    self.target = core.HCError('missing', {'kind': 'not_found'})
+                    self.flush()
+                    entry, = self.inbox.glob('*.json')
+                    self.events.missing_since[entry] -= 16
+                with mock.patch.object(status, 'queue_snapshot', after_flush):
+                    board = status.collect_status(self.root, for_handover=True)
+                self.assertNotIn('Queued', board)
+                self.assertIn(expected, board['Needs coordinator'][0])
+                self.assertIn(expected, str(board['Live terminals and locks']))
+                self.assertEqual(board, status.collect_status(self.root, for_handover=True))
+                self.cw('ack', self.sender)
+
+    def test_peer_identity_checked_for_name_dated_and_path_targets_after_rebind(self):
+        peer = self.new('peer', kind='step')
+        self.cw('set', peer, 'terminal=peer (t7)')
+        self.configure(get={'t7': live('working')})
+        targets = ('peer', f'{test_cw.DAY}/peer', str(peer), str(peer.relative_to(self.root)),
+                   str(peer.relative_to(self.root / 'cowork').with_suffix('')))
+        with self.lease():
+            for target in targets:
+                self.send('--to', target, '--fyi-cc', 'review; evidence')
+        self.cw('set', peer, 'terminal=peer (t9)')
+        self.configure(get={'t7': {'state': 'finished'}})
+        output = self.cw('status', '--compact', live=True).stdout
+        self.assertEqual(output.count('queued report #'), len(targets))
+        for warning in ('invalid', 'unavailable destination', 'orphan'):
+            self.assertNotIn(warning, output)
+        for path in self.inbox.glob('*.json'):
+            item = json.loads(path.read_text())
+            item['dest_task'] = str(self.sender.relative_to(self.root))
+            path.write_text(json.dumps(item))
+        before = test_cw.CWTests.snapshot(self)
+        output = self.cw('status', '--compact', live=True).stdout
+        self.assertEqual(output.count('invalid or unreadable inbox entry: peer destination mismatch'), len(targets))
+        self.assertEqual(output.count('orphan queued receipt'), len(targets))
+        self.assertEqual(before, test_cw.CWTests.snapshot(self))
+
+    def queue_before_peer_rollover(self, explicit=False):
+        prior = (dt.date.today() - dt.timedelta(days=1)).strftime('%Y%m%d')
+        old = self.sender.parent.parent / prior / 'peer.md'
+        old.parent.mkdir(exist_ok=True)
+        text = records.new_text('peer', 'step', '-', 'worker-light')
+        old.write_text(records.edit_header(text, {'terminal': 'peer (t7)', 'status': 'running'}))
+        self.configure(get={'t7': live('working')})
+        targets = ['peer']
+        if explicit:
+            targets.extend([f'{prior}/peer', str(old.relative_to(self.root))])
+        with self.lease():
+            for target in targets:
+                self.send('--to', target, '--fyi-cc', 'review; evidence')
+        self.assertNotIn('ambiguous', self.cw('status', '--compact', live=True).stdout)
+        new = self.new('peer', kind='step')
+        self.cw('set', new, 'terminal=peer (t9)')
+        return old, new
+
+    def test_peer_rollover_warns_without_orphaning_intact_queue(self):
+        old, _ = self.queue_before_peer_rollover()
+        entry, = self.inbox.glob('*.json')
+        stored = str(old.relative_to(self.root))
+        self.assertEqual(json.loads(entry.read_text())['dest_task'], stored)
+        before = test_cw.CWTests.snapshot(self)
+        output = self.cw('status', '--compact', live=True).stdout
+        self.assertIn(f' ! ambiguous bare peer name peer. Inspect stored dest_task: {stored}', output)
+        self.assertNotIn('orphan', output)
+        self.assertNotIn('invalid', output)
+        self.assertEqual(before, test_cw.CWTests.snapshot(self))
+        self.flush()
+        self.assertEqual([send[-3] for send in self.sent], ['t7'])
+
+    def test_peer_redirect_warns_on_bare_name_and_rejects_explicit_targets(self):
+        old, new = self.queue_before_peer_rollover(explicit=True)
+        output = self.cw('status', '--compact', live=True).stdout
+        self.assertEqual(output.count('ambiguous bare peer name'), 1)
+        self.assertNotIn('invalid', output)
+        stored = str(new.relative_to(self.root))
+        for entry in self.inbox.glob('*.json'):
+            item = json.loads(entry.read_text())
+            self.assertEqual(item['dest_task'], str(old.relative_to(self.root)))
+            item['dest_task'] = stored
+            entry.write_text(json.dumps(item))
+        before = test_cw.CWTests.snapshot(self)
+        self.clear_calls()
+        output = self.cw('status', '--compact', live=True).stdout
+        self.assertIn(f'queued #1 ! ambiguous bare peer name peer. Inspect stored dest_task: {stored}', output)
+        self.assertNotIn('orphan queued receipt #1', output)
+        self.assertEqual(output.count('invalid or unreadable inbox entry: peer destination mismatch'), 2)
+        self.assertEqual(before, test_cw.CWTests.snapshot(self))
+        self.assertTrue(all(call[0] == 'get' for call in self.calls()))
 
     def test_coalescing_fyi_cut_dedup_replay_and_expiry(self):
         self.queue()
@@ -455,12 +631,15 @@ elif cmd == 'ls':"""))
         self.flush()
         original, = self.inbox.glob('*.json')
         self.assertIn(('peer', 'fix; out'), records.queued_reports(self.sender.read_text()))
+        self.configure(get={'t7': {'state': 'finished'}})
+        self.assertIn(' ! unavailable destination peer (t7)', self.cw('status', '--compact', live=True).stdout)
         self.events.missing_since[original] -= 16
         self.flush()
         self.assertFalse(original.exists() or self.sent)
         copy, = self.inbox.glob('*.json')
         self.assertEqual(json.loads(copy.read_text())['dest_kind'], 'coordinator')
         self.assertEqual(set(records.queued_reports(self.sender.read_text())), {('coordinator', 'fix; out')})
+        self.assertIn('undelivered report to peer', self.cw('status', '--compact').stdout)
         self.address.write_text('* t9 new\n')
         self.events = watch.WatchEvents(self.root, True, transport)
         self.flush()

@@ -1200,10 +1200,15 @@ class CWTests(unittest.TestCase):
         self.cw('start', p, live=True)
         launch = next(c for c in self.calls() if c[0] == 'run')
         self.assertIn(name + '-2', launch)
-        self.assertLessEqual(len(name + '-9'), 32)
+        self.assertEqual(len(name + '-99'), 32)
+        used = [{'name': name + (f'-{n}' if n > 1 else ''), 'state': 'live'} for n in range(1, 100)]
+        for occupied, expected in ((used[:9], 10), (used[:98], 99), (used[:3] + used[4:], 4)):
+            self.configure(live=occupied)
+            self.assertIn(name + f'-{expected} ', self.cw('start', p, '--print', live=True).stdout)
         self.clear_calls()
-        self.configure(live=[{'name': name + suffix, 'state': 'live'} for suffix in ('', *('-' + str(n) for n in range(2, 10)))])
-        self.cw('start', p, live=True, code=1)
+        self.configure(live=used)
+        result = self.cw('start', p, live=True, code=1)
+        self.assertIn(f'All terminal names {name} through {name}-99 are taken.', result.stderr)
         self.assertNotIn('run', [c[0] for c in self.calls()])
 
     def test_blocked_wait_stops_before_keys_or_task(self):
@@ -2949,6 +2954,66 @@ sys.exit(99)
         self.assertIn('not_found', result.stderr)
         self.assertEqual(result.stdout.splitlines(),
                          ['- second', '- third', '- fourth', 'Wrap-up:', *lines[:10], '... (truncated)'])
+
+    def test_compact_check_observes_without_mutation_and_leaves_raw_default(self):
+        self.install()
+        p = self.new()
+        body = records.replace_section(p.read_text(), 'State', '- BLOCKED: approval\n- last work\n- LOCK gpu taken\n')
+        body = body.split('## Wrap-up')[0]
+        p.write_text(body)
+        unassigned = self.cw('check', p, '--compact').stdout
+        self.assertIn('offline (unassigned)', unassigned)
+        self.assertIn('Wrap-up: -', unassigned)
+        p.write_text(records.edit_header(body, {'terminal': 'worker (t7)', 'status': 'running'}))
+        before = self.snapshot()
+        self.assertIn('observed=t7 offline', self.cw('check', p, '--compact').stdout)
+        self.configure(get={'t7': {'status': {'state': 'error'}}})
+        output = self.cw('check', p, '--compact', live=True).stdout
+        for part in (f'{DAY}/work', 'recorded=running ! BLOCKED, error', 'observed=t7 live/error', 'State: last work'):
+            self.assertIn(part, output)
+        self.assertNotIn('argv', output)
+        raw = self.cw('check', p, live=True).stdout
+        self.assertEqual(json.loads(raw.splitlines()[0])['address'], 't7')
+        self.assertIn('- LOCK gpu taken', raw)
+        self.configure(get={'t7': {'error': {'kind': 'not_found', 'message': 'gone'}}})
+        missing = self.cw('check', p, '--compact', live=True).stdout
+        self.assertIn('not_found', missing)
+        self.assertIn('gone', missing)
+        self.assertIn('BLOCKED', missing)
+        self.assertEqual(before, self.snapshot())
+
+    def test_compact_check_prefers_first_explicit_outcome_over_decisions(self):
+        self.install()
+        p = self.new()
+        for result in ('- Evidence: plots/log.md', '- Result: passed', '* **Where:** output/',
+                       'Path: artifacts/log', '- A legacy unlabelled conclusion'):
+            with self.subTest(result=result):
+                body = ('- Decision: pending\n' + result + '\n- Result: later\n'
+                        if ':' in result else '- lesson: archived\n' + result + '\n- Next: check\n')
+                p.write_text(records.replace_section(p.read_text(), 'Wrap-up', body))
+                output = self.cw('check', p, '--compact').stdout
+                self.assertIn('Wrap-up: ' + result + '\n', output)
+                self.assertNotIn('Decision:', output)
+                self.assertNotIn('later', output)
+
+    def test_compact_check_byte_cap_keeps_pending_categories_and_source(self):
+        self.install()
+        p = self.new()
+        body = records.state_append(p.read_text(), 'BLOCKED: ' + '等' * 1000)
+        body = records.replace_section(body, 'Wrap-up', '- Result: out/測試 ' + '🌍' * 1000 + '\n- hidden\n')
+        for i, outcome in enumerate(['queued', 'undelivered', 'delivered'] + ['queued'] * 90):
+            line = f'REPORT to worker-{i} (t8) ({outcome}): payload {i} ' + 'x' * 300
+            body = records.receipt_append(body, line, outcome)
+        p.write_text(body)
+        before = self.snapshot()
+        output = self.cw('check', p, '--compact').stdout
+        self.assertLessEqual(len(output.encode()), 1024)
+        for part in ('queued: #1 to worker-0', 'undelivered: #2 to worker-1', 'unread: #3 to worker-2',
+                     'BLOCKED: 等', 'Wrap-up: - Result: out/測試 🌍', 'truncated', str(p.relative_to(self.root))):
+            self.assertIn(part, output)
+        for part in ('hidden', 'payload', '\ufffd'):
+            self.assertNotIn(part, output)
+        self.assertEqual(before, self.snapshot())
 
     def test_status_flags_nested_blocked_and_error_states(self):
         self.install()

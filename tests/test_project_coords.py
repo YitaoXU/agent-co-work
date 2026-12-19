@@ -146,16 +146,30 @@ class ProjectCoordinatorTests(unittest.TestCase):
         self.cw('set', path, 'handover=all', code=1)
         self.assertEqual(records.load_task(self.root, path)[2]['handover'], 'project alpha')
 
+    def test_finished_name_reserved_only_for_same_day_records(self):
+        path = self.record('coordinator', 'alpha', 'coordinator', 'seat')
+        path.write_text(records.edit_header(path.read_text(), {'status': 'closed'}))
+        name = test_cw.DAY + '-coordinator'
+        live = [dict(name=name, state='finished')]
+        self.assertEqual(coords.choose_name(self.root, 'coordinator', live), name)
+        self.assertEqual(coords.choose_name(self.root, 'coordinator', live, True), name + '-2')
+        with mock.patch.object(core, 'today', return_value='20990101') as today:
+            self.assertEqual(coords.choose_name(self.root, 'coordinator', live, True), '20990101-coordinator')
+            today.assert_called_once_with()
+
     def test_scoped_launch_accept_and_compacted_crlf_replay(self):
         self.install(live=True)
         for project in ('alpha', 'beta'):
             self.cw('project', 'new', project)
         addr = self.root / 'cowork/coordinator.addr'
         initial = addr.read_text()
-        self.configure(accept=True)
+        for n in range(2, 10):
+            prior = self.record(f'coordinator-{n}', 'alpha', 'coordinator', 'seat')
+            prior.write_text(records.edit_header(prior.read_text(), {'status': 'closed'}))
+        self.configure(accept=True, live=[dict(name=test_cw.DAY + '-coordinator-9', state='finished')])
         self.cw('handover', 'project', 'beta', live=True)
         self.configure()
-        path = self.root / f'cowork/projects/beta/{test_cw.DAY}/coordinator-2.md'
+        path = self.root / f'cowork/projects/beta/{test_cw.DAY}/coordinator-10.md'
         _, launched, values = records.load_task(self.root, path)
         self.assertEqual(values['handover'], 'project beta')
         env = {'COWORK_TASK': str(path), 'HC_TERMINAL_ID': 't42'}

@@ -55,6 +55,17 @@ def coordinator_address(root, sender):
     return rows.get(records.resolved_project(root, sender), rows['*'])
 
 
+def covered_projects(root, held):
+    """Include projects routed to * only when no explicit address overrides it."""
+    projects = [key for key in held if key != '*']
+    if '*' in held:
+        rows = coordinator_rows(root)
+        projects.extend(sorted(p.parent.name for p in (root / 'cowork/projects').glob('*/README.md')
+                               if p.parent.name not in rows and p.parent.name not in held
+                               and (p.parent.name == '_misc' or core.TASK_RE.fullmatch(p.parent.name))))
+    return projects
+
+
 def guard_coordinator_identity(root):
     caller = os.environ.get('HC_TERMINAL_ID')
     if not caller or os.environ.get('COWORK_TASK'):
@@ -114,11 +125,12 @@ def own_task(root, sync=True, allow_chat=False):
 
 
 def choose_name(root, task, live, reserve_file=False):
-    base = f'{core.today()}-{task}'
+    today = core.today()
+    base = f'{today}-{task}'
+    reserved = {p.stem for p in records.task_paths(root) if p.parent.name == today} if reserve_file else set()
     used = {herdr.terminal(t).get('name') for t in live if herdr.terminal(t).get('state') != 'finished'}
-    for suffix in ('', *(f'-{n}' for n in range(2, 10))):
+    for suffix in ('', *(f'-{n}' for n in range(2, 100))):
         name = base + suffix
-        file_taken = reserve_file and any(p.parent.name == core.today() and p.stem == f'{task}{suffix}' for p in records.task_paths(root))
-        if name not in used and not file_taken:
+        if name not in used and task + suffix not in reserved:
             return name
-    raise core.CWError(f'All terminal names {base} through {base}-9 are taken.')
+    raise core.CWError(f'All terminal names {base} through {base}-99 are taken.')

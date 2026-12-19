@@ -37,12 +37,12 @@ List conditions whose outcome changes a conclusion or what runs next. At a stop,
 
 ## Outputs
 
-For sweeps, name a compact readout (<50 lines) with counts, exclusions, failures, units, outcome rows and raw paths/row IDs alongside raw data. List exact paths of all files this task writes, including records and durable evidence (default `output/<project>/<yyyymmdd>/<task>/`, subject to the AGENTS.md layout). These exact Brief paths take precedence over defaults; preserve existing citations.
+For sweeps, name a compact readout (<50 lines) with counts, exclusions, failures, units, outcome rows and raw paths/row IDs alongside raw data. List exact paths of all files this task writes, including records and durable evidence (default `output/<project>/<yyyymmdd>/<task>/`, subject to the AGENTS.md layout). These exact Brief paths take precedence over defaults; preserve existing citations. Omit an extra `summary.md` unless it is an explicit deliverable ("Write once": `## Wrap-up` owns conclusion, next action, decision, and evidence reference).
 A `worker-light` Brief names every file to touch. A `worker-text` Brief names the sources, target deliverable and audience. Include an example when the output format is unclear.
 
 ## Completion summary
 
-Fill `## Wrap-up` in the task record, then run `cowork/cw report "<conclusion>; <evidence path>"` (1-line conclusion + evidence path only, no prose walls):
+Write once: `## Wrap-up` in the task record owns conclusion, next action, decision, and evidence reference (do not duplicate it in an extra `summary.md` unless required as a deliverable). Fill `## Wrap-up`, then run `cowork/cw report "<conclusion>; <evidence path>"` (1-line conclusion + evidence path only, no prose walls):
 
 - Result: what was carried out and verified.
 - Where: output paths, evidence, and commits.

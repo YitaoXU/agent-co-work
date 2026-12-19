@@ -69,7 +69,7 @@ def direction_docs(root, readme, direction):
 
 
 def active_plans(body):
-    """Keep the first eight active rows in README order, using the table's Status column."""
+    """Collect active rows in README order, using the table's Status column."""
     rows = []
     status_column = None
     previous = []
@@ -94,8 +94,6 @@ def active_plans(body):
         if state.startswith(('closed', 'superseded')):
             continue
         rows.append(line)
-        if len(rows) == 8:
-            break
     return rows
 
 
@@ -131,14 +129,17 @@ def without_generated_fields(contents):
                   '', contents, flags=re.M)
 
 
-def has_handover_summary(text):
+def summary_lines(text):
     body = without_generated_fields(records.section(text, 'Handover'))
     for line in body.splitlines():
         content = line.strip()
         if not content or re.fullmatch(r'[-*+](?:\s+(?:[^:]+:\s*)?-?)?', content):
             continue
-        return True
-    return False
+        yield content
+
+
+def has_handover_summary(text):
+    return any(summary_lines(text))
 
 
 def handover_pack(root, outgoing, rows, screen_lines=40):
@@ -146,6 +147,16 @@ def handover_pack(root, outgoing, rows, screen_lines=40):
     print('Rows:')
     print(coords.coordinator_text(rows), end='')
     print(f'\nOutgoing: {path.relative_to(root)}')
+    # Wrapped prose continues the current item. Keep the separate launch gate unchanged.
+    count = 0
+    for line in summary_lines(text):
+        if not count or re.match(r'(?:[-*+]|\d+[.)])\s+|(?:Now|Active|Open decisions|Next & guardrails):', line, re.I):
+            count += 1
+        if count == 2:
+            break
+    if count < 2:
+        reason = 'single item' if count else 'missing'
+        print(f'! Handover summary unverified ({reason}). Verify authority and pending replies before acting.')
     # Match the entire sections, including blank lines and Markdown indentation.
     for heading in ('State', 'Handover'):
         match = re.search(rf'^## {heading}[ \t]*\r?\n.*?(?=^## |\Z)', text, re.M | re.S)
@@ -168,9 +179,7 @@ def handover_pack(root, outgoing, rows, screen_lines=40):
     if excerpt:
         print(*excerpt, sep='\n')
     print('\nProjects:')
-    for project in rows:
-        if project == '*':
-            continue
+    for project in coords.covered_projects(root, rows):
         readme = records.project_path(root, project)
         print(project)
         if not readme.is_file():
@@ -184,9 +193,13 @@ def handover_pack(root, outgoing, rows, screen_lines=40):
             print('Must read:', ', '.join(docs))
         plans = active_plans(body)
         if plans:
-            print('Active plans:', *plans, sep='\n')
+            print('Active plans:', *plans[:8], sep='\n')
         decisions = [line for line in records.section(body, 'Decisions').splitlines() if line.strip()]
         print('Decisions:', *(decisions[-3:] or ['-']), sep='\n')
+        if len(plans) > 8:
+            print(f'! {len(plans) - 8} active plan rows omitted. See {readme.relative_to(root)}#plan')
+        if len(decisions) > 3:
+            print(f'! {len(decisions) - 3} decision lines omitted. See {readme.relative_to(root)}#decisions')
     print('\nGit:')
     git.print_handover_git(root)
     if not screen_lines:

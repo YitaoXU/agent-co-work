@@ -78,6 +78,7 @@ def parser():
     q.add_argument('--print', action='store_true')
     q = command('check', 'Show one terminal, its last three State lines and Wrap-up preview')
     q.add_argument('taskfile')
+    q.add_argument('--compact', action='store_true', help='Summarize work, terminal and pending reports in 1 KiB')
     q = command('approve', 'Answer a recognized project trust or cowork/cw permission prompt')
     q.add_argument('terminal')
     q = command('watch', 'Watch Herdr for blocked seats and unexpected exits')

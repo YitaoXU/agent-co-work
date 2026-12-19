@@ -75,6 +75,45 @@ class HandoverDirectionTests(unittest.TestCase):
                        '[FTP](ftp://example.org/spec.txt).')
         self.assertNotIn('Must read:', self.cw('handover', 'pack').stdout)
 
+    def test_wildcard_only_and_single_project_include_routed_readmes_and_shared_limits(self):
+        self.cw('project', 'new', 'beta')
+        self.direction('Default work')
+        beta = self.root / 'cowork/projects/beta/README.md'
+        beta.write_text(records.replace_section(beta.read_text(), 'Direction', 'Separate work\n'))
+        addr = self.root / 'cowork/coordinator.addr'
+        addr.write_text('* t1 caller\nbeta t8 other\n')
+        summary = ('- Now: inspect user request\n- Active: waiting\n'
+                   '- Open decisions: answered A, reply pending B\n- Next & guardrails: keep shared CPU free\n')
+        self.old.write_text(records.replace_section(self.old.read_text(), 'Handover', summary))
+        before = test_cw.CWTests.snapshot(self)
+        pack = self.cw('handover', 'pack').stdout
+        self.assertIn('Default work', pack)
+        self.assertNotIn('Separate work', pack)
+        self.assertIn(summary, pack)
+        self.assertEqual(before, test_cw.CWTests.snapshot(self))
+        addr.write_text('* t8 other\nbeta t1 caller\n')
+        before = test_cw.CWTests.snapshot(self)
+        pack = self.cw('handover', 'pack').stdout
+        self.assertNotIn('Default work', pack)
+        self.assertIn('Separate work', pack)
+        self.assertIn(summary, pack)
+        self.assertEqual(before, test_cw.CWTests.snapshot(self))
+
+    def test_clipped_plan_and_decision_counts_link_to_source(self):
+        table = ('| Task | Status |\n|---|---|\n| retired | Closed |\n'
+                 + ''.join(f'| job {i} | Active |\n' for i in range(10)))
+        body = records.replace_section(self.readme.read_text(), 'Plan', table)
+        choices = ''.join(f'- Decision {i}\n' for i in range(6))
+        self.readme.write_text(records.replace_section(body, 'Decisions', choices))
+        before = test_cw.CWTests.snapshot(self)
+        pack = self.cw('handover', 'pack').stdout
+        self.assertIn('2 active plan rows omitted. See cowork/projects/alpha/README.md#plan', pack)
+        self.assertIn('3 decision lines omitted. See cowork/projects/alpha/README.md#decisions', pack)
+        self.assertEqual(pack.count('| job '), 8)
+        self.assertEqual(pack.count('- Decision '), 3)
+        self.assertIn('- Decision 5', pack)
+        self.assertEqual(before, test_cw.CWTests.snapshot(self))
+
     def test_pack_accept_and_adopt_render_the_same_project_references(self):
         (self.root / 'notes/spec.md').touch()
         self.direction('[Spec](../../../notes/spec.md) and [Missing](missing.md).')

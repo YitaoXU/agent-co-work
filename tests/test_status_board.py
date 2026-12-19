@@ -60,6 +60,9 @@ class StatusBoardTests(TestCase):
             'Running:',
             f'- {day}/blocked <- decision | running | BLOCKED: choose input' + age,
             f'- {day}/resumed <- draft | running | UNBLOCKED: resumed' + age,
+            'Other open:',
+            f'- {day}/coordinator | running | project=_misc',
+            f'- {day}/queued | draft | project=_misc',
             'Details:',
             f'cowork/projects/_misc/{day}/blocked.md: - Herdr unavailable ! BLOCKED: in State' + age,
             f'cowork/projects/_misc/{day}/report.md: - Herdr unavailable ! unread report' + age,
@@ -77,7 +80,7 @@ class StatusBoardTests(TestCase):
             self.record(f'active-{i}', status='running')
         output = self.cw('status').stdout
         self.assertNotIn('items wait for the user', output)
-        self.assertEqual(len(output.split('Running:\n')[1].split('Details:\n')[0].splitlines()), 5)
+        self.assertEqual(len(output.split('Running:\n')[1].split('Other open:\n')[0].splitlines()), 5)
 
         for count in (4, 5):
             with self.subTest(needs_user=count):
@@ -111,6 +114,7 @@ class StatusBoardTests(TestCase):
         self.assertEqual(self.calls(), [])
 
     def test_empty_board_omits_all_three_sections(self):
+        self.record('coordinator', kind='seat', status='closed')
         self.assertEqual(self.cw('status').stdout.splitlines(), ['Details:', 'coordinator *: - -'])
         self.assertEqual(self.cw('status', '--compact').stdout, 'Status: OK\n')
 
@@ -164,6 +168,7 @@ class StatusBoardTests(TestCase):
         self.configure(get={'t8': {'state': 'finished', 'status': None}})
         output = self.cw('status', live=True).stdout
         board, details = output.split('Details:\n')
+        self.assertIn(f'Other open:\n- {day}/coordinator | running | project=_misc', board)
         self.assertEqual(board.split('Running:\n')[0].splitlines(), [
             'Needs coordinator:',
             f'- {day}/closed | closed | closed, live terminal, undelivered report',

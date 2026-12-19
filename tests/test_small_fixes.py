@@ -48,7 +48,7 @@ class SmallFixTests(TestCase):
         self.assertEqual(output.split('Needs coordinator:\n')[0].splitlines(), [
             'Needs you:', f'- {day}/decision | wrap-up | 15:40 edited README' + age,
         ])
-        self.assertEqual(output.split('Running:\n')[1].split('Details:')[0].splitlines(), [
+        self.assertEqual(output.split('Running:\n')[1].split('Other open:')[0].splitlines(), [
             f'- {day}/only-receipts | running | -' + age,
             f'- {day}/running | running | 15:40 checked LOCK details' + age,
         ])

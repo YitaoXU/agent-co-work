@@ -501,7 +501,7 @@ def state_blocked(text):
     return blocked
 
 
-def recent_work_state(text, limit):
+def recent_work_state(text, limit, *, max_chars=100):
     lines = []
     for raw in reversed(section(text, 'State').splitlines()):
         line = raw.strip().removeprefix('- ').strip()
@@ -510,7 +510,7 @@ def recent_work_state(text, limit):
         content = re.sub(r'^(?:(?:\d{4}-\d{2}-\d{2}|\d{8})(?:[ T][0-9:.+Z-]+)?'
                          r'|\d{1,2}:[0-9:.+Z-]+)(?: UTC)?:?\s+', '', line)
         if not content.startswith(('REPORT (', 'REPORT to ', 'HANDOVER ', 'LOCK ', 'TERMINAL ')):
-            lines.append(line[:100])
+            lines.append(line[:max_chars])
             if len(lines) == limit:
                 break
     return list(reversed(lines))

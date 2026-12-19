@@ -35,7 +35,7 @@ Advisor: `ask` offers "advisor review first"; `always` every approval; `off` on 
 Away mode: [cowork-away](../cowork-away/SKILL.md); user's single "go" approves all queued Briefs.
 Approved tasks run in parallel; Wrap-ups block nothing. Separate Task/Agent/Resource concurrency (`cowork-away` `Limits:` & project protocol; no GPU scheduler in `cw`). Keep ~3 in `Needs you`, queue rest, start as resources/ctx allow.
 Briefs (`docs/plans/brief-template.md`): 1-line Plan/subgoal pointer+budgets, no spec copy; short in-record, else `docs/plans/<project>/` (`_misc`; AGENTS.md wins).
-L1/L2: `cowork/projects/<p>/README.md` = ops hub (1 row/Plan `| # | Task | Seat | Status | Summary / next |`, `-` grouped; refresh phase/Wrap-up/close; auths/locks); active Plan Heads (<=25L/1 KiB): `Status`, `## Key Conclusions` (Useful/Useless/Excluded), sole `## Subgoals`; `plans/<p>/README.md` static, signed sub-plans frozen.
+L1/L2: `cowork/projects/<p>/README.md` = ops hub (1 row/Plan `| # | Task | Seat | Status | Summary / next |`, `-` grouped; refresh at Plan changes; auths/locks); active Plan Heads (<=25L/1 KiB): `Status`, `## Key Conclusions` (Useful/Useless/Excluded), sole `## Subgoals`; `plans/<p>/README.md` static, signed sub-plans frozen.
 At Wrap-up `*` runs `cw index`, `cw lessons`, confirms Takeaways.
 
 ## Resources
@@ -49,7 +49,7 @@ Commit code, data, living `docs/`; `cowork/`, `output/`, `.scratch/`, `.tmp/`, `
 Records: `cowork/projects/<project>/<yyyymmdd>/<task>.md` (project, else parent, else `_misc`, incl. seats/discussions); steps share parent folder; project fixed, unique/day, ID `yyyymmdd/<task>`, never moved.
 Integrate shared living indexes from worker deltas unless Brief names 1 writer.
 Launch task/step seats via `cw start`, never raw `hc run`.
-Wait silently (end turn) for `cw report`/watch; follow `cowork-worker` report/monitor rules (no `hc wait`/sleep/ssh polls; don't trust `agy` `done`). Quiet coord: worker wake != user reply—accept/record/dispatch/fix silently unless new conclusion/decision; answer user once (never restate answered items on later wakes; mark answered vs unanswered across compact/handover). Check via `cw check` first; bounded reads: `output/`/`Docs/` head/summary <=40-60L, scoped `rg`/`git diff --stat`/paths/lines before full dumps; close per step 5 or `cw ack`.
+Wait silently (end turn) for `cw report`/watch; follow `cowork-worker` report/monitor rules (no `hc wait`/sleep/ssh polls; don't trust `agy` `done`). Quiet coord: worker wake != user reply—accept/record/dispatch/fix silently unless new conclusion/decision; answer user once (never restate answered items on later wakes; mark answered vs unanswered across compact/handover). Use `cw check --compact` first; bounded reads: `output/`/`Docs/` head/summary <=40-60L, scoped `rg`/`git diff --stat`/paths/lines before full dumps; close per step 5 or `cw ack`.
 
 ## Escalation and review
 
