@@ -46,8 +46,13 @@ class MonitorTests(unittest.IsolatedAsyncioTestCase):
         return errors.getvalue()
 
     async def hc(self, verb, target, *args):
+        if verb == 'send' and target == '--if':
+            self.assertEqual(args[0], 'idle')
+            target, args = args[1], args[2:]
         self.requests.append((verb, target, *args))
         if verb == 'get':
+            if target in ('t1', 't2'):
+                return dict(state='live', address=target, status=dict(state='idle'))
             if isinstance(self.live, Exception):
                 raise self.live
             return {'address': target, **self.live}
@@ -185,8 +190,8 @@ class MonitorTests(unittest.IsolatedAsyncioTestCase):
         (folder / 'gpu').write_text(f'{test_cw.DAY}/work\t2026-12-10T00:00:00+00:00\t-\t-\n')
         with mock.patch.object(watch, 'watch_hc', self.hc):
             await watcher.check_locks()
-        self.assertEqual(self.requests[0][:2], ('send', 't1'))
-        self.assertIn('lock gpu held by', self.requests[0][2])
+        self.assertEqual(self.requests[-1][:2], ('send', 't1'))
+        self.assertIn('lock gpu held by', self.requests[-1][2])
 
     async def test_wall_clock_coalesces_and_persists_across_restart(self):
         data = monitor.read(self.root, self.schedule)
@@ -657,8 +662,8 @@ class MonitorTests(unittest.IsolatedAsyncioTestCase):
                            now=monitor.read(self.root, self.schedule)['next_due'])
         sent = [call for call in self.calls() if call[0] == 'send']
         self.assertEqual(len(sent), 1)
-        self.assertEqual(sent[0][1], 't1')
-        self.assertIn('not_found', sent[0][2])
+        self.assertEqual(sent[0][:4], ['send', '--if', 'idle', 't1'])
+        self.assertIn('not_found', sent[0][-2])
         self.assertIn('alerted t1: not_found', self.monitor_log.read_text())
 
     async def test_expiry_during_timer_lock_wait_leaves_due_trigger_and_timer_untouched(self):
@@ -766,6 +771,7 @@ cmd = args[0]""")
             self.assertTrue(owner['monitor_timers'])
             self.assertTrue(owner['compact_read_receipts'])
             self.assertTrue(owner['monitor_on_file'])
+            self.assertTrue(owner['idle_inbox'])
             started = time.monotonic()
             monitor.remove(self.root, other)
             self.assertLess(time.monotonic() - started, 1)
@@ -938,7 +944,7 @@ cmd = args[0]""")
             guard.flush()
             self.clear_calls()
             result = self.cw('monitor', 'add', self.path, '--every', '2h')
-            warning = '! watcher lacks monitor timers, compact read receipts and on-file monitors'
+            warning = '! watcher lacks monitor timers, compact read receipts, on-file monitors and idle-safe inbox'
             self.assertEqual(result.stdout.count(warning), 1)
             self.assertIn(warning, self.cw('status').stdout)
             self.assertIn(warning, self.cw('status', '--compact').stdout)
@@ -946,7 +952,7 @@ cmd = args[0]""")
             guard.seek(0)
             guard.truncate()
             json.dump(dict(name='new-watch', tid='t88', monitor_timers=True, compact_read_receipts=True,
-                           monitor_on_file=True), guard)
+                           monitor_on_file=True, idle_inbox=True), guard)
             guard.flush()
             result = self.cw('monitor', 'add', self.path, '--every', '2h')
             self.assertNotIn('watcher lacks', result.stdout)
@@ -960,9 +966,9 @@ cmd = args[0]""")
                 if not monitored:
                     self.cw('monitor', 'rm', self.path)
                 for notify_only in (True, False):
-                    for missing in ('compact_read_receipts', 'monitor_timers', 'monitor_on_file', None):
+                    for missing in ('compact_read_receipts', 'monitor_timers', 'monitor_on_file', 'idle_inbox', None):
                         info = dict(name='watch', tid='t88', managed='managed-tag', monitor_timers=True,
-                                    compact_read_receipts=True, monitor_on_file=True,
+                                    compact_read_receipts=True, monitor_on_file=True, idle_inbox=True,
                                     argv=watch.watcher_command(self.root, notify_only))
                         info.pop(missing, None)
                         guard.seek(0)
@@ -976,7 +982,8 @@ cmd = args[0]""")
                                     self.assertNotIn('watcher lacks', out)
                                     continue
                                 self.assertEqual(out.count('! watcher lacks'), 1)
-                                label = 'on-file monitors' if missing == 'monitor_on_file' else missing.replace('_', ' ')
+                                label = {'monitor_on_file': 'on-file monitors', 'idle_inbox': 'idle-safe inbox'}.get(
+                                    missing, missing.replace('_', ' '))
                                 self.assertIn('! watcher lacks ' + label, out)
                                 mode = ' --notify-only' if notify_only else ''
                                 self.assertIn(f"'cowork/cw watch stop' then 'cowork/cw watch start{mode}'", out)

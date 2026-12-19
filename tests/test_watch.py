@@ -45,6 +45,8 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
 
     async def call(self, verb, tid, *args, **kwargs):
         self.requests.append((verb, tid, *args))
+        if verb == 'get' and tid != 't8':
+            return dict(state='live', address=tid)
         if verb == 'read':
             return self.screen
         if verb == 'keys' and 'enter' not in args:
@@ -73,7 +75,8 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(patch.stop)
         self.delays = []
         async def fast_sleep(delay):
-            self.delays.append(delay)
+            if delay:
+                self.delays.append(delay)
             await self.real_sleep(0)
         patch = mock.patch.object(asyncio, 'sleep', side_effect=fast_sleep)
         patch.start()
@@ -87,6 +90,59 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
 
     def verbs(self, verb):
         return [call for call in self.requests if call[0] == verb]
+
+    async def test_busy_destination_defers_blocked_and_rechecks_after_settle(self):
+        self.watcher.notify_only = True
+        state = 'working'
+        async def transport(verb, tid, *args, **kwargs):
+            if verb == 'get' and tid == 't1':
+                return dict(state='live', status=dict(state=state))
+            return await self.call(verb, tid, *args, **kwargs)
+        watch.watch_hc.side_effect = transport
+        self.snapshot()
+        await self.tick()
+        self.assertFalse(self.verbs('send'))
+        self.assertEqual(len(self.verbs('read')), 1)
+        # The event stream missed this unblock.
+        self.live['status'] = dict(state='idle')
+        state = 'done'
+        await self.tick()
+        self.watcher.idle_since['t1'] -= 3
+        await self.tick()
+        self.assertFalse(self.verbs('send'))
+        self.assertFalse(self.watcher.jobs)
+
+    async def test_working_coordinator_defers_idle_error_finished_and_lock(self):
+        state = 'working'
+        async def transport(verb, tid, *args, **kwargs):
+            if verb == 'get' and tid == 't1':
+                return dict(state='live', status=dict(state=state))
+            return await self.call(verb, tid, *args, **kwargs)
+        watch.watch_hc.side_effect = transport
+        for reason in ('idle', 'error', 'finished'):
+            self.watcher.forget('t8')
+            self.live.update(state='finished' if reason == 'finished' else 'live', status=dict(state=reason))
+            if reason == 'idle':
+                self.turn('idle')
+            else:
+                self.snapshot()
+            await self.tick()
+            self.assertFalse(self.verbs('send'))
+        folder = self.root / 'cowork/locks'
+        folder.mkdir(exist_ok=True)
+        (folder / 'gpu').write_text(f'{self.identity}\tstart\t-\t-\n')
+        self.watcher.idle_since['t8'] = time.monotonic() - 601
+        await self.watcher.check_locks()
+        self.assertFalse(self.verbs('send') or self.watcher.lock_alerted)
+        state = 'idle'
+        await self.tick()
+        self.watcher.idle_since['t1'] -= 3
+        self.watcher.locks_due = 0
+        await self.watcher.check_locks()
+        await self.tick()
+        self.assertTrue(self.watcher.lock_alerted)
+        self.assertTrue(all(call[1:4] == ('--if', 'idle', 't1') for call in self.verbs('send')))
+        self.assertIn('exited', str(self.verbs('send')))
 
     async def test_snapshot_noise_missed_reconnect_and_rearm(self):
         self.watcher.notify_only = True
@@ -104,7 +160,7 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
             self.event('status', status=self.status)
             self.snapshot()
             await self.tick()
-        self.assertEqual(len(self.verbs('get')), 3)  # One coalesced reinspection of the blocked snapshot.
+        self.assertEqual(sum(r[1] == 't8' for r in self.verbs('get')), 3)  # One coalesced reinspection of the blocked snapshot.
         self.event('status', status=dict(state='working'))
         self.event('status', status=self.status)
         await self.tick()
@@ -261,7 +317,7 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
         pair = {'t9': dict(self.live, address='t9', name='other'), 't8': self.live}
         async def call(verb, tid, *args, **kwargs):
             result = await self.call(verb, tid, *args, **kwargs)
-            return dict(pair[tid]) if verb == 'get' else result
+            return dict(pair[tid]) if verb == 'get' and tid in pair else result
         watch.watch_hc.side_effect = call
         self.watcher.receive(dict(seq=self.seq, terminals=list(pair.values())))
         await self.tick(2)
@@ -370,7 +426,7 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
 
                 async def during_get(verb, *args, **kwargs):
                     result = await self.call(verb, *args, **kwargs)
-                    if verb == 'get' and len(self.verbs('get')) == 2:
+                    if verb == 'get' and sum(r[1] == 't8' for r in self.verbs('get')) == 2:
                         if change == 'owner':
                             self.change(terminal='other (t9)')
                         elif change == 'seat':
@@ -384,7 +440,7 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
                 with mock.patch.object(watch, 'watch_hc', side_effect=during_get):
                     self.snapshot()
                     await self.tick()
-                    self.assertEqual(len(self.verbs('get')), 2)
+                    self.assertEqual(sum(r[1] == 't8' for r in self.verbs('get')), 2)
                     self.assertFalse(self.verbs('keys') or self.verbs('send'))
                     if change in ('handover', 'notify'):
                         self.address.write_text('* t3 successor\n')
@@ -550,7 +606,7 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.verbs('send')), 1)
         self.watcher.receive(dict(seq=self.seq, terminals=[{**self.live, 'address':'t99'}]))
         await self.tick()
-        self.assertEqual(len(self.verbs('get')), 2)
+        self.assertEqual(sum(r[1] == 't8' for r in self.verbs('get')), 2)
 
     async def test_no_notify_and_legacy_parent_fallback_for_partial_events(self):
         self.watcher.notify_only = True

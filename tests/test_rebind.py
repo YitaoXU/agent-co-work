@@ -61,6 +61,8 @@ class RebindTests(unittest.TestCase):
         self.assertEqual(self.addr.read_text(), f'* t1 original\nalpha t2 {test_cw.DAY}-other\n')
 
     def test_chat_rebind_and_report_are_scoped_to_a_unique_open_step(self):
+        # Only the old chat terminal exited. The coordinator receiving the report is live.
+        self.configure(get={'t8': {'state': 'finished'}})
         for seat in core.CHAT_SEATS:
             with self.subTest(seat=seat):
                 env = {'HC_TERMINAL_ID': 't' + seat, 'COWORK_SEAT': seat}
@@ -71,7 +73,7 @@ class RebindTests(unittest.TestCase):
                 self.assertIn(f'terminal: caller (t{seat})', path.read_text())
                 self.cw('report', 'resumed; path', env=env)
                 self.assertIn('REPORT (delivered): resumed; path', path.read_text())
-                self.assertEqual(self.calls()[-1][:2], ['send', 't1'])
+                self.assertEqual(self.calls()[-1][:4], ['send', '--if', 'idle', 't1'])
                 with mock.patch.dict(os.environ, env):
                     with self.assertRaises(core.CWError):
                         coords.own_task(self.root)

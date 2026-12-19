@@ -151,7 +151,7 @@ class RuleTests(unittest.TestCase):
         args = cli.parser().parse_args(['report', '--to', 'peer', payload])
         for delivered, detail in ((False, 'error [nested [details]] "quote" [unbalanced'), (True, '')):
             with mock.patch.dict(os.environ, {**self.env, 'COWORK_TASK': str(sender), 'HC_TERMINAL_ID': 't2'}, clear=True), \
-                 mock.patch.object(report, 'send_report', return_value=(delivered, detail)), \
+                 mock.patch.object(report, 'retry_report', return_value=(delivered, detail)), \
                  mock.patch.object(herdr, 'hc', side_effect=lambda *a, **kw: '' if a[0] == 'read' else {'state': 'live'}), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(report.report(self.root, args), 0 if delivered else 1)
             self.assertEqual(records.unresolved_reports(sender.read_text()), set() if delivered else {('peer', payload), ('coordinator', payload)})
@@ -447,10 +447,11 @@ class RuleTests(unittest.TestCase):
         self.install()
 
         with mock.patch.dict(os.environ, {**self.env, 'HC_TERMINAL_ID': 't2'}, clear=True), \
-             mock.patch.object(herdr, 'hc', side_effect=core.HCTimeout('timeout')) as hc:
-            self.assertEqual(report.send_report('t1', 'lock notice')[0], False)
-        self.assertEqual(hc.call_count, 1)
-        self.assertEqual(hc.call_args.args[:2], ('send', 't1'))
+             mock.patch.object(herdr, 'hc', side_effect=[
+                 {'state': 'live', 'status': {'state': 'idle'}}, core.HCTimeout('timeout')]) as hc:
+            self.assertFalse(report.send_report('t1', 'lock notice')[0])
+        self.assertEqual([c.args for c in hc.call_args_list],
+                         [('get', 't1', '--json'), ('send', '--if', 'idle', 't1', 'lock notice', '--json')])
 
     def denied_report(self, sender, *args, fail_at, ambiguous=False):
         calls = []
@@ -475,9 +476,10 @@ class RuleTests(unittest.TestCase):
         self.cw('set', peer, 'terminal=peer (t7)')
         self.cw('report', '--fyi', 'progress; evidence', env={'COWORK_TASK': str(sender)})
         before = sender.read_bytes()
-        for flags, expected in (([], [('send', 't1')]), (['--to', 'peer'], [('get', 't7')]),
-                                (['--to', 'peer'], [('get', 't7'), ('send', 't7')]),
-                                (['--to', 'missing'], [('send', 't1')])):
+        for flags, expected in (([], [('get', 't1')]),
+                                ([], [('get', 't1'), ('get', 't1'), ('send', 't1')]), (['--to', 'peer'], [('get', 't7')]),
+                                (['--to', 'peer'], [('get', 't7'), ('get', 't7'), ('send', 't7')]),
+                                (['--to', 'missing'], [('get', 't1')])):
             with self.subTest(flags=flags, expected=expected):
                 calls, out, err = self.denied_report(sender, *flags, fail_at=expected[-1])
                 self.assertEqual(calls, expected)
@@ -492,7 +494,7 @@ class RuleTests(unittest.TestCase):
         sender, peer = self.record('sender'), self.record('peer')
         self.cw('set', peer, 'terminal=peer (t7)')
         calls, out, err = self.denied_report(sender, '--to', 'peer', fail_at=('send', 't1'))
-        self.assertEqual(calls, [('get', 't7'), ('send', 't7'), ('send', 't1')])
+        self.assertEqual(calls, [('get', 't7'), ('get', 't7'), ('send', 't7'), ('get', 't1'), ('get', 't1'), ('send', 't1')])
         self.assertIn('REPORT to peer (t7) (delivered)', sender.read_text())
         self.assertIn('REPORT to coordinator (t1) (undelivered)', sender.read_text())
         self.assertEqual(records.unresolved_reports(sender.read_text()), {('coordinator', 'tested; evidence')})
@@ -504,7 +506,7 @@ class RuleTests(unittest.TestCase):
         self.install(live=True)
         sender = self.record('sender')
         calls, out, err = self.denied_report(sender, fail_at=('read', 't1'), ambiguous=True)
-        self.assertEqual(calls, [('send', 't1'), ('read', 't1')])
+        self.assertEqual(calls, [('get', 't1'), ('get', 't1'), ('send', 't1'), ('read', 't1')])
         self.assertIn('inspect hc read t1', err)
         self.assertIn('timed out', err)
         self.assertNotIn('rerun cowork/cw report', out + err)
@@ -527,7 +529,7 @@ class RuleTests(unittest.TestCase):
                         mock.patch.object(subprocess, 'run', side_effect=transport) as run, \
                         contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
                     self.assertEqual(report.report(self.root, args), 1)
-                self.assertEqual([c.args[0][1] for c in run.call_args_list], ['send', 'read', 'send', 'read', 'send'])
+                self.assertEqual([c.args[0][1] for c in run.call_args_list], ['get'] * 3)
                 self.assertNotIn('rerun cowork/cw report', err.getvalue())
         self.assertEqual(sender.read_text().count('REPORT (undelivered)'), 2)
         with mock.patch.dict(os.environ, HC_TERMINAL_ID='t2'), mock.patch.object(

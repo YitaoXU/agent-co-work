@@ -1109,7 +1109,8 @@ class CWTests(unittest.TestCase):
         self.cw('lock', 'take', 'gpu')
         self.cw('lock', 'release', 'gpu', '--force', '--holder', f'{DAY}/coordinator', code=3)  # release succeeds; report is offline
         self.cw('report', 'identity exemption; result.md', env=coord_env)
-        self.assertTrue(any(c[:2] == ['send', 't1'] for c in self.calls()))
+        self.assertIn(['send', '--if', 'idle', 't1', '[coordinator] identity exemption; result.md', '--json'],
+                      self.calls())
         successor = pending_successor(self.root)
         self.cw('handover', '--accept', env={'HC_TERMINAL_ID': 't99', 'COWORK_TASK': str(successor)})
         self.assertTrue((self.root / 'cowork/coordinator.addr').read_text().startswith('* t99 '))
@@ -2278,7 +2279,7 @@ sys.exit(cli.main(entry=entry))
         p = self.new()
         environ = {'COWORK_TASK': str(p)}
         self.cw('report', 'done; docs/result.md', live=True, env=environ)
-        self.assertIn(['send', 't1', '[work] done; docs/result.md', '--json'], self.calls())
+        self.assertIn(['send', '--if', 'idle', 't1', '[work] done; docs/result.md', '--json'], self.calls())
         self.assertNotIn('undelivered', p.read_text())
         self.configure(fail=['send'])
         result = self.cw('report', 'send failed; docs/result.md', live=True, env=environ, code=1)
@@ -2434,15 +2435,16 @@ sys.exit(cli.main(entry=entry))
         env = {'COWORK_TASK': str(sender)}
         self.cw('report', '--to', 'peer', 'ready; result.md', live=True, env=env)
         self.assertEqual(self.calls(), [['get', 't7', '--json'],
-                                       ['send', 't7', '[work] ready; result.md', '--json'],
-                                       ['send', 't1', '[work] ready; result.md', '--json']])
+                                       ['send', '--if', 'idle', 't7', '[work] ready; result.md', '--json'],
+                                       ['get', 't1', '--json'],
+                                       ['send', '--if', 'idle', 't1', '[work] ready; result.md', '--json']])
         self.assertIn('REPORT to peer (t7) (delivered)', sender.read_text())
         self.assertIn('REPORT to coordinator (t1) (delivered)', sender.read_text())
         self.assertTrue(all(p.read_bytes() == text for p, text in before.items()))
         peer.unlink()
         self.clear_calls()
         self.cw('report', '--to', 'peer', 'ready; result.md', live=True, env=env)
-        self.assertEqual([c[1] for c in self.calls()], ['t9', 't9', 't1'])
+        self.assertEqual([c[-3] for c in self.calls() if c[0] == 'send'], ['t9', 't1'])
 
     def test_report_to_unavailable_target_only_sends_coordinator(self):
         self.install(live=True)
@@ -2453,7 +2455,7 @@ sys.exit(cli.main(entry=entry))
                 ('peer', '-', {}, 'no terminal assigned'),
                 ('peer', '', {}, 'no terminal assigned'),
                 ('peer', 'peer (t7)', {'get': {'t7': {'state': 'finished'}}}, 'not live'),
-                ('peer', 'peer (t7)', {'fail': ['get']}, 'unavailable')):
+                ('peer', 'peer (t7)', {'errors': {'get': [{'kind': 'unavailable'}]}}, 'unavailable')):
             with self.subTest(expected=expected):
                 self.cw('set', peer, 'terminal=' + terminal)
                 self.configure(**config)
@@ -2462,8 +2464,8 @@ sys.exit(cli.main(entry=entry))
                                  env={'COWORK_TASK': str(sender)})
                 sends = [c for c in self.calls() if c[0] == 'send']
                 self.assertEqual(len(sends), 1)
-                self.assertEqual(sends[0][1], 't1')
-                self.assertIn(expected, sends[0][2])
+                self.assertEqual(sends[0][-3], 't1')
+                self.assertIn(expected, sends[0][-2])
                 self.assertIn('coordinator only', result.stdout)
                 self.assertIn(f'REPORT to {target} (skipped)', sender.read_text())
 
@@ -2481,7 +2483,7 @@ sys.exit(cli.main(entry=entry))
                 self.clear_calls()
                 result = self.cw('report', '--to', 'peer', 'ready; result.md', live=True,
                                  env={'COWORK_TASK': str(sender)}, code=1)
-                self.assertEqual([c[1] for c in self.calls() if c[0] == 'send'],
+                self.assertEqual([c[-3] for c in self.calls() if c[0] == 'send'],
                                  ['t7', 't7', 't7', 't1'] if target_result == 'undelivered' else ['t7', 't1', 't1', 't1'])
                 self.assertIn(f'REPORT to peer (t7) ({target_result})', result.stdout)
                 self.assertIn(f'REPORT to coordinator (t1) ({coordinator_result})', result.stdout)
@@ -2496,7 +2498,7 @@ sys.exit(cli.main(entry=entry))
         (self.root / 'cowork/coordinator.addr').write_text('* - -\n')
         result = self.cw('report', '--to', 'peer', 'no address; result.md', live=True,
                          env={'COWORK_TASK': str(sender)}, code=1)
-        self.assertEqual([c[1] for c in self.calls() if c[0] == 'send'], ['t7'])
+        self.assertEqual([c[-3] for c in self.calls() if c[0] == 'send'], ['t7'])
         self.assertIn('REPORT to peer (t7) (delivered)', result.stdout)
         self.assertIn('REPORT to coordinator (-) (undelivered)', result.stdout)
 
@@ -2576,7 +2578,7 @@ sys.exit(cli.main(entry=entry))
         env = {'HC_TERMINAL_ID': 't2', 'COWORK_TASK': str(successor)}
         self.cw('handover', '--accept', '--notify', live=True, env=env)
         self.assertEqual([call for call in self.calls() if call[0] not in ('get', 'read')],
-                         [['send', 't1', f'[successor] Coordinator handover accepted; {successor}', '--json']])
+                         [['send', '--if', 'idle', 't1', f'[successor] Coordinator handover accepted; {successor}', '--json']])
         self.assertIn('HANDOVER acceptance to t1 (delivered)', records.section(successor.read_text(), 'Receipts'))
         self.assertEqual(outgoing.read_bytes(), previous)
         state = successor.read_bytes()

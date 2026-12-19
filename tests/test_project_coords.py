@@ -58,7 +58,7 @@ class ProjectCoordinatorTests(unittest.TestCase):
             sender = self.record(name, project, parent=inherited)
             self.clear_calls()
             self.cw('report', 'ready; evidence', live=True, env={'COWORK_TASK': str(sender)})
-            self.assertEqual([c[1] for c in self.calls() if c[0] == 'send'], [expected])
+            self.assertEqual([c[-3] for c in self.calls() if c[0] == 'send'], [expected])
 
     def test_identity_and_own_task_use_any_row(self):
         self.install(live=True)
@@ -87,7 +87,7 @@ class ProjectCoordinatorTests(unittest.TestCase):
         self.address('* t1 default\nalpha t2 alpha\n')
         result = self.cw('report', '--to', 'peer', 'ready; evidence', live=True,
                          env={'COWORK_TASK': str(coordinator), 'HC_TERMINAL_ID': 't2'})
-        self.assertEqual([c[1] for c in self.calls() if c[0] == 'send'], ['t7'])
+        self.assertEqual([c[-3] for c in self.calls() if c[0] == 'send'], ['t7'])
         self.assertIn('sender is current coordinator', result.stdout)
 
     def test_lock_notifications_route_to_sender_project(self):
@@ -98,7 +98,7 @@ class ProjectCoordinatorTests(unittest.TestCase):
         env = {'COWORK_TASK': str(sender)}
         self.cw('lock', 'take', 'gpu', live=True, env=env)
         self.cw('lock', 'release', 'gpu', live=True, env=env)
-        self.assertEqual([c[1] for c in self.calls() if c[0] == 'send'], ['t2'])
+        self.assertEqual([c[-3] for c in self.calls() if c[0] == 'send'], ['t2'])
 
     def test_accept_transfers_parent_rows_or_one_project(self):
         self.install(live=True)
@@ -118,7 +118,7 @@ class ProjectCoordinatorTests(unittest.TestCase):
             self.cw('handover', '--accept', '--notify', live=True,
                     env={'COWORK_TASK': str(successor), 'HC_TERMINAL_ID': 't2'})
             self.assertEqual((self.root / 'cowork/coordinator.addr').read_text(), expected)
-            self.assertEqual([c[1] for c in self.calls() if c[0] == 'send'], ['t1'])
+            self.assertEqual([c[-3] for c in self.calls() if c[0] == 'send'], ['t1'])
             self.clear_calls()
             self.cw('handover', '--accept', '--notify', live=True,
                     env={'COWORK_TASK': str(successor), 'HC_TERMINAL_ID': 't2'})
@@ -169,7 +169,7 @@ class ProjectCoordinatorTests(unittest.TestCase):
             self.clear_calls()
             self.cw('handover', '--accept', flag, env=env)
             self.assertEqual(addr.read_text(), '* t1 caller\nalpha t1 caller\nbeta t42 caller\n')
-            self.assertEqual([c[1] for c in self.calls() if c[0] == 'send'], ['t1'] if flag == '--notify' else [])
+            self.assertEqual([c[-3] for c in self.calls() if c[0] == 'send'], ['t1'] if flag == '--notify' else [])
             self.assertEqual(path.read_text().count('HANDOVER acceptance '), 1)
             self.assertRegex(path.read_text(), r'HANDOVER acceptance .* \[receipt: 2\]')
             text = records.replace_section(path.read_text(), 'Handover', '- Now: running\n')

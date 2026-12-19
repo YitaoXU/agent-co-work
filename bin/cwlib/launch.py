@@ -245,6 +245,8 @@ def prepare_close(root, path, original, values, args, allow_unread=False):
             if tid != '-' and tid == records.task_terminal(values)]
     if records.is_coordinator_seat(values) and held:
         raise core.CWError('Cannot close coordinator seat while it holds rows: ' + ', '.join(held))
+    if records.queued_reports(original):
+        raise core.CWError('Cannot close: queued reports; wait for delivery or inspect and run cw ack.')
     if allow_unread and records.unresolved_reports(original):
         raise core.CWError('Cannot close with --ack: undelivered reports; inspect them first.')
     if args.keep_terminal:

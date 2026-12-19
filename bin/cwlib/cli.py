@@ -100,6 +100,8 @@ def parser():
     q.add_argument('text')
     q.add_argument('--to', help='Also report to a task terminal; copy the coordinator')
     q.add_argument('--fyi', action='store_true', help='Send nothing; the next plain report carries it')
+    q.add_argument('--urgent', action='store_true', help='Send immediately for stop-now emergencies')
+    q.add_argument('--fyi-cc', action='store_true', help='With --to, record the coordinator copy as FYI')
     q = command('ack', 'Acknowledge unresolved reports after reading a task State (coordinator only)')
     q.add_argument('taskfile')
     q = command('handover', 'Inspect coordinator context, launch a successor, accept, or adopt its rows')
@@ -189,6 +191,8 @@ def cmd_set(root, args):
         if (header.get('seat') != values.get('seat') or records.task_terminal(header) != records.task_terminal(values)
                 or (header['status'] == 'closed') != (values['status'] == 'closed')):
             raise core.CWError('Task changed during close; inspect and rerun.')
+        if records.queued_reports(current):
+            raise core.CWError('Cannot close: queued reports; wait for delivery or inspect and run cw ack.')
         if args.ack and report.report_lines(current) != snapshot:
             raise core.CWError('New report arrived during close; inspect and rerun.')
 

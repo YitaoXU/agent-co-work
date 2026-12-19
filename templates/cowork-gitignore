@@ -2,3 +2,4 @@
 /.watch-start-*
 /.coordinator.flock
 /.monitors/
+/.inbox/

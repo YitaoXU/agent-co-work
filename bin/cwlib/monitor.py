@@ -17,6 +17,63 @@ import uuid
 from . import coords, core, herdr, records
 
 
+def open_watch_lock(path, create=False):
+    flags = os.O_RDWR | os.O_CREAT if create else os.O_RDONLY
+    fd = os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        os.close(fd)
+        raise core.CWError(f'Expected a private regular watcher lock: {path}')
+    return os.fdopen(fd, 'r+' if create else 'r')
+
+
+def watch_lock_info(path):
+    try:
+        guard = open_watch_lock(path)
+    except FileNotFoundError:
+        return False, {}
+    with guard:
+        try:
+            fcntl.flock(guard, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            held = False
+        except BlockingIOError:
+            held = True
+        try:
+            data = json.load(guard)
+        except ValueError:
+            data = {}
+        return held, data if isinstance(data, dict) else {}
+
+
+def agent_state(info):
+    return (info.get('status') or {}).get('state')
+
+
+def send_args(address, message, state):
+    flags = ('--if', 'idle') if state == 'idle' else ()
+    return 'send', *flags, address, message, '--json'
+
+
+def busy_error(exc):
+    return isinstance(exc, core.HCError) and exc.error.get('kind') in ('status_mismatch', 'blocked')
+
+
+async def notify_once(hc, dest, note, check):
+    """A standalone tick has no watcher batch. Defer busy destinations to the next tick."""
+    info = herdr.terminal(await hc('get', dest, '--json'))
+    if info.get('state') == 'live' and agent_state(info) in ('done', None):
+        info = herdr.terminal(await hc('get', dest, '--json'))
+    if info.get('state') != 'live' or agent_state(info) in ('working', 'blocked') or not check():
+        return False
+    try:
+        await hc(*send_args(dest, note, agent_state(info)))
+    except core.HCError as exc:
+        if busy_error(exc):
+            return False
+        raise
+    return True
+
+
 def directory(root):
     path = root / 'cowork/.monitors'
     if path.is_symlink():
@@ -331,7 +388,7 @@ async def timer_lock(root):
         os.close(fd)
 
 
-async def tick(root, path, hc, now=None):
+async def tick(root, path, hc, now=None, notify=None):
     """Claim one due check before I/O; missed intervals coalesce, including restarts."""
     async with timer_lock(root):
         now = time.time() if now is None else now
@@ -363,6 +420,8 @@ async def tick(root, path, hc, now=None):
     try:
         try:
             info = herdr.terminal(await hc('get', target, '--json')) if target != '-' else {'state': 'not_found'}
+            if info.get('state') == 'live' and agent_state(info) == 'done':
+                info = herdr.terminal(await hc('get', target, '--json'))
         except core.HCError as exc:
             if exc.error.get('kind') != 'not_found':
                 raise
@@ -383,10 +442,20 @@ async def tick(root, path, hc, now=None):
                 dest, _ = coords.coordinator_address(root, task)
                 if dest == '-':
                     raise core.CWError('No current coordinator to alert.')
-                await hc('send', dest, f'[cw monitor] {records.task_identity(root, task)} target {target} '
-                         f'is {info["state"]}; inspect the task and its monitor.', '--json')
-                data['alerted'] = target
-                outcome = f'alerted {dest}: {info["state"]}'
+                note = (f'[cw monitor] {records.task_identity(root, task)} target {target} '
+                        f'is {info["state"]}; inspect the task and its monitor.')
+
+                def valid():
+                    return (current(root, path, claimed) and coords.coordinator_address(root, task)[0] == dest
+                            and (data['until'] is None or time.time() < data['until']))
+
+                alert = notify(dest, note, valid) if notify else notify_once(hc, dest, note, valid)
+                if await alert:
+                    data['alerted'] = target
+                    outcome = f'alerted {dest}: {info["state"]}'
+                else:
+                    data['next_due'] = min(data['next_due'], now + 2)
+                    outcome = 'coordinator alert deferred'
         elif info.get('state') == 'live':
             data['alerted'] = None
             state = (info.get('status') or {}).get('state', 'unknown')
@@ -399,7 +468,7 @@ async def tick(root, path, hc, now=None):
                     message = (f'[cw monitor] scheduled check: {identity}; check job status/log tail only '
                                '(no full audit/analysis while running; no in-session polling); end turn if unchanged')
                 # Pin delivery to the inspected ID even when the header was a name.
-                await hc('send', info['address'], message, '--json')
+                await hc(*send_args(info['address'], message, state))
                 if file_due:
                     data.update(on_file_fired=True, on_file_retry_at=None,
                                 next_due=max(data['next_due'], now + data['every']))
@@ -426,11 +495,11 @@ async def tick(root, path, hc, now=None):
             stream.write(f'{timestamp(now)} target={target} {outcome}\n')
 
 
-async def run(root, hc, extra=None):
+async def run(root, hc, extra=None, notify=None):
     while True:
         for path in sorted(directory(root).glob('*.json')):
             try:
-                await tick(root, path, hc)
+                await tick(root, path, hc, notify=notify)
             except (core.CWError, OSError, ValueError, KeyError) as exc:
                 print(f'Monitor {path.name}: {exc}', flush=True)
         if extra:

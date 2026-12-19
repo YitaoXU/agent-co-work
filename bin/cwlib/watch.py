@@ -15,18 +15,9 @@ import sys
 import time
 from typing import Callable, NamedTuple
 
-from . import approve, coords, core, herdr, locks, monitor, seats
+from . import approve, coords, core, herdr, locks, monitor, report, seats
 from . import records as task_records
-
-
-def open_watch_lock(path, create=False):
-    flags = os.O_RDWR | os.O_CREAT if create else os.O_RDONLY
-    fd = os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
-    info = os.fstat(fd)
-    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-        os.close(fd)
-        raise core.CWError(f'Expected a private regular watcher lock: {path}')
-    return os.fdopen(fd, 'r+' if create else 'r')
+from .monitor import open_watch_lock, watch_lock_info
 
 
 def current_watch_inode(path, guard):
@@ -57,28 +48,11 @@ def watch_lease(path, message):
         guard.close()
 
 
-def watch_lock_info(path):
-    try:
-        guard = open_watch_lock(path)
-    except FileNotFoundError:
-        return False, {}
-    with guard:
-        try:
-            fcntl.flock(guard, fcntl.LOCK_SH | fcntl.LOCK_NB)
-            held = False
-        except BlockingIOError:
-            held = True
-        try:
-            data = json.load(guard)
-        except ValueError:
-            data = {}
-        return held, data if isinstance(data, dict) else {}
-
-
 def restart_warning(info):
     missing = [label for key, label in (('monitor_timers', 'monitor timers'),
                                        ('compact_read_receipts', 'compact read receipts'),
-                                       ('monitor_on_file', 'on-file monitors'))
+                                       ('monitor_on_file', 'on-file monitors'),
+                                       ('idle_inbox', 'idle-safe inbox'))
                if not info.get(key)]
     if not missing:
         return ''
@@ -276,6 +250,7 @@ def notice_reset(text, now):
 
 
 BLOCKED_BATCH_WINDOW = 3.0
+IDLE_SETTLE = 2.5
 SPINNER = r'[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]'
 TIME_PART = r'(?:\d+[smh]|\d+:\d{2})\b'
 ELAPSED = rf'{TIME_PART}(?:\s+{TIME_PART})*'
@@ -318,7 +293,7 @@ class BlockedEpisode:
 
 
 class WatchEvents:
-    def __init__(self, root, notify_only):
+    def __init__(self, root, notify_only, hc=None):
         self.root = root
         self.notify_only = notify_only
         self.facts = {}
@@ -336,9 +311,298 @@ class WatchEvents:
         self.lock_alerted = set()
         self.locks_due = 0
         self.resumed = set()
+        self.transport = hc
+        self.alerts = {}
+        self.gates = {}
+        self.flush_tasks = set()
+        self.inflight = set()
+        self.rerouted = False
+        self.recent = {}
+        self.missing_since = {}
+        self.busy = set()
+        self.inbox_due = None
+
+    @property
+    def hc(self):
+        return self.transport or watch_hc
+
+    def resolve_destination(self, item):
+        if item['dest_kind'] == 'coordinator':
+            rows = coords.coordinator_rows(self.root)
+            return rows.get(item['dest_project'], rows['*'])[0]
+        task_records.task_identity(self.root, item['dest_task'])
+        try:
+            values = task_records.load_task(self.root, item['dest_task'])[2]
+        except FileNotFoundError:
+            return '-'
+        return '-' if values['status'] == 'closed' else task_records.task_terminal(values)
+
+    def pending_sender(self, path, item):
+        """Called under the directory lock, including after transport I/O."""
+        sender = item['sender_task']
+        if task_records.task_identity(self.root, sender) != item['sender_identity']:
+            raise core.CWError(f'Inbox sender mismatch: {path}')
+        sender, text, values = task_records.load_task(self.root, sender)
+        key = (item.get('dest_label', 'coordinator'), item['text'])
+        if values['status'] == 'closed' or task_records.queued_reports(text).get(key) != item['queued_receipt']:
+            path.unlink(missing_ok=True)
+            self.missing_since.pop(path, None)
+            return None
+        return sender, text
+
+    async def inbox(self):
+        groups = {}
+        paths = sorted(report.inbox_directory(self.root).glob('*.json'))
+        if not paths:
+            return groups
+        async with monitor.timer_lock(self.root):
+            for path in paths:
+                try:
+                    if not stat.S_ISREG(path.lstat().st_mode):
+                        raise core.CWError('Expected a regular inbox file')
+                    item = json.loads(core.read(path))
+                    if path in self.inflight or not self.pending_sender(path, item):
+                        continue
+                    dest = self.resolve_destination(item)
+                    groups.setdefault(dest, []).append((path, item))
+                except (core.CWError, OSError, ValueError, KeyError, TypeError) as exc:
+                    print(f'Inbox {path}: {exc}', flush=True)
+        return groups
+
+    def finish_locked(self, dest, batch, outcome, detail='', *, expired=False):
+        for path, item, marker in batch:
+            pending = self.pending_sender(path, item)
+            if not pending or (expired and self.resolve_destination(item) != dest):
+                continue
+            sender, text = pending
+            label = item.get('dest_label', 'coordinator')
+            directed = item['directed'] or (outcome == 'undelivered' and not expired)
+            destination = f'{label} ({dest})' if directed else None
+            line = report.receipt(item['text'], outcome, destination, detail,
+                                  marker if outcome == 'delivered' else '')
+            updated = task_records.receipt_append(text, line, outcome)
+            if expired and 'fallback_project' in item:
+                # Replace the failed peer with one durable, logically routed coordinator copy.
+                # Ordinary --to already has that copy and never sets fallback_project.
+                copy = dict(sender_task=item['sender_task'], sender_identity=item['sender_identity'],
+                            dest_kind='coordinator', dest_project=item['fallback_project'],
+                            directed=True, include_fyi=False, text=item['text'], enqueued_at=time.time(),
+                            message=report.fallback_message(item['message'], label, detail))
+                coordinator = self.resolve_destination(copy)
+                report.publish(self.root, sender, text, copy, f'coordinator ({coordinator})', prior=updated)
+                self.rerouted = True
+                if self.inbox_due:
+                    self.inbox_due.set()
+            else:
+                core.write(self.root, sender, updated)
+            path.unlink(missing_ok=True)
+            self.missing_since.pop(path, None)
+
+    async def finish(self, dest, batch, outcome, detail='', *, expired=False):
+        if batch:
+            async with monitor.timer_lock(self.root):
+                self.finish_locked(dest, batch, outcome, detail, expired=expired)
+
+    async def missing(self, dest, items):
+        now = time.monotonic()
+        expired = [(path, item, '') for path, item in items
+                   if path not in self.inflight and self.resolve_destination(item) == dest
+                   and now - self.missing_since.setdefault(path, now) >= 15]
+        await self.finish(dest, expired, 'undelivered', 'destination unavailable', expired=True)
+
+    async def probe(self, dest):
+        if dest == '-':
+            return None
+        try:
+            live = herdr.terminal(await self.hc('get', dest, '--json'))
+        except core.HCError as exc:
+            if exc.error.get('kind') not in ('not_found', 'finished'):
+                raise
+            return None
+        if live.get('state') != 'live':
+            return None
+        state = monitor.agent_state(live)
+        if state in ('working', 'blocked'):
+            self.busy.add(dest)
+            self.idle_since.pop(dest, None)
+        elif dest in self.busy:
+            # Polling recovers a missed idle transition as well as a missed busy event.
+            self.idle_since.setdefault(dest, time.monotonic())
+            self.busy.discard(dest)
+        return live
+
+    def ready(self, dest, live):
+        return (live and monitor.agent_state(live) not in ('working', 'blocked')
+                and dest not in self.busy and time.monotonic() - self.idle_since.get(dest, -float('inf')) >= IDLE_SETTLE)
+
+    def prepare_batch(self, dest, items):
+        """Validate under the directory lock. No suspension between this check and dispatch."""
+        messages, batch, carried, duplicates = {}, [], set(), []
+        for path, item in items:
+            pending = self.pending_sender(path, item)
+            if not pending or path in self.inflight or self.resolve_destination(item) != dest:
+                continue
+            sender, text = pending
+            key = (item['sender_identity'], dest, ' '.join(item['text'].split()))
+            if time.monotonic() - self.recent.get(key, -float('inf')) < 20:
+                duplicates.append((path, item, ''))
+                continue
+            marker = ''
+            messages.setdefault(key, item['message'])
+            if item['include_fyi'] and sender not in carried:
+                fyi = task_records.pending_fyi(text)
+                if fyi:
+                    suffix, marker = task_records.fyi_carry(fyi)
+                    messages[key] += suffix
+                    carried.add(sender)
+            batch.append((path, item, marker))
+        self.finish_locked(dest, duplicates, 'delivered', 'recent duplicate')
+        return messages, batch
+
+    async def dispatch(self, dest, items, alerts):
+        def contended():
+            raise BlockingIOError
+
+        while True:
+            live = await self.probe(dest)
+            if self.ready(dest, live) and monitor.agent_state(live) in ('done', None):
+                live = await self.probe(dest)
+            if not live:
+                await self.missing(dest, items)
+                return False
+            for path, _ in items:
+                self.missing_since.pop(path, None)
+            if not self.ready(dest, live):
+                return False
+            if not items:
+                messages, batch = {}, []
+                break
+            try:
+                with core.directory_lock(self.root / 'cowork', on_wait=contended):
+                    messages, batch = self.prepare_batch(dest, items)
+                break
+            except BlockingIOError:
+                # Drop the probe. Wait without blocking the event loop, then probe again.
+                # A second contention repeats this loop. Never hold the lock over hc I/O.
+                async with monitor.timer_lock(self.root):
+                    pass
+        notes = []
+        for future, note, check in alerts:
+            if not future.done():
+                if check and not check():
+                    future.set_result(False)
+                else:
+                    notes.append(note)
+        parts = [*messages.values(), *dict.fromkeys(notes)]
+        if not parts:
+            return False
+        wire = parts[0] if len(parts) == 1 else f'[cw inbox] {len(parts)} updates: ' + ' || '.join(parts)
+        if '\n' in wire or '\r' in wire:
+            raise core.CWError('Expected a single-line inbox message.')
+        # A rebind can put a new destination on a different gate before this
+        # send completes. Keep the files claimed through the receipt commit.
+        claimed = {path for path, _, _ in batch}
+        self.inflight.update(claimed)
+        try:
+            try:
+                await self.hc(*monitor.send_args(dest, wire, monitor.agent_state(live)))
+            except asyncio.CancelledError:
+                # Only watcher shutdown can cancel an owned send. Never wait on a
+                # lifecycle lock held by the process stopping this watcher.
+                detail = f'delivery unconfirmed on shutdown; inspect hc read {dest} --lines 100'
+                try:
+                    with core.directory_lock(self.root / 'cowork', on_wait=contended):
+                        self.finish_locked(dest, batch, 'undelivered', detail)
+                except BlockingIOError:
+                    print(f'Inbox {dest}: {detail}', flush=True)
+                raise
+            except (core.CWError, OSError, ValueError, asyncio.TimeoutError) as exc:
+                if monitor.busy_error(exc):
+                    self.busy.add(dest)
+                    self.idle_since.pop(dest, None)
+                    return False
+                if isinstance(exc, core.HCError) and exc.error.get('kind') in ('finished', 'not_found'):
+                    self.inflight.difference_update(claimed)
+                    await self.missing(dest, items)
+                    return False
+                detail = f'delivery unconfirmed; inspect hc read {dest} --lines 100: {str(exc) or type(exc).__name__}'
+                await self.finish(dest, batch, 'undelivered', detail)
+                raise
+            self.recent.update(dict.fromkeys(messages, time.monotonic()))
+            await self.finish(dest, batch, 'delivered')
+            return True
+        finally:
+            self.inflight.difference_update(claimed)
+
+    async def flush_dest(self, dest, items):
+        async with self.gates.setdefault(dest, asyncio.Lock()):
+            alerts = self.alerts.pop(dest, [])
+            try:
+                sent = await self.dispatch(dest, items, alerts)
+            except asyncio.CancelledError:
+                for future, _, _ in alerts:
+                    if not future.done():
+                        future.set_result(False)
+                raise
+            except (core.CWError, OSError, ValueError, KeyError, TypeError, asyncio.TimeoutError) as exc:
+                print(f'Inbox delivery to {dest}: {exc}', flush=True)
+                sent = False
+            for future, _, _ in alerts:
+                if not future.done():
+                    future.set_result(sent)
+
+    def start_flush(self, dest, items):
+        # The watcher owns the shared send and receipt commit, independent of every
+        # worker episode. Cancelling an alert only withdraws its own pending future.
+        job = asyncio.create_task(self.flush_dest(dest, items))
+        self.flush_tasks.add(job)
+        job.add_done_callback(self.flush_tasks.discard)
+        return job
+
+    async def notify(self, dest, note, check=None):
+        """Join the next batch. On busy, the producer must revalidate before retrying."""
+        future = asyncio.get_running_loop().create_future()
+        self.alerts.setdefault(dest, []).append((future, note, check))
+        try:
+            await asyncio.sleep(0)  # Collect simultaneous notices before probing the destination.
+            if not future.done():
+                groups = await self.inbox()
+                self.start_flush(dest, groups.get(dest, []))
+            return await future
+        finally:
+            future.cancel()
+
+    async def flush_inbox(self):
+        self.recent = {k: t for k, t in self.recent.items() if time.monotonic() - t < 20}
+        # A dead quiet peer can create one coordinator copy. Give it a turn now,
+        # after all peer gates have been released, even with no further events.
+        for _ in range(2):
+            self.rerouted = False
+            groups = await self.inbox()
+            jobs = [self.start_flush(dest, items) for dest, items in groups.items()
+                    if dest not in self.gates or not self.gates[dest].locked()]
+            if jobs:
+                await asyncio.gather(*(asyncio.shield(job) for job in jobs))
+            if not self.rerouted:
+                break
+
+    async def inbox_timer(self):
+        # Older Python versions bind Events to the loop during construction.
+        self.inbox_due = asyncio.Event()
+        while True:
+            try:
+                await self.flush_inbox()
+            except (core.CWError, OSError, ValueError, KeyError) as exc:
+                print(f'Inbox: {exc}', flush=True)
+            try:
+                await asyncio.wait_for(self.inbox_due.wait(), 1)
+                self.inbox_due.clear()
+            except asyncio.TimeoutError:
+                pass
 
     def forget(self, tid):
         self.blocked_alerted.pop(tid, None)
+        self.busy.discard(tid)
         self.facts.pop(tid, None)
         self.reported.pop(tid, None)
         self.idle_since.pop(tid, None)
@@ -353,6 +617,12 @@ class WatchEvents:
             self.blocked_alerted.pop(tid, None)
         if facts.get('state') == 'finished':
             reason = 'finished' if facts.get('reason') not in ('killed', 'server_stop') else None
+        if self.inbox_due and tid in self.busy and reason in ('idle', 'done'):
+            asyncio.get_running_loop().call_later(IDLE_SETTLE, self.inbox_due.set)
+        if reason in ('working', 'blocked'):
+            self.busy.add(tid)
+        else:
+            self.busy.discard(tid)
         if reason in ('idle', 'done'):
             reason = 'idle'
             self.idle_since.setdefault(tid, time.monotonic())
@@ -450,7 +720,8 @@ class WatchEvents:
         if (task_records.task_terminal(values) not in (tid, name) or values['status'] == 'closed'
                 or values['seat'] in (*core.COORDINATOR_SEATS, *core.CHAT_SEATS)):
             return None
-        if reason != 'blocked' and (values['status'] != 'running' or task_records.unresolved_reports(text, unread=True)):
+        if reason != 'blocked' and (values['status'] != 'running' or task_records.unresolved_reports(text, unread=True)
+                                    or task_records.queued_reports(text)):
             return None
         rows = coords.coordinator_rows(self.root)
         if tid in {row[0] for row in rows.values()}:
@@ -564,8 +835,10 @@ class WatchEvents:
                 if latest[:2] != (values, dest):
                     continue  # A handover during inspection must also re-evaluate parent suppression.
                 if reason == 'idle':
-                    await self.idle_note(tid, path, dest, latest[2])
-                    return
+                    if await self.idle_note(tid, path, dest, latest[2], lambda: context() == latest):
+                        return
+                    await asyncio.sleep(2)
+                    continue
                 if reason == 'blocked':
                     fp = blocked_fingerprint(status, screen)
                     if self.blocked_alerted.get(tid) == (dest, fp):
@@ -589,7 +862,9 @@ class WatchEvents:
                     return
                 desc = {'error': 'reported an error', 'finished': 'exited'}[reason]
                 note = f'[cw watch] {tid} ({task_records.task_identity(self.root, path)}) {desc}; hc read {tid} and answer per skill cowork.'
-                await watch_hc('send', dest, note, '--json')
+                if not await self.notify(dest, note, lambda: context() == latest):
+                    await asyncio.sleep(2)
+                    continue
                 print(f'Notified {dest}: {note}', flush=True)
                 return
             except (core.CWError, OSError, ValueError, asyncio.TimeoutError) as exc:
@@ -637,6 +912,15 @@ class WatchEvents:
             # Claim before I/O. New arrivals get a separate window, even during send.
             del self.blocked_batches[dest]
             batch = sorted(entries.values(), key=lambda entry: entry.tid)
+            # Keep the live checks in memory while busy. Re-read each prompt only once the
+            # destination settles, even if an unblock was absent from the event stream.
+            while not self.ready(dest, await self.probe(dest)):
+                for entry in batch:
+                    if not entry.future.done() and entry.check() != 'send':
+                        entry.future.set_result('retry')
+                if all(entry.future.done() for entry in batch):
+                    return
+                await asyncio.sleep(1)
             results = await asyncio.gather(*(inspect(e) for e in batch), return_exceptions=True)
             survivors = []
             for entry, result in zip(batch, results):
@@ -665,7 +949,14 @@ class WatchEvents:
                 names = ', '.join(f'{e.tid} ({e.identity})' for e, _ in survivors)
                 note = (f'[cw watch] {len(survivors)} seats blocked on prompts: {names}; '
                         'hc read each and answer per skill cowork.')
-            await watch_hc('send', dest, note, '--json')
+            def valid():
+                return all(not entry.future.done() and entry.check() == 'send' for entry, _ in survivors)
+
+            if not await self.notify(dest, note, valid):
+                for entry, _ in survivors:
+                    if not entry.future.done():
+                        entry.future.set_result('retry')
+                return
             for entry, fingerprint in survivors:
                 if not entry.future.done():
                     self.blocked_alerted[entry.tid] = dest, fingerprint
@@ -676,7 +967,7 @@ class WatchEvents:
                 if not entry.future.done():
                     entry.future.set_exception(exc)
 
-    async def idle_note(self, tid, path, dest, fyi):
+    async def idle_note(self, tid, path, dest, fyi, check=None):
         """Carry pending FYIs or flag a turn that ended without a plain report, once per idle episode."""
         identity = task_records.task_identity(self.root, path)
         if fyi:
@@ -684,11 +975,13 @@ class WatchEvents:
             note = f'[cw watch] {tid} ({identity}) idle{suffix}'
         else:
             note = f'[cw watch] {tid} ({identity}) idle without a report; hc read {tid} and check its State.'
-        await watch_hc('send', dest, note, '--json')
+        if not await self.notify(dest, note, check):
+            return False
         if fyi:
             receipt = f'REPORT (carried): watcher idle note to {dest}{marker}'
             task_records.update_task(self.root, path, lambda current: task_records.receipt_append(current, receipt, 'carried'))
         print(f'Notified {dest}: {note}', flush=True)
+        return True
 
     async def quota_resume(self, tid, context):
         """Nudge a seat stopped by a usage limit shortly after its reset, once per reset.
@@ -744,7 +1037,16 @@ class WatchEvents:
                 if start is None or now - start < 600 or key in self.lock_alerted or dest == '-':
                     continue
                 note = f'[cw watch] {note} for >=10 min; check it per skill cowork.'
-                await watch_hc('send', dest, note, '--json')
+                def valid():
+                    current = locks.read_lock(core.inside(self.root, path))
+                    route = (coords.coordinator_address(self.root, record) if record
+                             else coords.coordinator_rows(self.root)['*'])
+                    return (route[0] == dest and (current[0], current[1], current[3]) == (holder, since, successor)
+                            and (holder == '-' or self.idle_since.get(tid) == start))
+
+                if not await self.notify(dest, note, valid):
+                    self.locks_due = now + 2
+                    continue
                 self.lock_alerted.add(key)
                 print(f'Notified {dest}: {note}', flush=True)
             except (core.CWError, OSError, ValueError, KeyError, asyncio.TimeoutError) as exc:
@@ -785,7 +1087,7 @@ async def watch_foreground(root, notify_only):
         current = herdr.terminal(herdr.hc('get', tid, '--json')) if tid else {}
         labels = current.get('labels') or {}
         argv = current.get('argv')
-        info = dict(tid=tid, pid=os.getpid(), monitor_timers=True, compact_read_receipts=True, monitor_on_file=True,
+        info = dict(tid=tid, pid=os.getpid(), monitor_timers=True, compact_read_receipts=True, monitor_on_file=True, idle_inbox=True,
                     name=current.get('name') or 'foreground',
                     space=labels.get('herdr.space'), started=dt.datetime.now(dt.timezone.utc).isoformat(),
                     created_ms=current.get('created_ms'), argv=argv if argv == watcher_command(root, notify_only) else None,
@@ -798,13 +1100,14 @@ async def watch_foreground(root, notify_only):
         loop, task = asyncio.get_running_loop(), asyncio.current_task()
         for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
             loop.add_signal_handler(sig, task.cancel)
-        timer = asyncio.create_task(monitor.run(root, watch_hc, watcher.check_locks))
+        timer = asyncio.create_task(monitor.run(root, watch_hc, watcher.check_locks, watcher.notify))
+        inbox = asyncio.create_task(watcher.inbox_timer())
         try:
             await watcher.follow()
         except asyncio.CancelledError:
             pass
         finally:
-            pending = [timer, *watcher.jobs]
+            pending = [timer, inbox, *watcher.jobs, *watcher.flush_tasks]
             for job in pending:
                 job.cancel()
             await asyncio.gather(*pending, return_exceptions=True)

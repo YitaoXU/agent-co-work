@@ -53,12 +53,12 @@ class ReportMergeTests(unittest.TestCase):
         self.report(p, '--fyi', 'training submitted; out/a.log', live=True)
         self.report(p, '--fyi', 'endpoint ok; out/b.log', live=True)
         self.report(p, 'readers accepted; out/r.md', live=True)
-        self.assertEqual([c[1:3] for c in self.sends()],
+        self.assertEqual([c[-3:-1] for c in self.sends()],
                          [['t1', '[work] readers accepted; out/r.md (+2 FYI: training submitted | endpoint ok)']])
         self.assertIn('REPORT (delivered): readers accepted; out/r.md [fyi<=2]', p.read_text())
         self.clear_calls()
         self.report(p, 'done; out/impl.md', live=True)
-        self.assertEqual([c[2] for c in self.sends()], ['[work] done; out/impl.md'])
+        self.assertEqual([c[-2] for c in self.sends()], ['[work] done; out/impl.md'])
         # The cut marker is not part of the report key: ack clears both deliveries.
         self.assertEqual(len(records.unresolved_reports(p.read_text(), unread=True)), 2)
         self.cw('ack', p)
@@ -72,7 +72,7 @@ class ReportMergeTests(unittest.TestCase):
         self.assertEqual(records.unresolved_reports(p.read_text(), unread=True), set())
         self.report(p, '--fyi', 'second; b', live=True)
         self.report(p, 'done; out/impl.md', live=True)
-        self.assertEqual([c[2] for c in self.sends()], ['[work] done; out/impl.md (+1 FYI: second)'])
+        self.assertEqual([c[-2] for c in self.sends()], ['[work] done; out/impl.md (+1 FYI: second)'])
 
     def test_failed_delivery_keeps_fyi_for_next_report(self):
         self.install(live=True)
@@ -87,7 +87,7 @@ class ReportMergeTests(unittest.TestCase):
         self.configure()
         self.clear_calls()
         self.report(p, 'gate passed; g.md', live=True)
-        self.assertEqual([c[2] for c in self.sends()], ['[work] gate passed; g.md (+3 FYI: first | second | third)'])
+        self.assertEqual([c[-2] for c in self.sends()], ['[work] gate passed; g.md (+3 FYI: first | second | third)'])
         numbers = [int(re.search(r'\[receipt: (\d+)\]', line)[1]) for line in self.fyi_lines(p)]
         self.assertIn(f'gate passed; g.md [fyi<={max(numbers)}]', p.read_text())
         self.assertEqual(records.pending_fyi(p.read_text()), [])
@@ -117,7 +117,7 @@ class ReportMergeTests(unittest.TestCase):
         address.write_text(address.read_text().replace(' t1 ', ' t2 '))
         self.clear_calls()
         self.report(p, 'done; out/r.md', live=True)
-        self.assertEqual([c[1:3] for c in self.sends()], [['t2', '[work] done; out/r.md (+1 FYI: submitted)']])
+        self.assertEqual([c[-3:-1] for c in self.sends()], [['t2', '[work] done; out/r.md (+1 FYI: submitted)']])
 
     def test_long_fyi_sets_are_capped_on_one_line(self):
         self.install(live=True)
@@ -125,7 +125,7 @@ class ReportMergeTests(unittest.TestCase):
         for n in range(1, 6):
             self.report(p, '--fyi', f'step {n}; out/{n}.log', live=True)
         self.report(p, 'done; out/r.md', live=True)
-        message = self.sends()[-1][2]
+        message = self.sends()[-1][-2]
         self.assertEqual(message, '[work] done; out/r.md (+5 FYI: step 1 | step 2 | step 3 ...; rest in Receipts)')
         self.assertNotIn('\n', message)
 
@@ -158,15 +158,15 @@ class ExpectRoutingTests(unittest.TestCase):
                 self.clear_calls()
                 before = a.read_bytes()
                 self.lock('expect', label, task=a)
-                self.assertEqual([c[1] for c in self.sends()], [target])
+                self.assertEqual([c[-3] for c in self.sends()], [target])
                 self.assertEqual(self.fields()[2], label)
                 self.assertEqual(a.read_bytes(), before)
                 if label == 'finished successor':
-                    self.assertIn('not notified: terminal t9 is not live; coordinator only', self.sends()[0][2])
+                    self.assertIn('not notified: terminal t9 is not live; coordinator only', self.sends()[0][-2])
         self.configure()
         self.clear_calls()
         self.lock('release', task=a)  # release is unchanged: successor and coordinator
-        self.assertEqual([c[1] for c in self.sends()], ['t9', 't1'])
+        self.assertEqual([c[-3] for c in self.sends()], ['t9', 't1'])
 
     def test_expect_failed_notice_still_records_estimate_and_exits_three(self):
         self.install(live=True)

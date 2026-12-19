@@ -315,7 +315,7 @@ class OpsTests(unittest.TestCase):
         self.configure(send_errors=[{'kind': 'busy', 'message': 'busy'}, None])
         result = self.cw('report', '--to', 'peer', 'ready; evidence', live=True,
                          env={'COWORK_TASK': str(self.coordinator())})
-        self.assertEqual([c[1] for c in self.calls() if c[0] == 'send'], ['t7', 't7'])
+        self.assertEqual([c[-3] for c in self.calls() if c[0] == 'send'], ['t7', 't7'])
         self.assertEqual(len(result.stdout.splitlines()), 1)
         self.assertIn('attempt 2/3', result.stderr)
         self.assertNotIn('attempt', result.stdout)

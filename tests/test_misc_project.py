@@ -71,7 +71,7 @@ class MiscProjectTests(unittest.TestCase):
             self.cw('report', 'result; evidence', live=True, env={'COWORK_TASK': str(record)})
 
         def recipients():
-            return [call[1] for call in self.calls() if call[0] == 'send']
+            return [call[-3] for call in self.calls() if call[0] == 'send']
 
         expected = ['t10', 't10', 't11', 't11']
         self.assertEqual(recipients(), expected)

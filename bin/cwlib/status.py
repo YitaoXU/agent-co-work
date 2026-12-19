@@ -38,6 +38,7 @@ def check(root, args):
 def collect_status(root, for_handover=False):
     needs_user, needs_coordinator, running, fyi_rows, details = [], [], [], [], []
     observed_coordinators = set()
+    queued_rows = []
 
     @cache
     def observe(tid):
@@ -94,6 +95,8 @@ def collect_status(root, for_handover=False):
         action_flags = []
         if closed and live:
             action_flags.append('closed, live terminal')
+        if not closed and records.queued_reports(text):
+            queued_rows.append(f'- {identity} | {status} | queued report')
         if pending:
             action_flags.append('undelivered report')
         if unread:
@@ -144,6 +147,11 @@ def collect_status(root, for_handover=False):
                        + (' ! stale holder' if stale else ''))
     board = {'Needs you': needs_user, 'Needs coordinator': needs_coordinator, 'Running': running,
              **({'FYI pending': fyi_rows} if fyi_rows else {})}
+    if queued_rows:
+        held, owner = watch.watch_lock_info(root / 'cowork/.watch.lock')
+        if not held or not owner.get('idle_inbox'):
+            queued_rows.append('! watcher stopped or lacks idle-safe inbox')
+        board['Queued'] = queued_rows
     if for_handover:
         if details:
             board['Live terminals and locks'] = details

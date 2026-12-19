@@ -285,10 +285,14 @@ def state_append(text, line):
     return replace_section(text, 'State', (old + '\n' if old else '') + '- ' + line + '\n\n')
 
 
+def next_receipt(text):
+    numbers = re.findall(r' \[receipt: (\d+)\]\r?$', section(text, 'State') + section(text, 'Receipts'), re.M)
+    return max(map(int, numbers), default=0) + 1
+
+
 def receipt_append(text, line, outcome):
     """Keep an append-only order across State failures and completed receipts."""
-    numbers = re.findall(r' \[receipt: (\d+)\]\r?$', section(text, 'State') + section(text, 'Receipts'), re.M)
-    line += f' [receipt: {max(map(int, numbers), default=0) + 1}]'
+    line += f' [receipt: {next_receipt(text)}]'
     if outcome == 'undelivered':
         return state_append(text, line)
     if '\n' in line or '\r' in line:
@@ -410,8 +414,11 @@ def task_terminal(values):
     return match[1] if match else value.split()[0]
 
 
-def _unresolved_map(text, unread=False):
+def _unresolved_map(text, unread=False, queued=False):
     """Map each pending report to its latest receipt number (zero for legacy lines)."""
+    outcomes = {'queued'} if queued else {'undelivered'}
+    if unread:
+        outcomes.add('delivered')
     unresolved = {}
     events = []
     for line in (section(text, 'State') + section(text, 'Receipts')).splitlines():
@@ -420,7 +427,7 @@ def _unresolved_map(text, unread=False):
     # Legacy State receipts precede numbered events; stable sorting preserves
     # their original order. New failures cannot be cleared by older deliveries.
     for number, line in sorted(events, key=lambda event: event[0]):
-        match = re.fullmatch(r'- REPORT(?: to (.+?))? \((undelivered|delivered|read|skipped)\): (.*)', line)
+        match = re.fullmatch(r'- REPORT(?: to (.+?))? \((undelivered|queued|delivered|read|skipped)\): (.*)', line)
         if not match:
             continue
         destination, outcome, payload = match.groups()
@@ -441,7 +448,7 @@ def _unresolved_map(text, unread=False):
                 payload = payload[:detail.start()]
         # A carried-FYI cut marker belongs to the delivery, not the report key.
         key = (destination or 'coordinator', re.sub(r' \[fyi<=\d+\]$', '', payload))
-        if outcome == 'undelivered' or (unread and outcome == 'delivered'):
+        if outcome in outcomes:
             unresolved[key] = number
         else:
             unresolved.pop(key, None)
@@ -450,6 +457,11 @@ def _unresolved_map(text, unread=False):
 
 def unresolved_reports(text, unread=False):
     return set(_unresolved_map(text, unread))
+
+
+def queued_reports(text):
+    """Pending logical report keys and their exact queue receipt numbers."""
+    return _unresolved_map(text, queued=True)
 
 
 def pending_fyi(text):

@@ -110,7 +110,7 @@ class KitVersionTests(unittest.TestCase):
         self.assertEqual(self.calls(), [])
 
     def test_runtime_gitignore_plan_apply_and_tracked_cowork(self):
-        expected = b'/.watch.lock\n/.watch-start-*\n/.coordinator.flock\n/.monitors/\n'
+        expected = b'/.watch.lock\n/.watch-start-*\n/.coordinator.flock\n/.monitors/\n/.inbox/\n'
         ignore = self.root / 'cowork/.gitignore'
         installed = self.root / 'cowork/cw'
         self.assertIn('cowork/.gitignore: create', self.kit_cw('init').stdout.splitlines())
@@ -208,8 +208,9 @@ class KitVersionTests(unittest.TestCase):
         self.git('add', '.gitignore', 'cowork', cwd=self.root)
         self.git('-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'Track cowork', cwd=self.root)
         legacy = b'# Legacy caf\xe9\r\n/legacy-rule\r\n'
-        expected = b'/.watch.lock\n/.watch-start-*\n/.coordinator.flock\n/.monitors/\n'
-        runtime = ('cowork/.watch.lock', 'cowork/.watch-start-fixture', 'cowork/.coordinator.flock', 'cowork/.monitors/check.json')
+        expected = b'/.watch.lock\n/.watch-start-*\n/.coordinator.flock\n/.monitors/\n/.inbox/\n'
+        runtime = ('cowork/.watch.lock', 'cowork/.watch-start-fixture', 'cowork/.coordinator.flock', 'cowork/.monitors/check.json',
+                   'cowork/.inbox/check.json')
         for name in runtime:
             (self.root / name).parent.mkdir(parents=True, exist_ok=True)
             (self.root / name).touch()

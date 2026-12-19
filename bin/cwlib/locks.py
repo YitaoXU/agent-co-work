@@ -95,27 +95,28 @@ def resource_lock(root, args):
         outcomes = []
         def record(destination, outcome, detail=''):
             outcomes.append(f'{destination}: {outcome}' + (f' ({" ".join(detail.split())})' if detail else ''))
-        if args.action == 'expect':
-            # An estimate wakes only its consumer: the live successor, else the coordinator.
-            tid, live, reason = report.target_terminal(root, sender, successor) if successor != '-' else ('-', False, '')
-            if not live and successor != '-':
-                message += f' [Next {successor} not notified: {reason}; coordinator only.]'
-            destination = f'{successor} ({tid})' if live else 'coordinator'
-            delivered, detail = report.send_report(tid if live else address[0] if address else '-', message)
-            record(destination, 'delivered' if delivered else 'undelivered', detail)
-            result = 0 if delivered else 1
-            if not delivered:
-                print(f'Relay to {destination}: {message}')
-        elif successor != '-':
+        if args.action == 'release' and successor != '-':
             result = report.report_to(root, sender, successor, text, message, address, recorder=record)
         else:
-            delivered, detail = report.send_report(address[0] if address else '-', message)
-            record('coordinator', 'delivered' if delivered else 'undelivered', detail)
-            result = 0 if delivered else 1
-            if not delivered:
-                print(f'Relay to coordinator: {message}')
+            # An estimate wakes only its consumer: the live successor, else the coordinator.
+            peer, live = None, None
+            if successor != '-':
+                path, live, reason = report.target_terminal(root, sender, successor)
+                if live:
+                    peer = successor, path
+                else:
+                    message += f' [Next {successor} not notified: {" ".join(reason.split())}; coordinator only.]'
+            tid, info = live or (address[0], None)
+            destination = f'{successor} ({tid})' if live else 'coordinator'
+            outcome, detail = report.deliver(root, sender, tid, text, message, initial=info,
+                                             destination=destination if live else None, peer=peer)
+            record(destination, outcome, detail)
+            result = int(outcome == 'undelivered')
+            if result and live:
+                print(f'Relay to {destination}: {message}')
         if args.action == 'release':
-            core.write(root, sender, records.state_append(core.read(sender), text + ' [' + '; '.join(outcomes) + ']'))
+            line = text + ' [' + '; '.join(outcomes) + ']'
+            records.update_task(root, sender, lambda current: records.state_append(current, line))
         for outcome in outcomes:
             print(outcome)
         if result:

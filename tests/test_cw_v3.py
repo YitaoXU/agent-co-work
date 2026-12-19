@@ -201,7 +201,7 @@ class V3Tests(unittest.TestCase):
         before = b.read_bytes()
         self.lock('expect', 'gpu', 'tomorrow', task=b, live=True)
         self.assertEqual(b.read_bytes(), before)
-        self.assertIn('estimate != release', [c for c in self.calls() if c[0] == 'send'][-1][2])
+        self.assertIn('estimate != release', [c for c in self.calls() if c[0] == 'send'][-1][-2])
         held = lock.read_bytes()
         self.lock('take', task=b)
         self.assertEqual(lock.read_bytes(), held)
@@ -253,11 +253,11 @@ class V3Tests(unittest.TestCase):
         self.assertEqual(lock.read_text().strip().split('\t')[3], self.identity(peer))
         self.clear_calls()
         result = self.lock('expect', 'gpu', 'tomorrow', task=owner, live=True)
-        self.assertEqual([c[1] for c in self.calls() if c[0] == 'send'], ['t7'])  # live successor only
+        self.assertEqual([c[-3] for c in self.calls() if c[0] == 'send'], ['t7'])  # live successor only
         self.assertIn(f'{self.identity(peer)} (t7)', result.stdout)
         for call in self.calls():
             if call[0] == 'send':
-                self.assertTrue(call[2].startswith('[20000101/owner] LOCK gpu'))
+                self.assertTrue(call[-2].startswith('[20000101/owner] LOCK gpu'))
         for path in (self.identity(older),
                      older.relative_to(self.root), older):
             with self.subTest(path=path):
@@ -289,8 +289,8 @@ class V3Tests(unittest.TestCase):
         self.clear_calls()
         result = self.lock('release', task=owner, live=True)
         sends = [c for c in self.calls() if c[0] == 'send']
-        self.assertEqual([c[1] for c in sends], ['t1'])
-        self.assertIn('Target 20000101/peer skipped: task record not found', sends[0][2])
+        self.assertEqual([c[-3] for c in sends], ['t1'])
+        self.assertIn('Target 20000101/peer skipped: task record not found', sends[0][-2])
         self.assertIn('20000101/peer: skipped', result.stdout)
         self.lock('take', task=peer, code=1)
 
@@ -303,7 +303,7 @@ class V3Tests(unittest.TestCase):
 
         args = cli.parser().parse_args(['lock', 'release', 'gpu', '--note', 'Archive still pending'])
         snapshots = []
-        def send(address, message, deadline=None):
+        def send(address, message, deadline=None, **kwargs):
             snapshots.append((address, (self.root / 'cowork/locks/gpu').read_text()))
             return False, 'simulated send failure'
         with mock.patch.dict(os.environ, {'COWORK_TASK': str(a), 'HC_TERMINAL_ID': 't2'}), \
@@ -331,12 +331,12 @@ class V3Tests(unittest.TestCase):
         self.clear_calls()
         before = a.read_bytes()
         self.lock('expect', 'gpu', '18:00 UTC', task=a, live=True)
-        self.assertEqual([c[1] for c in self.calls() if c[0] == 'send'], ['t9'])  # live successor only
+        self.assertEqual([c[-3] for c in self.calls() if c[0] == 'send'], ['t9'])  # live successor only
         self.assertEqual(a.read_bytes(), before)
         self.cw('set', b, f'terminal={test_cw.DAY}-b (t1)')
         self.clear_calls()
         self.lock('release', task=a, live=True)
-        self.assertEqual([c[1] for c in self.calls() if c[0] == 'send'], ['t1'])
+        self.assertEqual([c[-3] for c in self.calls() if c[0] == 'send'], ['t1'])
         self.assertIn('same terminal as target', a.read_text())
 
     def test_stale_holder_force_release_and_offline_fallback(self):

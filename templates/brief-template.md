@@ -1,6 +1,6 @@
 # Plan NNN: <title>, brief
 
-Role: `<seat>`. Task file: `cowork/projects/<project>/<yyyymmdd>/<task>.md`. Plan/subgoal: `<plan-path>#<section>` (1-line pointer; cite instead of copying spec).
+Role: `<seat>`. Task file: `cowork/projects/<project>/<yyyymmdd>/<task>.md`. Plan/subgoal: `<plan-path>#<section>` (1-line pointer; cite instead of copying spec). Experiment tier (optional): `<Pilot (Green) | Exploration (Yellow) | Formal (Red)>`.
 
 ## Goal
 
@@ -8,19 +8,22 @@ State the question this answers or the deliverable it produces, and why it matte
 
 ## Inputs
 
-List exact paths, existing entry points, commits, and budgets; leave nothing the agent has to search for. Read a doc's summary or TOC first and open sections only on demand.
+- Frozen Layer-1 infra (when running jobs): `<entry point>` at commit `<SHA>` (verify clean/exact SHA before launch; never rewrite monitoring, eviction, or hard-budget guards per task).
+- Auditor minimal pack (when `seat: auditor`): `<git diff / commit range>`, `<SHA & dependency manifest>`, `<evidence paths>` (read only cited inputs; no full-repo or history scans).
+- List exact paths, existing entry points, commits, and budgets; leave nothing the agent has to search for. Read a doc's summary or TOC first and open sections only on demand.
 
 ## Steps
 
 1. **<location and path>** <action with the exact command>. Done when <observable condition has been used or verified>.
 2. **<location and path>** <next action with the exact command>. Done when <observable condition has been used or verified>.
 
-Write one action per step. Name phase transitions, who acts and which reports are required. Report gates (including early acceptance), awaited phases/jobs, stops, decisions, sync, completion and idle/waiting immediately. Lock release with evidence is its phase report. Keep internal progress in State. Use `--fyi` only when nobody acts. Avoid "if needed", "as appropriate", and "consider"; decide every choice or give a default. Each gate states what it rules out and what happens on failure; calibrate stop thresholds against a control in the same setting.
+Write one action per step. Name phase transitions, who acts and which reports are required. Send one plain `cw report` per stage/completion (no split `PASS` + `Wrap-up` double wakes or `"registered"`/`"locked"` plain wakes), stops, decisions, sync, gates (early acceptance, awaited phases/jobs, `next`), and idle/waiting; use `--to <task> --fyi-cc` for authorized worker↔auditor narrow-fix loops and `--urgent` strictly for stop-now emergencies. Lock release with evidence is its phase report. Keep internal progress in State. Use `--fyi` only when nobody acts. Avoid "if needed", "as appropriate", and "consider"; decide every choice or give a default. Each gate states what it rules out and what happens on failure; calibrate stop thresholds against a control in the same setting.
 
 ## Non-goals and constraints
 
 - Files allowed to change: `<exact paths>`; do not touch `<out-of-scope paths>`.
-- Budget limits: `<time / GPU / tokens / max seats & worktrees; reuse warm worker on this line; no autonomous extra seats or worktrees>`.
+- Frozen Layer-1 infra guard: use `<entry point>@<SHA>` as-is (verify before launch; no per-task monitoring/eviction/hard-budget guard rewrites; escalate to Red if infra changes are needed).
+- Budget limits: `<time / GPU / tokens; Task / Agent / Resource concurrency caps; reuse warm worker on this line; no autonomous extra seats or worktrees>`.
 - Actions not allowed: `<e.g. staging/commits, schema or seat edits>`; put disposable scratch and test fixtures in `.tmp/<task>/`.
 
 ## Acceptance checks
