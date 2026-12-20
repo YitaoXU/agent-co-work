@@ -20,17 +20,17 @@ Use the public release `https://github.com/YitaoXU/agent-co-work.git` at `~/.age
 
 ### Machine seat presets
 
-Use the probed model list to confirm each profile. The Claude profiles are `claude claude-opus-5-5 high` (Opus) and `claude claude-sonnet-5-5 high` (Sonnet). The Codex profile is `codex gpt-6.3-astra high` (Astra). The agy profiles are `agy gemini-4-carbon-high high` (Carbon) and `agy gemini-4-neon-high high` (Neon). The advisor is short-lived. All other seats are long-lived.
+Use the probed model list to confirm each profile. The Claude profiles are `claude claude-opus-5-5 high` (Opus) and `claude claude-sonnet-5-5 high` (Sonnet). The Codex profiles are `codex gpt-6.3-astra high` (Astra) and `codex gpt-6.1-sol xhigh` (Sol). The agy profiles are `agy gemini-4-carbon-high high` (Carbon) and `agy gemini-4-neon-high high` (Neon). The advisor is short-lived. All other seats are long-lived.
 
-| Installed CLIs | Coordinator / research (opt-in) | Coordinator-alt | Worker-heavy | Worker-light / auditor | Advisor (short) / worker-text / discussion |
-|---|---|---|---|---|---|
-| Claude | Opus | Sonnet | Opus | Sonnet | Sonnet |
-| Codex | Astra | Astra | Astra | Astra | Astra |
-| agy | Carbon | Carbon | Neon | Neon | Neon |
-| Claude + Codex | Opus | Astra | Astra | Astra | Sonnet |
-| Claude + agy | Opus | Carbon | Opus | Sonnet | Neon |
-| agy + Codex | Carbon | Astra | Astra | Astra | Neon |
-| Claude + agy + Codex | Opus | Carbon | Astra | Astra | Neon |
+| Installed CLIs | Coordinator / research (opt-in) | Coordinator-alt | Worker-heavy | Worker-light | Auditor | Advisor (short) / worker-text / discussion |
+|---|---|---|---|---|---|---|
+| Claude | Opus | Sonnet | Opus | Sonnet | Sonnet | Sonnet |
+| Codex | Astra | Astra | Astra | Sol | Astra | Astra |
+| agy | Carbon | Carbon | Neon | Neon | Neon | Neon |
+| Claude + Codex | Opus | Astra | Astra | Sol | Astra | Sonnet |
+| Claude + agy | Opus | Carbon | Opus | Sonnet | Sonnet | Neon |
+| agy + Codex | Carbon | Astra | Astra | Sol | Astra | Neon |
+| Claude + agy + Codex | Opus | Carbon | Astra | Sol | Astra | Neon |
 
 ## Upgrade
 

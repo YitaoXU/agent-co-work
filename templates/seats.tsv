@@ -4,7 +4,7 @@ coordinator	claude	claude-opus-5-5	high	long
 coordinator-alt	agy	gemini-4-carbon-high	high	long
 advisor	agy	gemini-4-neon-high	high	short
 worker-heavy	codex	gpt-6.3-astra	high	long
-worker-light	codex	gpt-6.3-astra	high	long
+worker-light	codex	gpt-6.1-sol	xhigh	long
 worker-text	agy	gemini-4-neon-high	high	long
 auditor	codex	gpt-6.3-astra	high	long
 discussion	agy	gemini-4-neon-high	high	long

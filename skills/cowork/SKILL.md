@@ -10,10 +10,10 @@ Load and follow `cowork-worker` first. Use `hc --skill`/`herdr-app --skill` only
 ## Seats
 
 Default: one coordinator per project (`research` opt-in: [cowork-seat](../cowork-seat/SKILL.md), [cowork-research](../cowork-research/SKILL.md)). `cowork/coordinator.addr` maps `<project|*> <t-id> <name>` via `cw` only; `*` handles `_misc`/unlisted and owns upgrades, seats, `AGENTS.md` block, distilled lessons, `cw index`, stale-lock recovery.
-`cowork/seats.tsv` sets agent, model, effort, life (`short`/`long`), and `args`; task `agent:` overrides, `args:` extends (`-a never` per-task only). Pick by dominant work, one coarse owner per line, chain warm (`codex` <=25-30m), batch local prep/reviews (no micro-dispatches or churn while GPU/host blocked). Launch short-cache/`agy` seats (`worker-text`) when inputs are ready and close via `closed --ack`; use `worker-light` for post-gate monitoring.
+`cowork/seats.tsv` sets agent, model, effort, life (`short`/`long`), and `args`; task `agent:` overrides, `args:` extends (`-a never` per-task only). Pick by dominant work, one coarse owner per line, chain warm (`codex` <=25-30m), batch local prep/reviews (no micro-dispatches or churn while GPU/host blocked). Launch short-cache/`agy` seats (`worker-text`) when inputs are ready and close via `closed --ack`.
 
-- `coordinator` (`coordinator-alt` on low tokens): plans, dispatches, decides, accepts. `advisor`: reviews/proposes; never owns the plan. `discussion`: standalone step ([cowork-seat](../cowork-seat/SKILL.md)) for deep dives; distill into <=25-line Plan Head.
-- `worker-heavy`: cross-module/unclear/critical-path. `worker-light`: single-module/mechanical/batch. `worker-text`: docs/slides/summaries (verify facts). `auditor`: non-author Red reviewer (fold recurring findings into Brief acceptance). Status: `cw status --compact` (full: `cw status`).
+- `coordinator` (`coordinator-alt` on low tokens): plans, dispatches, decides, accepts. `advisor`: reviews/proposes; never owns the plan. `discussion`: standalone deep dives ([cowork-seat](../cowork-seat/SKILL.md)); outputs hypotheses/controls/interpretation only (no acceptance code or sign-off gates); distill into <=25-line Plan Head.
+- `worker-light`: default for single-module/mechanical/batch/routine runs & post-gate monitoring. `worker-heavy`: cross-module/core-algorithm/critical-path only. `worker-text`: docs/slides/summaries (verify facts). `auditor`: non-author Red-only reviewer. Status: `cw status --compact` (full: `cw status`).
 
 ## Task loop
 
@@ -46,10 +46,10 @@ Wait silently (end turn) for `cw report`/watch, following `cowork-worker`. Never
 
 Prompts: `hc read` full screen first. Answer harmless local prompts (root/worktree trust, reads, `cowork/cw`, local programs/tests). Pre-approved (user, 2026-12-02) for approved-Brief commands including user-named outside writes: session or safe-prefix only (never `zsh/bash/sh -c`). Escalate destructive actions, deletes, data moves, Git writes, push/publish, external writes, out-of-Brief commands, and risky/unknown prompts to user without keys (`guide/` for auto-answers).
 Escalate unresolved hard advisor disagreements to user. With live `research`, check completeness, ops gates, acceptance, and audits, then send `evidence ready: <path>`. Send urgent decisions, failed gates, and blockers via `hc send` immediately (user only if none live); batch non-urgent relays in `State`, skip FYIs, carry undelivered on handover.
-3-tier audit aligned with `Pilot`/`Exploration`/`Formal` (never rerun passed audits/runs; uniform safety/permissions/budgets via frozen Layer-1 entry+SHA):
-- Green (`Pilot`/routine on frozen infra; SHA-qualified sweeps): worker self-verifies + auto/coordinator check; escalate on new risk.
-- Yellow (`Exploration`/ordinary code, docs, plans; algorithm diffs on frozen infra): worker targeted tests; coordinator reviews diff, links, facts, test output (no fresh auditor).
-- Red (`Formal`, new infra, resource/eviction/lock/budget/shared-core edits, irreversible/high-cost launches, headline claims): non-author `auditor` + human gate (pipeline next review during GPU runs; compute: pre-launch config, early gate, independent quant reading).
+3-tier audit (never rerun passed audits/runs). No per-run packages, seals, custody, receipts, or GO tickets; a new input, config, or budget is not new infra.
+- Green: runs via committed project entry+config (incl. new inputs, params, or budgets); worker self-verifies (escalate only data loss, foreign procs/files, or publish).
+- Yellow: default-off switches, user-approved behaviour edits, ordinary code, docs, plans; coordinator reviews diff + tests (no fresh auditor).
+- Red: formal headline claims/tables or unapproved default-behaviour core merges; non-author `auditor` (<=1 review + 1 recheck; turn findings into tests, not new gates).
 
 Commit accepted steps with explicit paths (`git add <paths>`, never `-A`), check `git diff --cached --stat`, prefix `<task>: ` unless `AGENTS.md` differs. Publish only via Decisions/`AGENTS.md`-authorized paths; other publish, force-push, or rewrite needs user approval. Prefer `git archive` for exports.
 One trunk; short-lived step branches. Prefer scope separation (lock critical scopes, one integrator); `cw new --worktree` only for overlapping edits or isolation. Merge at close, then `git worktree remove` + `git branch -d` (`--force`/`-D` need user). Reject Wrap-ups with unlisted branches/worktrees; never remove a worktree with uncommitted/ignored files, active processes, live-cited paths, or outside root without user approval.
