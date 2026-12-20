@@ -1,6 +1,6 @@
 # Plan NNN: <title>, brief
 
-Role: `<seat>`. Task file: `cowork/projects/<project>/<yyyymmdd>/<task>.md`. Plan/subgoal: `<plan-path>#<section>` (1-line pointer; cite instead of copying spec). Experiment tier (optional): `<Pilot (Green) | Exploration (Yellow) | Formal (Red)>`.
+Role: `<seat>` (`<agent> <model> <effort>`). Task file: `cowork/projects/<project>/<yyyymmdd>/<task>.md`. Plan/subgoal: `<plan-path>#<section>` (1-line pointer; cite instead of copying spec). Experiment tier (optional): `<Pilot (Green) | Exploration (Yellow) | Formal (Red)>`.
 
 ## Goal
 
