@@ -20,7 +20,7 @@ Use the public release `https://github.com/YitaoXU/agent-co-work.git` at `~/.age
 
 ### Machine seat presets
 
-Use the probed model list to confirm each profile. The Claude profiles are `claude claude-opus-5-5 high` (Opus) and `claude claude-sonnet-5-5 high` (Sonnet). The Codex profiles are `codex gpt-6.3-astra high` (Astra) and `codex gpt-6.1-sol xhigh` (Sol). The agy profiles are `agy gemini-4-carbon-high high` (Carbon) and `agy gemini-4-neon-high high` (Neon). The advisor is short-lived. All other seats are long-lived.
+Use the probed model list to confirm each profile. The Claude profiles are `claude claude-opus-5-6 high` (Opus) and `claude claude-sonnet-5-5 high` (Sonnet). The Codex profiles are `codex gpt-6.3-astra high` (Astra) and `codex gpt-6.1-sol xhigh` (Sol). The agy profiles are `agy gemini-4-carbon-high high` (Carbon) and `agy gemini-4-neon-high high` (Neon). The advisor is short-lived. All other seats are long-lived.
 
 | Installed CLIs | Coordinator / research (opt-in) | Coordinator-alt | Worker-heavy | Worker-light | Auditor | Advisor (short) / worker-text / discussion |
 |---|---|---|---|---|---|---|

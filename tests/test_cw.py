@@ -758,7 +758,7 @@ class CWTests(unittest.TestCase):
         self.install()
         table = self.root / 'cowork/seats.tsv'
         fresh = table.read_text()
-        self.assertIn('research\tclaude\tclaude-opus-5-5\thigh\tlong\n', fresh)
+        self.assertIn('research\tclaude\tclaude-opus-5-6\thigh\tlong\n', fresh)
         legacy = ''.join(line for line in fresh.splitlines(keepends=True)
                          if not line.startswith('research\t'))
         table.write_text(legacy)
@@ -773,7 +773,7 @@ class CWTests(unittest.TestCase):
                 launch = self.cw('start', task, '--print', script=script).stdout
                 command = first_command(launch)
                 self.assertIn('--no-parent', command)
-                self.assertIn('claude-opus-5-5', command)
+                self.assertIn('claude-opus-5-6', command)
                 prompt = command[-1]
                 for text in ('You are seat research on task research', str(task),
                              'load skill cowork-worker then cowork-research',

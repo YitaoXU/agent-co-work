@@ -98,15 +98,15 @@ git clone https://github.com/YitaoXU/agent-co-work.git ~/.agent-co-work
 
 | seat | 职责 | 纯 Claude（省 token） | agy + Codex | Claude + agy + Codex（默认配置） |
 |---|---|---|---|---|
-| `coordinator` | 与你沟通、制定计划、派工并验收 | `claude claude-opus-5-5 high long` | `agy gemini-4-carbon-high high long` | `claude claude-opus-5-5 high long` |
+| `coordinator` | 与你沟通、制定计划、派工并验收 | `claude claude-opus-5-6 high long` | `agy gemini-4-carbon-high high long` | `claude claude-opus-5-6 high long` |
 | `coordinator-alt` | 主协调员 token 不足时接手 | `claude claude-sonnet-5-5 high long` | `codex gpt-6.3-astra high long` | `agy gemini-4-carbon-high high long` |
 | `advisor` | 审阅并提方案，引证事实 | `claude claude-sonnet-5-5 high short` | `agy gemini-4-neon-high high short` | `agy gemini-4-neon-high high short` |
-| `worker-heavy` | 跨模块、不明确或关键路径工作 | `claude claude-opus-5-5 high long` | `codex gpt-6.3-astra high long` | `codex gpt-6.3-astra high long` |
+| `worker-heavy` | 跨模块、不明确或关键路径工作 | `claude claude-opus-5-6 high long` | `codex gpt-6.3-astra high long` | `codex gpt-6.3-astra high long` |
 | `worker-light` | 明确的（含已冻结设计）单模块、机械或批量工作 | `claude claude-sonnet-5-5 high long` | `codex gpt-6.3-astra high long` | `codex gpt-6.3-astra high long` |
 | `worker-text` | 文档、翻译等非代码文本工作 | `claude claude-sonnet-5-5 high long` | `agy gemini-4-neon-high high long` | `agy gemini-4-neon-high high long` |
 | `auditor` | 仅用于红档高风险改动的全新会话审计 | `claude claude-sonnet-5-5 high long` | `codex gpt-6.3-astra high long` | `codex gpt-6.3-astra high long` |
 | `discussion` | 在独立标签页中直接与你讨论 | `claude claude-sonnet-5-5 high long` | `agy gemini-4-neon-high high long` | `agy gemini-4-neon-high high long` |
-| `research` | 可选（大型高运维项目）：讨论科学、拥有计划文档 | `claude claude-opus-5-5 high long` | `agy gemini-4-carbon-high high long` | `claude claude-opus-5-5 high long` |
+| `research` | 可选（大型高运维项目）：讨论科学、拥有计划文档 | `claude claude-opus-5-6 high long` | `agy gemini-4-carbon-high high long` | `claude claude-opus-5-6 high long` |
 
 <p align="center"><img src="guide/seats.zh.svg" alt="agent-co-work 详细席位协作图：展示你、协调员（含交接）、顾问、执行者（重型、轻量、文本）、审计员与按需 discussion 讨论席的协作与风险分档审查" width="100%"></p>
 

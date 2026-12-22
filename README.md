@@ -99,15 +99,15 @@ Any seat can run any supported CLI (`claude`, `codex`, or `agy`); single-CLI set
 
 | seat | Role | Claude only (frugal) | agy + Codex | Claude + agy + Codex (shipped default) |
 |---|---|---|---|---|
-| `coordinator` | Talks with you, plans, dispatches, accepts | `claude claude-opus-5-5 high long` | `agy gemini-4-carbon-high high long` | `claude claude-opus-5-5 high long` |
+| `coordinator` | Talks with you, plans, dispatches, accepts | `claude claude-opus-5-6 high long` | `agy gemini-4-carbon-high high long` | `claude claude-opus-5-6 high long` |
 | `coordinator-alt` | Takes over when tokens run low | `claude claude-sonnet-5-5 high long` | `codex gpt-6.3-astra high long` | `agy gemini-4-carbon-high high long` |
 | `advisor` | Reviews and proposes, citing evidence | `claude claude-sonnet-5-5 high short` | `agy gemini-4-neon-high high short` | `agy gemini-4-neon-high high short` |
-| `worker-heavy` | Cross-module, unclear or critical work | `claude claude-opus-5-5 high long` | `codex gpt-6.3-astra high long` | `codex gpt-6.3-astra high long` |
+| `worker-heavy` | Cross-module, unclear or critical work | `claude claude-opus-5-6 high long` | `codex gpt-6.3-astra high long` | `codex gpt-6.3-astra high long` |
 | `worker-light` | Specified (incl. frozen design), mechanical or batch work | `claude claude-sonnet-5-5 high long` | `codex gpt-6.3-astra high long` | `codex gpt-6.3-astra high long` |
 | `worker-text` | Docs, translation and other non-coding text | `claude claude-sonnet-5-5 high long` | `agy gemini-4-neon-high high long` | `agy gemini-4-neon-high high long` |
 | `auditor` | Fresh-session Red-tier checks only | `claude claude-sonnet-5-5 high long` | `codex gpt-6.3-astra high long` | `codex gpt-6.3-astra high long` |
 | `discussion` | Talks with you in its own tab | `claude claude-sonnet-5-5 high long` | `agy gemini-4-neon-high high long` | `agy gemini-4-neon-high high long` |
-| `research` | Opt-in (large ops-heavy projects): science & plan docs | `claude claude-opus-5-5 high long` | `agy gemini-4-carbon-high high long` | `claude claude-opus-5-5 high long` |
+| `research` | Opt-in (large ops-heavy projects): science & plan docs | `claude claude-opus-5-6 high long` | `agy gemini-4-carbon-high high long` | `claude claude-opus-5-6 high long` |
 
 <p align="center"><img src="guide/seats.en.svg" alt="Detailed seat diagram of agent-co-work: You, Coordinator (with handover), Advisor, Workers (heavy, light, text), Auditor, and the on-demand discussion side seat" width="100%"></p>
 
