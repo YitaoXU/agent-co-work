@@ -14,7 +14,7 @@ import tempfile
 from . import _assets
 
 POINTER_FILES = ('CLAUDE.md',)
-SKILLS = ('cowork', 'cowork-worker', 'cowork-init', 'cowork-seat', 'cowork-consolidate', 'cowork-away', 'cowork-research')
+SKILLS = ('cowork', 'cowork-worker', 'cowork-init', 'cowork-seat', 'cowork-consolidate', 'cowork-away')
 # Keep the dirty-check scope aligned with the release export's kit paths.
 KIT_PATHS = ('README.md', 'README.zh.md', '.gitignore', 'index.html', '.nojekyll',
              'bin', 'skills', 'templates', 'tests', 'guide')
@@ -33,7 +33,6 @@ SEAT_ROLES = {
     'worker-text': 'writing, translation and other text work',
     'auditor': 'independent checks of high-risk changes',
     'discussion': 'discuss a topic with the user',
-    'research': 'own ideas and plan docs; talk with the user',
 }
 APPROVALS = {
     'codex': {'trust': r'^Trust and continue\b'},
@@ -45,14 +44,14 @@ TID_RE = r't[a-zA-Z0-9]+'
 COORDINATOR_SEATS = ('coordinator', 'coordinator-alt')
 CHAT_SEATS = ('discussion', 'research')
 BUNDLED_TEMPLATES = ('seats.tsv', 'task.md', 'project.md', 'project-index.md', 'agents-block.md',
-                     'start-prompt.txt', 'discuss-prompt.txt', 'research-prompt.txt', 'handover-prompt.txt', 'adopt-prompt.txt',
+                     'start-prompt.txt', 'discuss-prompt.txt', 'handover-prompt.txt', 'adopt-prompt.txt',
                      'lessons-day.md', 'lessons-readme.md', 'cowork-readme.md', 'plans-index.md',
                      'plans-readme.md', 'brief-template.md', 'docs-readme.md', 'cowork-gitignore')
 LINT_TEMPLATES = tuple(name for name in BUNDLED_TEMPLATES if name not in
                        ('seats.tsv', 'project-index.md', 'plans-index.md', 'plans-readme.md', 'brief-template.md', 'docs-readme.md'))
 BEGIN = '<!-- agent-co-work:begin v2 -->'
 END = '<!-- agent-co-work:end -->'
-FIELDS = {'task', 'kind', 'project', 'line', 'parent', 'seat', 'agent', 'args', 'terminal', 'status', 'approved', 'worktree'}
+FIELDS = {'task', 'kind', 'project', 'line', 'parent', 'seat', 'agent', 'args', 'terminal', 'session', 'status', 'approved', 'worktree'}
 KINDS = {'large': 'task', 'small': 'step', 'seat': 'seat'}
 TASK_STATUSES = ('draft', 'approved', 'running', 'blocked', 'wrap-up', 'closed')
 WAIT_TIMEOUT = 20

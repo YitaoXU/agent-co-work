@@ -772,6 +772,7 @@ cmd = args[0]""")
             self.assertTrue(owner['compact_read_receipts'])
             self.assertTrue(owner['monitor_on_file'])
             self.assertTrue(owner['idle_inbox'])
+            self.assertTrue(owner['peer_alerts'])
             started = time.monotonic()
             monitor.remove(self.root, other)
             self.assertLess(time.monotonic() - started, 1)
@@ -944,7 +945,7 @@ cmd = args[0]""")
             guard.flush()
             self.clear_calls()
             result = self.cw('monitor', 'add', self.path, '--every', '2h')
-            warning = '! watcher lacks monitor timers, compact read receipts, on-file monitors and idle-safe inbox'
+            warning = '! watcher lacks monitor timers, compact read receipts, on-file monitors, idle-safe inbox and peer report alerts'
             self.assertEqual(result.stdout.count(warning), 1)
             self.assertIn(warning, self.cw('status').stdout)
             self.assertIn(warning, self.cw('status', '--compact').stdout)
@@ -952,7 +953,7 @@ cmd = args[0]""")
             guard.seek(0)
             guard.truncate()
             json.dump(dict(name='new-watch', tid='t88', monitor_timers=True, compact_read_receipts=True,
-                           monitor_on_file=True, idle_inbox=True), guard)
+                           monitor_on_file=True, idle_inbox=True, peer_alerts=True), guard)
             guard.flush()
             result = self.cw('monitor', 'add', self.path, '--every', '2h')
             self.assertNotIn('watcher lacks', result.stdout)
@@ -966,9 +967,9 @@ cmd = args[0]""")
                 if not monitored:
                     self.cw('monitor', 'rm', self.path)
                 for notify_only in (True, False):
-                    for missing in ('compact_read_receipts', 'monitor_timers', 'monitor_on_file', 'idle_inbox', None):
+                    for missing in ('compact_read_receipts', 'monitor_timers', 'monitor_on_file', 'idle_inbox', 'peer_alerts', None):
                         info = dict(name='watch', tid='t88', managed='managed-tag', monitor_timers=True,
-                                    compact_read_receipts=True, monitor_on_file=True, idle_inbox=True,
+                                    compact_read_receipts=True, monitor_on_file=True, idle_inbox=True, peer_alerts=True,
                                     argv=watch.watcher_command(self.root, notify_only))
                         info.pop(missing, None)
                         guard.seek(0)
@@ -982,7 +983,8 @@ cmd = args[0]""")
                                     self.assertNotIn('watcher lacks', out)
                                     continue
                                 self.assertEqual(out.count('! watcher lacks'), 1)
-                                label = {'monitor_on_file': 'on-file monitors', 'idle_inbox': 'idle-safe inbox'}.get(
+                                label = {'monitor_on_file': 'on-file monitors', 'idle_inbox': 'idle-safe inbox',
+                                         'peer_alerts': 'peer report alerts'}.get(
                                     missing, missing.replace('_', ' '))
                                 self.assertIn('! watcher lacks ' + label, out)
                                 mode = ' --notify-only' if notify_only else ''

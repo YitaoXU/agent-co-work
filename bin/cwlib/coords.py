@@ -2,7 +2,9 @@
 
 from contextlib import contextmanager
 import fcntl
+import json
 import os
+from pathlib import Path
 import re
 
 from . import core, herdr, records
@@ -90,7 +92,51 @@ def guard_default_coordinator(root):
         raise core.CWError('Only the default (*) coordinator may perform repo-wide work.')
 
 
+def main_codex_thread(sid):
+    home = Path(os.environ.get('CODEX_HOME') or Path.home() / '.codex')
+    try:
+        rollout, = (home / 'sessions').glob(f'*/*/*/rollout-*-{sid}.jsonl')
+        with rollout.open(encoding='utf-8') as stream:
+            meta = json.loads(stream.readline())
+        payload = meta.get('payload')
+        return (meta.get('type') == 'session_meta' and payload.get('id') == sid
+                and payload.get('source') == 'cli')
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def with_session(path, text):
+    """Merge into a locked record only after checking the new binding."""
+    caller = os.environ.get('HC_TERMINAL_ID')
+    values = records.header(text, path)[0]
+    if not caller or records.task_terminal(values) != caller or values['status'] == 'closed':
+        return text
+    # The running CLI can differ from a seat table edited after launch.
+    keys = {'codex': 'CODEX_THREAD_ID', 'agy': 'ANTIGRAVITY_CONVERSATION_ID', 'claude': 'CLAUDE_CODE_SESSION_ID'}
+    active = [(agent, os.environ[key]) for agent, key in keys.items() if os.environ.get(key)]
+    if len(active) != 1:
+        return text
+    agent, sid = active[0]
+    if values.get('agent', '-') != '-' and not values['agent'].startswith(agent + ':'):
+        return text
+    session = f'{agent}:{sid}'
+    if not records.SESSION_ID.fullmatch(sid) or values.get('session') == session:
+        return text
+    if agent == 'agy' and os.environ.get('ANTIGRAVITY_ROOT_CONVERSATION_ID') != sid:
+        return text
+    if agent == 'codex' and not main_codex_thread(sid):
+        return text
+    return records.edit_header(text, {'session': session}, path)
+
+
 def own_task(root, sync=True, allow_chat=False):
+    path = find_own_task(root, sync, allow_chat)
+    if sync and os.environ.get('HC_TERMINAL_ID'):
+        records.update_task(root, path, lambda text: with_session(path, text))
+    return path
+
+
+def find_own_task(root, sync, allow_chat):
     global _AGY_SELF_SYNCED
     env = os.environ.get('COWORK_TASK')
     if env:

@@ -96,7 +96,7 @@ def resource_lock(root, args):
         def record(destination, outcome, detail=''):
             outcomes.append(f'{destination}: {outcome}' + (f' ({" ".join(detail.split())})' if detail else ''))
         if args.action == 'release' and successor != '-':
-            result = report.report_to(root, sender, successor, text, message, address, recorder=record)
+            result = report.report_to(root, sender, successor, text, message, address, recorder=record, silent_copy=False)
         else:
             # An estimate wakes only its consumer: the live successor, else the coordinator.
             peer, live = None, None
@@ -108,8 +108,13 @@ def resource_lock(root, args):
                     message += f' [Next {successor} not notified: {" ".join(reason.split())}; coordinator only.]'
             tid, info = live or (address[0], None)
             destination = f'{successor} ({tid})' if live else 'coordinator'
-            outcome, detail = report.deliver(root, sender, tid, text, message, initial=info,
-                                             destination=destination if live else None, peer=peer)
+            try:
+                outcome, detail = report.deliver(root, sender, tid, text, message, initial=info,
+                                                 destination=destination if live else None, peer=peer)
+            except report.PeerUnavailable as exc:
+                destination, live = 'coordinator', None
+                outcome, detail = report.deliver(root, sender, address[0], text,
+                                                 report.fallback_message(message, successor, str(exc)))
             record(destination, outcome, detail)
             result = int(outcome == 'undelivered')
             if result and live:

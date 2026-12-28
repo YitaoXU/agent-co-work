@@ -187,7 +187,8 @@ class CWTests(unittest.TestCase):
         self.log = self.work / 'calls.jsonl'
         self.config = self.work / 'config.json'
         self.config.write_text('{}')
-        self.env = {k: v for k, v in os.environ.items() if not k.startswith(('HC_', 'COWORK_', 'ANTIGRAVITY_', 'HERDR_APP_'))}
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith(
+            ('HC_', 'COWORK_', 'ANTIGRAVITY_', 'HERDR_APP_', 'CODEX_THREAD_ID', 'CLAUDE_CODE_SESSION_ID'))}
         self.env.update(PATH=str(fake_dir) + os.pathsep + os.environ.get('PATH', ''),
                         HC_SESSION='cw-test-' + self.work.name, COWORK_NO_WATCH='1', COWORK_CONFIG_DIR=str(self.work / 'machine config'),
                         FAKE_LOG=str(self.log), FAKE_CONFIG=str(self.config), FAKE_PROJECT=str(self.root),
@@ -327,15 +328,14 @@ class CWTests(unittest.TestCase):
         self.assertTrue((self.root / 'CLAUDE.md').read_text().startswith('Existing Claude rules\n'))
         self.assertIn('advisor\tclaude\ttest\thigh\tshort', self.cw('seats').stdout)
         self.assertEqual((self.root / 'cowork/coordinator.addr').read_text(), '* - -\n')
-        skills = {'cowork', 'cowork-worker', 'cowork-init', 'cowork-seat', 'cowork-consolidate', 'cowork-away', 'cowork-research'}
+        skills = {'cowork', 'cowork-worker', 'cowork-init', 'cowork-seat', 'cowork-consolidate', 'cowork-away'}
         for base in ('.agents/skills', '.claude/skills'):
             self.assertEqual({p.parent.name for p in (self.root / base).glob('*/SKILL.md')}, skills)
             self.assertEqual((self.root / base / 'cowork-away/SKILL.md').read_bytes(),
                              (REPO / 'skills/cowork-away/SKILL.md').read_bytes())
             self.assertEqual((self.root / base / 'cowork-worker/SKILL.md').read_bytes(),
                              (REPO / 'skills/cowork-worker/SKILL.md').read_bytes())
-            self.assertEqual((self.root / base / 'cowork-research/SKILL.md').read_bytes(),
-                             (REPO / 'skills/cowork-research/SKILL.md').read_bytes())
+            self.assertFalse((self.root / base / 'cowork-research').exists())
         self.assertIn('<!-- agent-co-work:begin v2 -->', (self.root / 'AGENTS.md').read_text())
         before = self.snapshot()
         rerun = self.cw('init', '--apply').stdout
@@ -634,7 +634,6 @@ class CWTests(unittest.TestCase):
         for base in ('.agents/skills', '.claude/skills'):
             (self.root / base / 'cowork-away/SKILL.md').unlink()
             (self.root / base / 'cowork-worker/SKILL.md').unlink()
-            (self.root / base / 'cowork-research/SKILL.md').unlink()
         (self.root / 'cowork/cw').write_text('old script\n')
         (self.root / 'cowork/kit-version').write_text('old-kit -\n')
         before = self.snapshot()
@@ -646,7 +645,7 @@ class CWTests(unittest.TestCase):
         self.assertIn('Seat table (installed; unchanged):', applied)
         self.assertNotIn('confirm with the user', applied)
         self.assertEqual(agents.read_text(), 'before\n' + original + 'after\n')
-        allowed = {'AGENTS.md', 'cowork/cw', 'cowork/kit-version'} | {f'{base}/{s}/SKILL.md' for base in ('.agents/skills', '.claude/skills') for s in ('cowork', 'cowork-worker', 'cowork-init', 'cowork-seat', 'cowork-consolidate', 'cowork-away', 'cowork-research')}
+        allowed = {'AGENTS.md', 'cowork/cw', 'cowork/kit-version'} | {f'{base}/{s}/SKILL.md' for base in ('.agents/skills', '.claude/skills') for s in ('cowork', 'cowork-worker', 'cowork-init', 'cowork-seat', 'cowork-consolidate', 'cowork-away')}
         after = self.snapshot()
         for path in before.keys() - allowed:
             self.assertEqual(before[path], after[path], path)
@@ -655,8 +654,7 @@ class CWTests(unittest.TestCase):
                              (REPO / 'skills/cowork-away/SKILL.md').read_bytes())
             self.assertEqual((self.root / base / 'cowork-worker/SKILL.md').read_bytes(),
                              (REPO / 'skills/cowork-worker/SKILL.md').read_bytes())
-            self.assertEqual((self.root / base / 'cowork-research/SKILL.md').read_bytes(),
-                             (REPO / 'skills/cowork-research/SKILL.md').read_bytes())
+            self.assertFalse((self.root / base / 'cowork-research').exists())
         self.assertTrue(os.access(self.root / 'cowork/cw', os.X_OK))
 
     def test_fresh_ignore_anchors_leave_installed_skills_visible_to_git(self):
@@ -697,8 +695,7 @@ class CWTests(unittest.TestCase):
         for base in ('.agents/skills', '.claude/skills'):
             self.assertEqual((fresh / base / 'cowork-away/SKILL.md').read_bytes(),
                              (REPO / 'skills/cowork-away/SKILL.md').read_bytes())
-            self.assertEqual((fresh / base / 'cowork-research/SKILL.md').read_bytes(),
-                             (REPO / 'skills/cowork-research/SKILL.md').read_bytes())
+            self.assertFalse((fresh / base / 'cowork-research').exists())
         self.cw('new', 'portable', '--seat', 'advisor', '--kind', 'step', script=fresh / 'cowork/cw', cwd=fresh)
         self.cw('start', f'cowork/projects/_misc/{DAY}/portable.md', script=fresh / 'cowork/cw', cwd=fresh)
         self.assertEqual(self.calls(), [])
@@ -715,7 +712,7 @@ class CWTests(unittest.TestCase):
         self.assertIn('discussion\tagy\tgemini-4-neon-high\thigh\tlong\n', fresh)
         self.assertEqual(tuple(seat_table.seat_rows(fresh)),
                          ('coordinator', 'coordinator-alt', 'advisor', 'worker-heavy', 'worker-light',
-                          'worker-text', 'auditor', 'discussion', 'research'))
+                          'worker-text', 'auditor', 'discussion'))
         legacy = '\n'.join(line for line in fresh.splitlines()
                            if not line.startswith(('discussion\t', 'worker-text\t'))) + '\n'
         legacy = legacy.replace('worker-heavy', 'coder-heavy').replace('worker-light', 'coder-light')
@@ -754,37 +751,28 @@ class CWTests(unittest.TestCase):
         self.cw('lint', script=installed)
         self.assertEqual(self.calls(), [])
 
-    def test_research_fallback_legacy_seats_and_vendored_prompt(self):
+    def test_retired_research_seat_remains_readable_but_cannot_launch(self):
         self.install()
         table = self.root / 'cowork/seats.tsv'
-        fresh = table.read_text()
-        self.assertIn('research\tclaude\tclaude-opus-5-6\thigh\tlong\n', fresh)
-        legacy = ''.join(line for line in fresh.splitlines(keepends=True)
-                         if not line.startswith('research\t'))
+        self.assertNotIn('research', table.read_text())
+        legacy = table.read_text() + 'research\tclaude\tcustom\thigh\tlong\n'
         table.write_text(legacy)
+        for status in ('running', 'closed'):
+            path = self.new('legacy-' + status, seat='discussion', kind='step')
+            path.write_text(records.edit_header(path.read_text(), dict(seat='research', status=status)))
         self.cw('init', '--upgrade', '--apply')
+        self.assertEqual(table.read_text(), legacy)
         installed = self.root / 'cowork/cw'
-        created = self.cw('new', 'research', '--seat', 'research', '--kind', 'step', script=installed)
-        self.assertIn('own ideas and plan docs; talk with the user', created.stderr)
-        task = self.root / f'cowork/projects/_misc/{DAY}/research.md'
+        self.cw('index', script=installed)
+        self.cw('lint', script=installed)
+        self.assertIn('legacy-running', self.cw('status', script=installed).stdout)
         before = self.snapshot()
-        for script in (CW, installed):
-            with self.subTest(script=script):
-                launch = self.cw('start', task, '--print', script=script).stdout
-                command = first_command(launch)
-                self.assertIn('--no-parent', command)
-                self.assertIn('claude-opus-5-6', command)
-                prompt = command[-1]
-                for text in ('You are seat research on task research', str(task),
-                             'load skill cowork-worker then cowork-research',
-                             "linked plans' Head/Summary (up to 8 lines/1 KiB per plan, 8 KiB total)",
-                             'Greet the user and wait', 'never end on your own'):
-                    self.assertIn(text, prompt)
-                self.assertNotIn('Carry out its Brief', prompt)
-                self.assertEqual(before, self.snapshot())
-        self.assertEqual(legacy, table.read_text())
-        self.cw('seat', 'set', 'research', 'codex', 'custom', 'high', script=installed)
-        self.assertIn('research\tcodex\tcustom\thigh\tlong', table.read_text())
+        for command in (('new', 'idea', '--seat', 'research', '--kind', 'step'),
+                        ('start', path.with_name('legacy-running.md'), '--print')):
+            error = self.cw(*command, script=installed, code=1).stderr
+            self.assertEqual(len(error.splitlines()), 1)
+            self.assertIn('discussion', error)
+        self.assertEqual(before, self.snapshot())
         self.assertEqual(self.calls(), [])
 
     def test_lint_rejects_invalid_seat_schema(self):
@@ -968,7 +956,8 @@ class CWTests(unittest.TestCase):
         self.cw('start', p, live=True)
         launch = next(c for c in self.calls() if c[0] == 'run')
         self.assertIn('--no-parent', launch)
-        self.assertEqual(launch[-8:-1], ['claude', '-n', f'{DAY}-custom', '--model', 'another-model', '--effort', 'high'])
+        self.assertEqual(launch[-10:-3], ['claude', '-n', f'{DAY}-custom', '--model', 'another-model', '--effort', 'high'])
+        self.assertEqual(launch[-3], '--session-id')
         self.cw('set', p, 'agent=-')
         self.assertIn('codex --no-daemon -m gpt-6.3-astra -c model_reasoning_effort=high',
                       self.cw('start', p, '--print').stdout)
@@ -2356,7 +2345,9 @@ sys.exit(cli.main(entry=entry))
         self.cw('report', '--to', 'peer', payload, live=True, env={'COWORK_TASK': str(sender)})
         self.assertEqual(records.unresolved_reports(sender.read_text()), set())
         self.assertEqual(records.unresolved_reports(sender.read_text(), unread=True),
-                         {('peer', payload), ('coordinator', payload)})
+                         {('peer', payload)})
+        self.assertNotIn('unread report', self.cw('status').stdout)
+        self.assertIn('REPORT to peer (read)', self.cw('ack', sender).stdout)
 
     def test_ack_legacy_unnumbered_and_mixed_receipts_preserve_fyi(self):
         self.install()
@@ -2440,16 +2431,14 @@ sys.exit(cli.main(entry=entry))
         env = {'COWORK_TASK': str(sender)}
         self.cw('report', '--to', 'peer', 'ready; result.md', live=True, env=env)
         self.assertEqual(self.calls(), [['get', 't7', '--json'],
-                                       ['send', '--if', 'idle', 't7', '[work] ready; result.md', '--json'],
-                                       ['get', 't1', '--json'],
-                                       ['send', '--if', 'idle', 't1', '[work] ready; result.md', '--json']])
+                                       ['send', '--if', 'idle', 't7', '[work] ready; result.md', '--json']])
         self.assertIn('REPORT to peer (t7) (delivered)', sender.read_text())
-        self.assertIn('REPORT to coordinator (t1) (delivered)', sender.read_text())
+        self.assertIn('REPORT (fyi): [to peer] ready; result.md', sender.read_text())
         self.assertTrue(all(p.read_bytes() == text for p, text in before.items()))
         peer.unlink()
         self.clear_calls()
         self.cw('report', '--to', 'peer', 'ready; result.md', live=True, env=env)
-        self.assertEqual([c[-3] for c in self.calls() if c[0] == 'send'], ['t9', 't1'])
+        self.assertEqual([c[-3] for c in self.calls() if c[0] == 'send'], ['t9'])
 
     def test_report_to_unavailable_target_only_sends_coordinator(self):
         self.install(live=True)
@@ -2471,7 +2460,7 @@ sys.exit(cli.main(entry=entry))
                 self.assertEqual(len(sends), 1)
                 self.assertEqual(sends[0][-3], 't1')
                 self.assertIn(expected, sends[0][-2])
-                self.assertIn('coordinator only', result.stdout)
+                self.assertIn('coordinator woken', result.stdout)
                 self.assertIn(f'REPORT to {target} (skipped)', sender.read_text())
 
     def test_report_to_records_partial_failures_and_offline(self):
@@ -2486,7 +2475,8 @@ sys.exit(cli.main(entry=entry))
                 self.configure(send_errors=errors)
                 self.log.with_suffix('.send').unlink(missing_ok=True)
                 self.clear_calls()
-                result = self.cw('report', '--to', 'peer', 'ready; result.md', live=True,
+                flags = ['--urgent'] if target_result == 'delivered' else []
+                result = self.cw('report', '--to', 'peer', *flags, 'ready; result.md', live=True,
                                  env={'COWORK_TASK': str(sender)}, code=1)
                 self.assertEqual([c[-3] for c in self.calls() if c[0] == 'send'],
                                  ['t7', 't7', 't7', 't1'] if target_result == 'undelivered' else ['t7', 't1', 't1', 't1'])
@@ -2501,7 +2491,7 @@ sys.exit(cli.main(entry=entry))
         self.assertIn('REPORT to coordinator (t1) (undelivered)', result.stdout)
         self.configure()
         (self.root / 'cowork/coordinator.addr').write_text('* - -\n')
-        result = self.cw('report', '--to', 'peer', 'no address; result.md', live=True,
+        result = self.cw('report', '--urgent', '--to', 'peer', 'no address; result.md', live=True,
                          env={'COWORK_TASK': str(sender)}, code=1)
         self.assertEqual([c[-3] for c in self.calls() if c[0] == 'send'], ['t7'])
         self.assertIn('REPORT to peer (t7) (delivered)', result.stdout)
@@ -2513,7 +2503,7 @@ sys.exit(cli.main(entry=entry))
         env = {'COWORK_TASK': str(sender)}
         self.cw('report', '--to', 'coordinator', 'ready; result.md', live=True, env=env)
         self.assertEqual(len([c for c in self.calls() if c[0] == 'send']), 1)
-        self.assertEqual(sender.read_text().count('(delivered)'), 2)
+        self.assertEqual(sender.read_text().count('(delivered)'), 1)
         self.clear_calls()
         before = self.snapshot()
         self.cw('report', '--to', '../escape', 'ready; result.md', live=True, env=env, code=1)
@@ -2824,7 +2814,7 @@ sys.exit(99)
 
     def test_lint_checks_skill_byte_budgets_for_installs_and_kit(self):
         self.install()
-        budgets = (('cowork-worker', 4096), ('cowork', 10240), ('cowork-research', 2560))
+        budgets = (('cowork-worker', 4096), ('cowork', 10240))
         installed = self.root / 'cowork/cw'
         for script, source_skills in ((CW, False), (installed, False), (CW, True), (installed, True)):
             with self.subTest(script=script, source_skills=source_skills):

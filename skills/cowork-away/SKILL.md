@@ -5,9 +5,9 @@ description: Prepare and run a user-approved task queue while the user is away, 
 
 # Work while the user is away
 
-Use when the user says they will be away (directly or quoted via research seat; record the latter as `user via research seat, quoted`). Follow [cowork](../cowork/SKILL.md) and [cowork-worker](../cowork-worker/SKILL.md) for records, approvals, audits, warm-cache reuse, report/monitor rules, and per-CLI compact/handover; each project coordinator owns its queue (`*` owns repo-wide work).
+Use when the user says they will be away (directly or quoted via discussion seat; record the latter as `user via discussion seat, quoted`). Follow [cowork](../cowork/SKILL.md) and [cowork-worker](../cowork-worker/SKILL.md) for records, approvals, audits, warm-cache reuse, report/monitor rules, and per-CLI compact/handover; each project coordinator owns its queue (`*` owns repo-wide work).
 
-1. **Window first.** Ask duration, expected return, and window-end condition (default: only when the user says they are back or ends away, directly or quoted via research seat). Estimate durations with ~20% buffer, order to maximize finished work, and add optional extras. At expected return, finish the current step, start nothing new, and keep checks running.
+1. **Window first.** Ask duration, expected return, and window-end condition (default: only when the user says they are back or ends away, directly or quoted via discussion seat). Estimate durations with ~20% buffer, order to maximize finished work, and add optional extras. At expected return, finish the current step, start nothing new, and keep checks running.
 2. **Before.** Ask all questions now. Create `cowork/projects/<project>/<date>/away.md` (`kind: task`, `seat: coordinator`); its Brief is the away plan:
 
 ```markdown

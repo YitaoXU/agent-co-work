@@ -75,6 +75,21 @@ def stale_modules(root, contents):
     return removals
 
 
+def symlink_in_path(root, path):
+    return any((root / part).is_symlink() for part in (*reversed(path.parents), path))
+
+
+def retired_skill(root, base):
+    folder = Path(base) / 'cowork-research'
+    skill = folder / 'SKILL.md'
+    if symlink_in_path(root, skill) or not (root / skill).is_file():
+        return []
+    actions = [(str(skill), 'remove', None)]
+    if list((root / folder).iterdir()) == [root / skill]:
+        actions.append((str(folder), 'rmdir', None))
+    return actions
+
+
 def init(root, args):
     # Git does not read symlinked ignore files; reject this destination before planning any writes.
     if (core.inside(root, 'cowork') / '.gitignore').is_symlink():
@@ -178,6 +193,8 @@ def init(root, args):
     else:
         contents['cowork/README.md'] = core.read(overview_path)
     for base in ('.claude/skills', '.agents/skills'):
+        if args.upgrade:
+            removals.extend(retired_skill(root, base))
         for s in core.SKILLS:
             contents[f'{base}/{s}/SKILL.md'] = assets[f'skills/{s}/SKILL.md']
     actions = []
@@ -250,7 +267,14 @@ def init(root, args):
     elif args.apply:
         # Install the package before switching entry points; remove retired modules last.
         for path, action, content in sorted(changed, key=lambda item: item[0] not in package):
-            if action == 'remove':
+            if action == 'rmdir' or (action == 'remove' and path.endswith('/SKILL.md')):
+                if symlink_in_path(root, Path(path)):
+                    raise core.CWError(f'Retired skill changed during upgrade: {path}')
+                if action == 'rmdir':
+                    (root / path).rmdir()
+                else:
+                    (root / path).unlink()
+            elif action == 'remove':
                 core.inside(root, path)
                 target = root / path
                 if target.is_dir() and not target.is_symlink():

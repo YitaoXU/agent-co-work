@@ -128,6 +128,64 @@ def terminals(data):
     raise core.CWError('Expected a terminal list from hc ls.')
 
 
+def terminal_info(tid, deadline):
+    """A removed terminal is gone. Transport failures and unknown states are not proof of exit."""
+    try:
+        info = terminal(hc('get', tid, '--json', deadline=deadline))
+    except core.HCError as exc:
+        if exc.error.get('kind') == 'not_found':
+            return None
+        raise
+    if info.get('address') != tid or info.get('state') not in ('live', 'finished'):
+        raise core.CWError(f'Cannot verify terminal state for {tid}.')
+    return info
+
+
+def exit_session(agent, screen, saved=''):
+    """Require both lines of the CLI's own resume footer, never a bare ID."""
+    footers = {
+        'claude': ('Resume this session with:', r'claude --model \S+ --effort \S+ --resume '),
+        'codex': ('To continue this session, run:', r'codex resume '),
+        'agy': ('Resume with -c (or command below):', r'agy --conversation='),
+    }
+    heading, command = footers[agent]
+    lines = [line.strip() for line in core.strip_ansi(screen).splitlines() if line.strip()][-10:]
+    for i in reversed(range(len(lines))):
+        line = lines[i]
+        if line.startswith('Session ID:'):
+            observed = line
+            if line == f'Session ID: {saved}':
+                return None  # A bare line may corroborate the header, never supply an ID.
+        elif any(line == title for title, _ in footers.values()):
+            observed = lines[i + 1] if i + 1 < len(lines) else '<missing command>'
+            match = re.fullmatch(command + r'([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})', observed)
+            if line == heading and match:
+                return match[1]
+            if line == heading and saved and re.search(r' (?:--conversation|--resume|resume)[ =]' + re.escape(saved) + '$', observed):
+                # A nonstandard command naming the saved ID can corroborate it, never replace it.
+                return None
+        else:
+            continue
+        # Never look past a newer reset or unsupported heading for an older usable pair.
+        if saved:
+            raise core.CWError(f'Cannot reconcile saved ID {saved} with exit screen {observed!r}.')
+        return None
+
+
+def check_live_session(live, sid, deadline):
+    def matches(info):
+        return any(arg == sid or arg.endswith('=' + sid)
+                   for command in (info, info.get('foreground') or {}) for arg in command.get('argv') or [])
+
+    for entry in live:
+        tid = entry.get('address')
+        if not tid:
+            raise core.CWError('Cannot verify a live terminal without an address.')
+        # hc ls normally omits both command lines. Check any inline argv as well.
+        if matches(entry) or matches(terminal_info(tid, deadline) or {}):
+            raise core.CWError(f'Session {sid} is already in use by {tid}.')
+
+
 def rename_herdr_tab(tid, name, expected_space=None, expected_tab=None):
     """Synchronize the visible tab, without making naming a launch gate."""
     if (not os.environ.get('HC_TERMINAL_ID') or not re.fullmatch(core.TID_RE, tid or '')

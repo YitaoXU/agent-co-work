@@ -321,7 +321,8 @@ class OpsTests(unittest.TestCase):
         self.assertNotIn('attempt', result.stdout)
         receipts = records.section(self.coordinator().read_text(), 'Receipts')
         self.assertIn('REPORT to peer (t7) (delivered)', receipts)
-        self.assertIn('sender is current coordinator', receipts)
+        self.assertIn('sender is current coordinator', result.stdout)
+        self.assertNotIn('REPORT (fyi)', receipts)
 
     def test_receipts_order_legacy_retries_ack_and_lint(self):
         self.install(live=True)

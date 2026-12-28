@@ -24,7 +24,7 @@
 **你会得到：**
 - **批准与风险关卡：** `cw start` 校验任务及带父任务的非顾问步骤是否已有批准 Brief（独立步骤与席位不在该关卡内）；绿/黄/红三档审查按风险从执行者自检、协调员审 diff 扩展到全新会话审计与 GPU 早期关卡。
 - **结论优先的证据摘要：** 工作席位以单行结论加文件路径汇报；协调员读完证据后给出简短的结论优先 Wrap-up。
-- **长程协作连续性：** 默认每项目单协调员（大型多周高运维研究项目才可选研究席位），配合粗粒度热执行者复用、带摘要交接、`cw lock` 队列、离开模式与记录归纳。
+- **长程协作连续性：** 默认每项目单协调员、负责具体方向的讨论席位、粗粒度热执行者复用、会话恢复（resume）、带摘要交接、`cw lock` 队列、离开模式与记录归纳。
 
 <p align="center"><img src="guide/workflow.zh.svg" alt="agent-co-work 运行流程图：Direction、Plan、Brief、执行、Wrap-up 五阶段卡片，上半为你的决策，下半为 Agent 步骤，含 Wrap-up 回到 Brief 的下一任务回环与底部高风险操作同意提示条" width="100%"></p>
 
@@ -73,7 +73,7 @@ git clone https://github.com/YitaoXU/agent-co-work.git ~/.agent-co-work
 
 - **初始化新项目：** 协调员依次确认：席位（保留根据已安装 CLI 推荐的默认值，或逐个调整为 `agent model effort [life]`）；安装计划（应用前确认席位表、文件计划和 kit SHA，应用后核对安装后的 SHA）；可选的服务器指南（`docs/server.md`）；顾问审阅 Plan 和 Brief 的方式（`always` / `ask` / `auto` / `off`：每次审阅、每次询问、按条件审阅、仅应要求审阅）；Direction 和 Plan，随后是每个 Brief。
 - **升级已有项目：** 告诉现有项目的协调员**升级（upgrade）**，审阅它展示的升级计划与 kit SHA，确认后再应用，并核对安装后的 SHA 与已确认计划一致。
-- **请求讨论或研究席位：** 请协调员打开一个（可指定 agent），切换到它告知的 Herdr 标签页直接交流。讨论席位只在你要求时编辑项目文件；结束时告知它，由它汇报（研究席位见[模式](#模式)）。
+- **请求讨论席位：** 请协调员打开一个（可指定 agent），切换到它告知的 Herdr 标签页直接交流。讨论席位可以与你共同负责某个方向或主题、制定计划、阅读指派给它的工作席位结果，并把已批准的运行或结果结论报给协调员；它只在你要求时编辑项目文件，讨论结束时汇报最终结论。
 - **批准 Brief 与决策：** 在每个任务启动前批准 Brief，裁决上报的重大问题，并审阅简短的结论优先 Wrap-up。需要你决定的内容统一放在消息末尾加粗的 **▶ 需要你决定** 块中；已完成且无待你决定事项的任务会自动关闭，并告知你已关闭。
 - **离开期间继续工作：** 离开前一次性批准队列计划，回来后阅读结构化摘要 - 详见[模式](#模式)。
 
@@ -84,7 +84,6 @@ git clone https://github.com/YitaoXU/agent-co-work.git ~/.agent-co-work
 - **查看当前待办：** `现在有哪些事需要我处理或拍板？当前有哪些任务在运行？`
 - **新建项目：** `新建项目 <name>，目标是 <goal>，请先起草 Direction 和 Plan。`
 - **打开讨论席位：** `就 <topic> 打开一个讨论席位（可选：指定用 <agent>），启动后告诉我标签页名称。`
-- **研究模式：** `为 <project> 开启研究模式：创建并启动研究席位，告诉我标签页名称，你留在后台。`
 - **离开模式：** `我将离开 <time>，请准备离开队列、完整 Brief，以及出发前需要我一次性回答的问题。`
 - **协调员交接：** `现在做一次协调员交接（保持原席位，或切到备用协调员），让继任者复述当前状态摘要。`
 - **冷接管（在新协调员标签页中）：** `从旧标签页 <name> 冷接管，不要唤醒旧会话；先总结状态与待决事项；未经我确认不要关闭旧标签页。`
@@ -105,8 +104,7 @@ git clone https://github.com/YitaoXU/agent-co-work.git ~/.agent-co-work
 | `worker-light` | 明确的（含已冻结设计）单模块、机械或批量工作 | `claude claude-sonnet-5-5 high long` | `codex gpt-6.3-astra high long` | `codex gpt-6.3-astra high long` |
 | `worker-text` | 文档、翻译等非代码文本工作 | `claude claude-sonnet-5-5 high long` | `agy gemini-4-neon-high high long` | `agy gemini-4-neon-high high long` |
 | `auditor` | 仅用于红档高风险改动的全新会话审计 | `claude claude-sonnet-5-5 high long` | `codex gpt-6.3-astra high long` | `codex gpt-6.3-astra high long` |
-| `discussion` | 在独立标签页中直接与你讨论 | `claude claude-sonnet-5-5 high long` | `agy gemini-4-neon-high high long` | `agy gemini-4-neon-high high long` |
-| `research` | 可选（大型高运维项目）：讨论科学、拥有计划文档 | `claude claude-opus-5-6 high long` | `agy gemini-4-carbon-high high long` | `claude claude-opus-5-6 high long` |
+| `discussion` | 在独立标签页中负责某主题或方向：与你讨论、规划并阅读工作席位结果 | `claude claude-sonnet-5-5 high long` | `agy gemini-4-neon-high high long` | `agy gemini-4-neon-high high long` |
 
 <p align="center"><img src="guide/seats.zh.svg" alt="agent-co-work 详细席位协作图：展示你、协调员（含交接）、顾问、执行者（重型、轻量、文本）、审计员与按需 discussion 讨论席的协作与风险分档审查" width="100%"></p>
 
@@ -114,11 +112,10 @@ git clone https://github.com/YitaoXU/agent-co-work.git ~/.agent-co-work
 
 ## 模式
 
-三种工作方式；告诉协调员即可切换。
+两种工作方式；告诉协调员即可切换。
 
-- **普通模式：** 与协调员对话，由它规划、派工并汇报（见上方流程）。
-- **研究模式（可选）：** 仅适合大型、跨周、运维密集的研究型项目（普通项目默认单协调员即可）。让协调员“开启研究模式”后，它打开研究席位标签页并退居后台，你在该标签页讨论科学问题。研究席位拥有 `ideas` 与计划文档，直接阅读证据，在新增 Decisions、`ready-for-brief` 或最终 readout 时用单行 `cw report` 通知协调员，并作为批准与转达的单一入口；两个席位均可独立交接。开启后协调员在下次交接切到较轻配置（从已安装 CLI 中选 Neon、Codex 或 Sonnet），结束时恢复。详见 [cowork-research 技能](skills/cowork-research/SKILL.md)。
-- **离开模式：** 离开期间按你预先批准的队列推进（[cowork-away 技能](skills/cowork-away/SKILL.md)）。两种模式都可发起；在研究模式下，由研究席位把你的请求和你的 **go** 原话转给协调员。
+- **普通模式：** 与协调员对话，由它规划、派工并汇报（见上方流程）。也可以按主题或方向打开 `discussion` 讨论席位标签页：讨论席位与你制定计划、阅读指派给它的工作席位结果，并向协调员发送已批准的运行请求与验收结论（所有工作席位均由协调员启动）。
+- **离开模式：** 离开期间按你预先批准的队列推进（[cowork-away 技能](skills/cowork-away/SKILL.md)）。可直接向协调员发起，或经由讨论席位转达你的请求与 **go** 原话。
   - **离开前：** 告诉协调员大致离开时间并一次性回答全部问题。协调员准备带完整 Brief 的任务队列、预设答案、按名称预先授权的操作与硬上限（含最大席位与 worktree 数）；你说一个 **go** 即可批准整个计划及其中的全部 Brief。
   - **离开期间：** 走同一套普通任务流程（派工、审查、审计、收尾），只是批准来自你事先批准的计划，而非实时提示。不再向你提问：预设答案自动执行并记入日志；遇到未预见的重大问题或未预先授权的高风险操作，只挂起受影响的单个任务，其余独立任务继续推进。定时检查照常运行，到预计返回时间时只收尾当前步骤，不再启动新任务。
   - **回来后：** 一份结构化摘要（**已完成（Done）**、**已代为决定（Decided for you）**、**当前阶段（Current phase）**、**待处理（Still pending）**），再列出仍需你裁决的事项。
@@ -163,7 +160,7 @@ git clone https://github.com/YitaoXU/agent-co-work.git ~/.agent-co-work
 ### 核心概念
 
 - **项目（Project）**：记录在 `cowork/projects/<name>/README.md` 中的长期工作（Direction、Plan、Resources、Decisions），由协调员维护；独立任务可不关联项目。**任务**（`kind: task`）：以用户决策收尾的工作单元，启动前须由你批准，多个已批准任务可并行。**步骤**（`kind: step`）：任务内部的工作（评审、实现、审计、修复）；协调员会话使用 `kind: seat`。完整定义见 [cowork 技能](skills/cowork/SKILL.md)。
-- **席位（Seats）**：`cowork/seats.tsv` 中定义的命名角色（`coordinator`、`coordinator-alt`、`advisor`、`worker-heavy`、`worker-light`、`worker-text`、`auditor`、`discussion`、`research`），将各角色映射到 agent CLI、模型、推理强度（effort）、生命周期（`short` 子终端或 `long` 无父终端），以及可选的带引号额外 CLI `args`。
+- **席位（Seats）**：`cowork/seats.tsv` 中定义的命名角色（`coordinator`、`coordinator-alt`、`advisor`、`worker-heavy`、`worker-light`、`worker-text`、`auditor`、`discussion`），将各角色映射到 agent CLI、模型、推理强度（effort）、生命周期（`short` 子终端或 `long` 无父终端），以及可选的带引号额外 CLI `args`。
 
 Git 规则：保留一条主干，验收通过的步骤由协调员提交，发布只走 Decisions 授权的路径；详见 [Git 工作流](guide/reference.zh.md#记录布局与-git-工作流)。
 

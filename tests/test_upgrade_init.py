@@ -72,6 +72,45 @@ class UpgradeInitTests(unittest.TestCase):
         self.assertTrue(all(call[0] == 'git' for call in self.calls()), self.calls())
         self.assertFalse(any('pull' in call for call in self.calls()), self.calls())
 
+    def test_upgrade_previews_and_removes_only_retired_skill_files(self):
+        self.cw('init', '--apply', script=self.script)
+        folders = [self.root / base / 'skills/cowork-research' for base in ('.agents', '.claude')]
+        for folder in folders:
+            folder.mkdir()
+            (folder / 'SKILL.md').write_text('legacy skill')
+        other = folders[1] / 'notes.md'
+        other.write_text('project notes')
+        self.cw('init', '--apply', script=self.script)
+        before = self.snapshot()
+        plan = self.cw('init', '--upgrade', script=self.script).stdout
+        self.assertEqual(before, self.snapshot())
+        for folder in folders:
+            self.assertIn(f'{folder.relative_to(self.root)}/SKILL.md: remove', plan)
+        self.assertIn('.agents/skills/cowork-research: rmdir', plan)
+        self.assertNotIn('.claude/skills/cowork-research: rmdir', plan)
+        self.cw('upgrade', '--kit', self.kit, '--apply', script=self.installed)
+        self.assertFalse(folders[0].exists())
+        self.assertEqual(list(folders[1].iterdir()), [other])
+        self.assertEqual(other.read_text(), 'project notes')
+        self.assertNotIn('cowork-research', self.cw('init', '--upgrade', script=self.script).stdout)
+
+    def test_upgrade_skips_symlinked_retired_folder_and_file(self):
+        self.cw('init', '--apply', script=self.script)
+        outside = self.work / 'outside'
+        outside.mkdir()
+        skill = outside / 'SKILL.md'
+        skill.write_text('keep')
+        folder = self.root / '.agents/skills/cowork-research'
+        folder.symlink_to(outside, target_is_directory=True)
+        link = self.root / '.claude/skills/cowork-research/SKILL.md'
+        link.parent.mkdir()
+        link.symlink_to(skill)
+        for flags in ((), ('--apply',)):
+            result = self.cw('init', '--upgrade', *flags, script=self.script)
+            self.assertNotIn('cowork-research', result.stdout)
+            self.assertTrue(link.is_symlink() and folder.is_symlink())
+            self.assertEqual(skill.read_text(), 'keep')
+
     def test_upgrade_preserves_project_address_table(self):
         self.cw('init', '--apply', script=self.script)
         address = b'* t8f Default coordinator\r\nalpha t2 Alpha coordinator\r\nbeta - -\r\n\r\n'

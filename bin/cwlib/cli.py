@@ -75,6 +75,7 @@ def parser():
     q.add_argument('--ack', action='store_true', help='Acknowledge reviewed reports when closing successfully')
     q = command('start', 'Launch a task, or print the exact launch commands')
     q.add_argument('taskfile')
+    q.add_argument('--resume', action='store_true', help='Reopen the conversation of an exited worker or discussion seat')
     q.add_argument('--print', action='store_true')
     q = command('check', 'Show one terminal, its last three State lines and Wrap-up preview')
     q.add_argument('taskfile')
@@ -99,10 +100,10 @@ def parser():
     q.add_argument('--compact', action='store_true', help='Show queues, flagged details, locks and monitors')
     q = command('report', 'Send a conclusion; path to the coordinator')
     q.add_argument('text')
-    q.add_argument('--to', help='Also report to a task terminal; copy the coordinator')
+    q.add_argument('--to', help='Report to a task and record a coordinator FYI unless urgent or delivery fails')
     q.add_argument('--fyi', action='store_true', help='Send nothing; the next plain report carries it')
     q.add_argument('--urgent', action='store_true', help='Send immediately for stop-now emergencies')
-    q.add_argument('--fyi-cc', action='store_true', help='With --to, record the coordinator copy as FYI')
+    q.add_argument('--fyi-cc', action='store_true', help=argparse.SUPPRESS)
     q = command('ack', 'Acknowledge unresolved reports after reading a task State (coordinator only)')
     q.add_argument('taskfile')
     q = command('handover', 'Inspect coordinator context, launch a successor, accept, or adopt its rows')
@@ -131,6 +132,7 @@ def cmd_new(root, args):
     records.task_name(args.task)
     if args.parent:
         records.task_name(args.parent)
+    launch.check_seat(args.seat)
     seat = seats.effective_seat(root, args.seat, args.agent)
     project = '-' if args.project == '_misc' else args.project
     mode = records.validate_project(root, project) if project != '-' else None

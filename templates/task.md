@@ -8,6 +8,7 @@ seat: {seat}
 agent: -
 args: -
 terminal: -
+session: -
 worktree: -
 status: draft
 approved: -

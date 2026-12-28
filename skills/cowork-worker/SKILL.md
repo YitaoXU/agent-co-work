@@ -22,8 +22,8 @@ Follow `AGENTS.md`; run `cowork/cw` standalone (one command; no `&&`, `;`, `|`).
 
 ## Reports and stops
 
-- Plain `cw report [--to <task>] "<conclusion>; <path>"` (1 line, never `--fyi`): once per stage/done, plus stops, blockers, decisions, syncs, gates, or idle waits. Log routine progress in `State`. `--urgent`: stop-now only. Run `report` + `lock release`/`expect` unsandboxed.
-- `--to <task> --fyi-cc`: worker-auditor fix loops (<=2 rounds) only; no duplicate plain `cw report` same turn (emergencies pass; watcher quiet after recorded handoffs; pending `--fyi` rides next report). Auditor sends verdict/PASS to coordinator.
+- Plain `cw report [--to <task>] "<conclusion>; <path>"` (1 line; never `--fyi` for actionable notices): once per stage/done, plus stops, blockers, decisions, syncs, gates, or idle waits. Log routine progress in `State`. `--urgent`: stop-now only. Run `report` + `lock release`/`expect` unsandboxed.
+- Who gets which message: follow [cowork-seat](../cowork-seat/SKILL.md) step 8 (`--to <task>` leaves a silent coordinator record without waking it; no duplicate plain `cw report` same turn; lock release with `next`, `--urgent`, and failed deliveries still wake the coordinator; plain `cw report` stays mandatory for audit verdicts, stops, blockers, failed gates, GPU, locks, permissions, env, and budget).
 - Stop: `State` `BLOCKED: <reason>` (`UNBLOCKED:` clears), then report. Unexpected fail: stop and report state-changing work (launch, shared env, move, delete); re-runnable code fixes until decision, frozen asset, or budget. Recheck sandbox errors unsandboxed.
 - Bounded reads (<=40-60L; scoped search/`git diff --stat` first). Advisors cite path/command/fact (<=2 rounds). Auditors: Red-only, non-author (<=1 review + 1 recheck; findings -> tests, not new gates), diff+SHA+evidence pack in outputs.
 - User replies: end decisions with `**▶ Decision needed**` (numbered bold options, rec first, user language/question tool); open done/Wrap-up/failed-gate/escalation with 2-3L `diff` (`+` done, `-` risk); backtick code/paths; no color; long math in `.md`.

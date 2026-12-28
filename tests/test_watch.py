@@ -769,7 +769,7 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
         await self.tick(12)
         self.assertEqual(len(self.verbs('send')), 2)
 
-    async def test_fyi_cc_peer_handoff_keeps_coordinator_silent_at_idle(self):
+    async def test_peer_handoff_keeps_coordinator_silent_at_idle(self):
         self.live['status'] = dict(state='done')
         self.snapshot()
         peer = self.new('peer', kind='step')
@@ -782,9 +782,9 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
                 text = f'handoff {state}; out'
                 self.clear_calls()
                 with watch.watch_lease(self.root / 'cowork/.watch.lock', 'busy') as guard:
-                    json.dump(dict(idle_inbox=True), guard)
+                    json.dump(dict(idle_inbox=True, peer_alerts=True), guard)
                     guard.flush()
-                    self.cw('report', '--to', 'peer', '--fyi-cc', text, env=worker)
+                    self.cw('report', '--to', 'peer', text, env=worker)
                 sends = [c[-3:-1] for c in self.calls() if c[0] == 'send']
                 if state == 'working':
                     self.assertFalse(sends)
@@ -810,6 +810,36 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual([c[-3:-1] for c in self.calls() if c[0] == 'send'],
                                  [['t1', f'[work] done; out (+2 FYI: [to peer] handoff {state} | trailing)']])
                 self.assertFalse(records.pending_fyi(self.path.read_text()))
+
+    async def test_audit_3_error_and_exit_notify_before_peer_queue_drains(self):
+        self.receipt('REPORT to peer (t7) (queued): waiting; out [detail: ""]', 'queued')
+        self.live.update(state='live', status=dict(state='error'))
+        self.snapshot()
+        await self.tick()
+        self.live.update(state='finished', status=None, reason='exited')
+        self.snapshot()
+        await self.tick()
+        self.assertEqual([c[1] for c in self.verbs('send')], ['t1', 't1'])
+        self.assertIn('error', self.verbs('send')[0][2])
+        self.assertIn('exited', self.verbs('send')[1][2])
+
+    async def test_unacknowledged_peer_delivery_allows_later_worker_alerts(self):
+        self.live['status'] = dict(state='done')
+        self.snapshot()
+        self.receipt('REPORT to peer (t7) (delivered): ready; out [detail: ""]', 'delivered')
+        self.receipt('REPORT (fyi): [to peer] ready; out', 'fyi')
+        self.turn()
+        await self.tick(12)
+        self.assertIn('idle', self.verbs('send')[0][2])
+        self.live.update(state='live', status=dict(state='error'))
+        self.snapshot()
+        await self.tick()
+        self.assertIn('error', self.verbs('send')[1][2])
+        self.live.update(state='finished', status=None, reason='exited')
+        self.snapshot()
+        await self.tick()
+        self.assertIn('exited', self.verbs('send')[2][2])
+        self.assertEqual(records.unresolved_reports(self.path.read_text(), unread=True), {('peer', 'ready; out')})
 
     async def test_idle_after_standalone_fyi_still_notifies(self):
         self.live['status'] = dict(state='done')

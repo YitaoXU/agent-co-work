@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 660" width="960" height="660" role="img" aria-labelledby="title desc">
   <title id="title">agent-co-work 席位协作与交接</title>
-  <desc id="desc">详细五泳道席位协作图：展示你、协调员、顾问、执行者（重型 / 轻量 / 文本，复用热执行者）与审计员在五个阶段（Direction、Plan、Brief、执行与审查、Wrap-up）中的分工，含五张用户决策卡片、你泳道下方随时同意高风险操作横带、右侧按需 discussion / 可选 research 独立席位、协调员标签区内的交接标记（约 50-60% 上下文；长空闲前先暂存），以及底部轻量单行绿/黄/红三档风险审查与每项目一位协调员示意。</desc>
+  <desc id="desc">详细五泳道席位协作图：展示你、协调员、顾问、执行者（重型 / 轻量 / 文本，复用热执行者）与审计员在五个阶段（Direction、Plan、Brief、执行与审查、Wrap-up）中的分工，含五张用户决策卡片、你泳道下方随时同意高风险操作横带、右侧按需 discussion 独立席位、协调员标签区内的交接标记（约 50-60% 上下文；长空闲前先暂存），以及底部轻量单行绿/黄/红三档风险审查与每项目一位协调员示意。</desc>
   <style>
     :root {
       --bg: #f6f7f9;
@@ -259,14 +259,13 @@
   <polygon points="292,227 296,231 292,235 288,231" class="dec-mark"/>
   <text x="498" y="235" class="band-txt">随时需你同意：删除、移动数据、破坏性 Git、未授权发布、关闭协调员终端</text>
 
-  <!-- Discussion / opt-in research dashed side box at right end of You lane -->
+  <!-- Discussion dashed side box at right end of You lane -->
   <rect x="830" y="133" width="112" height="113" rx="8" class="side-box"/>
-  <text x="886" y="152" class="step-title-acc">discussion /</text>
-  <text x="886" y="167" class="step-title-acc">可选 research</text>
-  <text x="886" y="186" class="step-sub">独立标签页</text>
-  <text x="886" y="201" class="step-sub">直接与你讨论</text>
-  <text x="886" y="218" class="step-sub">结束时将结论</text>
-  <text x="886" y="232" class="step-sub">交回协调员</text>
+  <text x="886" y="156" class="step-title-acc">discussion</text>
+  <text x="886" y="178" class="step-sub">负责方向或主题</text>
+  <text x="886" y="194" class="step-sub">与你规划并读结果</text>
+  <text x="886" y="210" class="step-sub">向协调员申请运行</text>
+  <text x="886" y="226" class="step-sub">并回报验收结论</text>
 
   <!-- === LANE 2: COORDINATOR === -->
   <rect x="164" y="284" width="96" height="64" rx="8" class="step-box"/>

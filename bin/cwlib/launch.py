@@ -1,16 +1,19 @@
 """Seat launch, readiness checks, and terminal closure."""
 
+from contextlib import ExitStack
 import datetime as dt
 import json
 import os
+import re
 import shlex
 import sys
 import time
+import uuid
 
 from . import approve, coords, core, herdr, monitor, records, seats, watch
 
 
-def launch_plan(root, path, values, seat, name, prompt, caller_info, handover=False):
+def launch_plan(root, path, values, seat, name, prompt, caller_info, handover=False, sid=None, resume=False):
     cwd = records.task_cwd(root, values)
     if not cwd.is_dir():
         raise core.CWError(f'Working directory does not exist: {cwd}')
@@ -33,10 +36,24 @@ def launch_plan(root, path, values, seat, name, prompt, caller_info, handover=Fa
     # --json is documented for run and gives a reliable terminal ID.
     args += ['--json', '--', 'env', f'COWORK_ROOT={root}', f'COWORK_TASK={path}', f'COWORK_SEAT={values["seat"]}']
     fmt = dict(seat, name=name, prompt=prompt)
-    args += [part.format(**fmt) for part in core.ADAPTERS[seat['agent']]]
+    agent = seat['agent']
+    cli = [part.format(**fmt) for part in core.ADAPTERS[agent]]
+    if sid and agent == 'claude':
+        cli[-1:-1] = ['--resume' if resume else '--session-id', sid]
+    elif resume and agent == 'codex':
+        cli[2:2] = ['resume', sid]
+    elif resume:
+        cli += ['--conversation', sid]
+    extra = []
     if seat['agent'] == seats.get_seat(root, values['seat'])['agent']:
-        args += records.extra_argv(seat.get('args', '-'))
-    args += records.extra_argv(values.get('args', '-'))
+        extra += records.extra_argv(seat.get('args', '-'))
+    extra += records.extra_argv(values.get('args', '-'))
+    if resume:
+        conflicts = {'claude': {'--resume', '-r', '--session-id', '--fork-session', '--continue', '-c'},
+                     'codex': {'--last'}, 'agy': {'--resume', '--conversation', '-r', '--continue', '-c'}}
+        if any(arg.partition('=')[0] in conflicts[agent] for arg in extra):
+            raise core.CWError('Extra CLI arguments conflict with --resume. Check seat and task args.')
+    args += cli + extra
     commands = [args]
     if seat['agent'] in ('codex', 'agy'):
         wait = ['hc', 'wait', name, '--timeout', str(core.WAIT_TIMEOUT), '--json']
@@ -180,55 +197,150 @@ def execute_launch(commands, root, agent, deadline=None, approved=None, accept_p
             print(f'{tid} exited before task delivery; relaunching once with the same name.', file=sys.stderr)
 
 
-def launch_task(commands, root, path, name, agent, deadline, **kwargs):
+def launch_task(commands, root, path, name, agent, deadline, session=None, resume_from=None, **kwargs):
     recorded = None
+    skipped = False
+    skip_note = 'startup: skipped codex update prompt'
     def record_delivery(tid):
         nonlocal recorded
-        core.write(root, path, records.edit_header(core.read(path), {'terminal': f'{name} ({tid})', 'status': 'running'}, path))
+        changes = {'terminal': f'{name} ({tid})', 'status': 'running'}
+        if session is not None:
+            changes['session'] = session
+        def bind(text):
+            if resume_from is not None:
+                if records.header(text, path)[0] != resume_from:
+                    raise core.CWError(f'Task changed during resume. Inspect {tid} before retrying.')
+                if skipped:
+                    text = records.state_append(text, skip_note)
+                previous = records.task_terminal(resume_from)
+                text = records.state_append(text, f'{monitor.timestamp(time.time())}: TERMINAL resume {previous} -> {tid} ({session})')
+            return records.edit_header(text, changes, path)
+        records.update_task(root, path, bind)
         recorded = tid
         space = next((arg.split('=', 1)[1] for arg in commands[0]
                       if arg.startswith('herdr.space=')), None)
         herdr.rename_herdr_tab(tid, name, expected_space=space)
     def record_update_skip():
-        core.write(root, path, records.state_append(core.read(path), 'startup: skipped codex update prompt'))
+        nonlocal skipped
+        if resume_from is None:
+            records.update_task(root, path, lambda text: records.state_append(text, skip_note))
+        else:
+            skipped = True
     try:
-        tid = execute_launch(commands, root, agent, deadline, on_delivered=record_delivery,
+        # Claude receives its prompt before readiness. A failed resume must leave the old binding intact.
+        tid = execute_launch(commands, root, agent, deadline, on_delivered=record_delivery if resume_from is None else None,
                              on_update_skipped=record_update_skip, **kwargs)
     except core.Blocked:
         if recorded is not None:
-            core.write(root, path, records.edit_header(core.read(path), {'terminal': f'{name} ({recorded})', 'status': 'blocked'}, path))
+            def mark_blocked(text):
+                values = records.header(text, path)[0]
+                if values['status'] != 'running' or records.task_terminal(values) != recorded:
+                    return text
+                return records.edit_header(text, {'status': 'blocked'}, path)
+            records.update_task(root, path, mark_blocked)
         raise
     if recorded != tid:
         record_delivery(tid)
     return tid
 
 
+def check_seat(name):
+    if name == 'research':
+        raise core.CWError('The research seat has retired. Use discussion instead.')
+
+
+def resume_id(values, agent, deadline):
+    tid = records.task_terminal(values)
+    if not re.fullmatch(core.TID_RE, tid):
+        raise core.CWError('Resume needs a recorded terminal ID.')
+    session = values.get('session', '-')
+    if session != '-' and not session.startswith(agent + ':'):
+        raise core.CWError(f'Recorded session {session} does not match the current {agent} seat.')
+    old = herdr.terminal_info(tid, deadline)
+    saved = session.partition(':')[2]
+    sid = None
+    if old:
+        if old['state'] != 'finished':
+            raise core.CWError(f'Cannot resume a live terminal: {tid}.')
+        try:
+            screen = herdr.hc('read', tid, '--lines', '0', raw=True, deadline=deadline)
+            sid = herdr.exit_session(agent, screen, saved)
+        except core.HCError as exc:
+            if exc.error.get('kind') != 'not_found':
+                raise
+    if sid and saved and sid != saved:
+        print(f'Using exit footer ID {sid} instead of recorded ID {saved}.', file=sys.stderr)
+    if not (sid or saved):
+        raise core.CWError(f'No {agent} session ID in the exit footer or task header for {tid}.')
+    return sid or saved
+
+
+def check_resume(root, path, values, live, session, deadline):
+    if any(t.get('address') == records.task_terminal(values) for t in live):
+        raise core.CWError('Recorded terminal still appears in the live terminal list.')
+    if records.load_task(root, path)[2] != values:
+        raise core.CWError('Task changed during resume; inspect the record.')
+    for other in records.task_paths(root):
+        if other == path:
+            continue
+        header = records.load_task(root, other)[2]
+        if header['status'] == 'closed' or header.get('session') != session:
+            continue
+        tid = records.task_terminal(header)
+        if not re.fullmatch(core.TID_RE, tid) or (herdr.terminal_info(tid, deadline) or {}).get('state') == 'live':
+            raise core.CWError(f'Session {session} already belongs to an open record: {other}.')
+    herdr.check_live_session(live, session.partition(':')[2], deadline)
+
+
 def start(root, args):
     coords.guard_coordinator_identity(root)
     deadline = time.monotonic() + core.STARTUP_TIMEOUT
-    p, text, values = records.load_task(root, args.taskfile)
+    p, _, values = records.load_task(root, args.taskfile)
     records.task_name(values['task'])
+    check_seat(values['seat'])
+    resume = getattr(args, 'resume', False)
+    if resume and values['seat'] in core.COORDINATOR_SEATS:
+        raise core.CWError('For a coordinator, resume manually and run cowork/cw rebind.')
+    if resume and values['status'] in ('draft', 'wrap-up', 'closed'):
+        raise core.CWError(f"Cannot resume a {values['status']} record.")
     records.start_gate(root, p, values)
     seat = seats.effective_seat(root, values['seat'], values.get('agent', '-'))
+    agent = seat['agent']
     caller = os.environ.get('HC_TERMINAL_ID')
-    live = herdr.terminals(herdr.hc('ls', '--json', deadline=deadline)) if caller else []
-    info = herdr.terminal(herdr.hc('get', caller, '--json', deadline=deadline)) if caller else {}
-    name = coords.choose_name(root, values['task'], live)
+    preview = args.print or not caller
     cwd = records.task_cwd(root, values)
-    template = 'start-prompt.txt'
-    if values['seat'] in core.CHAT_SEATS:
-        template = 'discuss-prompt.txt' if values['seat'] == 'discussion' else 'research-prompt.txt'
-    prompt = core.render(template, seat=values['seat'], task=values['task'], name=name, taskfile=p,
-                    worktree=cwd,
-                    outputs=records.default_outputs(root, p, values)).strip()
-    commands = launch_plan(root, p, values, seat, name, prompt, info)
-    if args.print or not caller:
-        for cmd in commands:
-            print(shlex.join(cmd))
-        return
-    with watch.watch_lease(watch.startup_marker(root, name), 'Task launch already in progress.'):
-        tid = launch_task(commands, root, p, name, seat['agent'], deadline, retry_early_exit=True, prompt=prompt,
-                          allowed_folder=cwd)
+    sid = resume_id(values, agent, deadline) if resume else None
+    if not resume and agent == 'claude':
+        sid = str(uuid.uuid4())
+    session = f'{agent}:{sid}' if sid else '-'
+    with ExitStack() as stack:
+        if resume and not preview:
+            stack.enter_context(monitor.task_lock(root, p))
+            stack.enter_context(watch.watch_lease(watch.startup_marker(root, session), 'Session resume already in progress.'))
+        entries = herdr.terminals(herdr.hc('ls', '--json', deadline=deadline)) if caller or resume else []
+        live = [t for t in map(herdr.terminal, entries) if t.get('state') != 'finished']
+        info = herdr.terminal(herdr.hc('get', caller, '--json', deadline=deadline)) if caller else {}
+        old = re.fullmatch(r'([a-z0-9_-]{1,32}) \([^)]+\)', values.get('terminal', '-')) if resume else None
+        name = old[1] if old and all(t.get('name') != old[1] for t in live) else coords.choose_name(root, values['task'], live)
+        if resume:
+            check_resume(root, p, values, live, session, deadline)
+            prompt = f'Your terminal was replaced; same task {p}. Check State and undelivered reports, then wait.'
+        else:
+            previous = records.task_terminal(values)
+            if (caller and previous != '-' and values['status'] in ('running', 'blocked')
+                    and values.get('session', '-') != '-' and all(t.get('address') != previous for t in live)):
+                print(f'{previous} exited. Use cw start --resume {shlex.quote(str(p))} to recover its session. Starting fresh.', file=sys.stderr)
+            template = 'discuss-prompt.txt' if values['seat'] == 'discussion' else 'start-prompt.txt'
+            prompt = core.render(template, seat=values['seat'], task=values['task'], name=name, taskfile=p,
+                                 worktree=cwd, outputs=records.default_outputs(root, p, values)).strip()
+        commands = launch_plan(root, p, values, seat, name, prompt, info, sid=sid, resume=resume)
+        if preview:
+            for cmd in commands:
+                print(shlex.join(cmd))
+            return
+        stack.enter_context(watch.watch_lease(watch.startup_marker(root, name), 'Task launch already in progress.'))
+        tid = launch_task(commands, root, p, name, agent, deadline, retry_early_exit=not resume, prompt=prompt,
+                          allowed_folder=cwd, session=session, resume_from=values if resume else None)
     print(f'{name} ({tid})')
     if os.environ.get('COWORK_NO_WATCH') != '1':
         try:

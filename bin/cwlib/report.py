@@ -136,11 +136,16 @@ def resolve_destination(root, item):
     # Validate the published target, even if a newer record now has the same name.
     if records.resolve_task(root, item['sender_task'], item['dest_label'], [target]) != target:
         raise ValueError('peer destination mismatch')
+    return open_terminal(root, target) or '-'
+
+
+def open_terminal(root, target):
+    """Resolve the pinned record, never another task with the same name."""
     try:
         values = records.load_task(root, target)[2]
     except FileNotFoundError:
         return '-'
-    return '-' if values['status'] == 'closed' else records.task_terminal(values)
+    return None if values['status'] == 'closed' else records.task_terminal(values)
 
 
 def receipt(text, outcome, destination=None, detail='', marker=''):
@@ -150,7 +155,7 @@ def receipt(text, outcome, destination=None, detail='', marker=''):
     return f'REPORT to {destination} ({outcome}): {text}{marker} [detail: {detail}]'
 
 
-def enqueue(root, sender, text, message, destination, peer, include_fyi, fyi_cc=False):
+def enqueue(root, sender, text, message, destination, peer, include_fyi, silent_copy=False):
     def capable():
         held, owner = monitor.watch_lock_info(root / 'cowork/.watch.lock')
         return held and owner.get('idle_inbox') is True
@@ -170,7 +175,7 @@ def enqueue(root, sender, text, message, destination, peer, include_fyi, fyi_cc=
         if peer:
             label, target = peer
             item.update(dest_kind='task', dest_task=str(target.relative_to(root)), dest_label=label)
-            if fyi_cc:
+            if silent_copy:
                 item['fallback_project'] = records.resolved_project(root, path, values)
         else:
             item.update(dest_kind='coordinator', dest_project=records.resolved_project(root, path, values))
@@ -194,7 +199,7 @@ def publish(root, sender, original, item, destination, *, prior=None):
 
 
 class PeerUnavailable(Exception):
-    """Confirmed peer death before delivery. Ordinary transport errors stay quiet."""
+    """Confirmed peer death before delivery. The coordinator gets the report instead."""
 
 
 def fallback_message(message, target, reason):
@@ -219,13 +224,18 @@ def send_report(address, message, deadline=None, **options):
 
 
 def retry_report(address, message, payload, deadline, prior_send=False, *,
-                 urgent=False, queue=None, initial=None, single=False, fyi_cc=False):
+                 urgent=False, queue=None, initial=None, single=False, current_peer=None, receipts=None):
     """Return (True, detail) on delivery, (None, detail) on queueing or (False, reason)."""
     if not os.environ.get('HC_TERMINAL_ID') or address == '-':
         return False, 'Herdr unavailable' if not os.environ.get('HC_TERMINAL_ID') else 'no coordinator address'
 
     def probe():
         return herdr.terminal(herdr.hc('get', address, '--json', deadline=min(busy_until or deadline, time.monotonic() + 60)))
+
+    def unavailable(reason):
+        if inspect:
+            return False, f'{detail}; delivery unconfirmed; inspect hc read {address} --lines 100.'
+        raise PeerUnavailable(reason)
 
     detail = 'Report deadline expired; delivery unconfirmed.'
     attempts = 1 if single else 3
@@ -249,6 +259,8 @@ def retry_report(address, message, payload, deadline, prior_send=False, *,
                 initial = None
             # Check the first post-timeout turn even when done requires another probe.
             for check in range(2):
+                if (current_peer or inspect) and info.get('state') in ('finished', 'not_found'):
+                    return unavailable(f'terminal {address} is not live')
                 post_turn = info.get('turn')
                 if inspect and isinstance(pre_turn, int) and isinstance(post_turn, int) and post_turn > pre_turn:
                     return False, f'{detail}; delivery unconfirmed; inspect hc read {address} --lines 100.'
@@ -256,9 +268,9 @@ def retry_report(address, message, payload, deadline, prior_send=False, *,
                     break
                 info = probe()
             if info.get('state') != 'live':
-                if fyi_cc and info.get('state') in ('finished', 'not_found'):
-                    raise PeerUnavailable(f'terminal {address} is not live')
                 return False, f'terminal {address} is not live'
+            if current_peer and current_peer() != address:
+                return unavailable(f'peer closed or moved from {address}')
             state = agent_state(info)
             if urgent or state not in ('working', 'blocked'):
                 pre_turn = info.get('turn')
@@ -267,8 +279,8 @@ def retry_report(address, message, payload, deadline, prior_send=False, *,
                          deadline=min(deadline, time.monotonic() + (60 if single else 180)))
                 return True, ''
         except core.CWError as exc:
-            if fyi_cc and isinstance(exc, core.HCError) and exc.error.get('kind') in ('finished', 'not_found'):
-                raise PeerUnavailable(f'terminal {address} is not live') from exc
+            if (current_peer or inspect) and isinstance(exc, core.HCError) and exc.error.get('kind') in ('finished', 'not_found'):
+                return unavailable(f'terminal {address} is not live')
             if spawn_denied(exc):
                 if single:
                     return False, str(exc)
@@ -278,6 +290,8 @@ def retry_report(address, message, payload, deadline, prior_send=False, *,
                     return False, f'{exc}; relay only the coordinator copy unsandboxed.'
                 raise core.CWError(f'{exc}; rerun cowork/cw report unsandboxed') from exc
             if not (sending and busy_error(exc)):
+                if sending and receipts and not isinstance(exc.__cause__, OSError):
+                    receipts.uncertain.add(address)
                 if sending or not inspect:
                     detail = str(exc)
                     if sending and isinstance(exc, core.HCTimeout):
@@ -289,8 +303,8 @@ def retry_report(address, message, payload, deadline, prior_send=False, *,
             if urgent:
                 return False, str(exc)
         # Busy probe or an explicit rejection before any input was typed.
-        if not inspect and queue and queue():
-            return None, ''
+        if not inspect and queue and (result := queue()) is not None:
+            return result
         now = time.monotonic()
         if busy_until is None:
             busy_until = min(deadline, now + 180)
@@ -302,59 +316,118 @@ def retry_report(address, message, payload, deadline, prior_send=False, *,
     return False, (f'Target {address} remained busy; delivery unconfirmed.' if busy_until else detail)
 
 
+class ReportReceipts:
+    """Keep write failures separate from transport outcomes until all routes have run."""
+
+    def __init__(self, root, sender):
+        self.root, self.sender = root, sender
+        self.denied = None
+        self.confirmed = []
+        self.uncertain = set()
+
+    def store(self, line, outcome):
+        try:
+            records.update_task(self.root, self.sender, lambda current: records.receipt_append(current, line, outcome))
+        except PermissionError as exc:
+            self.denied = exc
+
+    def check(self):
+        if self.denied is None:
+            return
+        status = []
+        if self.confirmed:
+            status.append('Report to ' + ' and '.join(self.confirmed) + '. Do not resend')
+        for address in sorted(self.uncertain):
+            status.append(f'Report to {address} delivery unconfirmed, inspect hc read {address} --lines 100')
+        summary = '. '.join(status) or 'Report not sent'
+        raise core.CWError(f'{summary}. Receipt write denied: {self.denied}') from self.denied
+
+
 def deliver(root, sender, address, text, message, *, destination=None, peer=None, include_fyi=False,
-            deadline=None, urgent=False, prior_send=False, initial=None, fyi_cc=False):
+            deadline=None, urgent=False, prior_send=False, initial=None, silent_copy=False, receipts=None,
+            queue_first=False):
     """Only the watcher may complete a queued receipt. Keep its base message free of FYI snapshots."""
     def queue():
-        return enqueue(root, sender, text, message, destination, peer, include_fyi, fyi_cc)
+        """Return a transport result if a watcher took responsibility or publication failed."""
+        try:
+            if enqueue(root, sender, text, message, destination, peer, include_fyi, silent_copy):
+                return None, ''
+        except PermissionError as exc:
+            if not receipts:
+                raise
+            return False, exc
 
     suffix, marker = '', ''
     if include_fyi:
         fyi = records.pending_fyi(records.load_task(root, sender)[1])
         if fyi:
             suffix, marker = records.fyi_carry(fyi)
-    options = dict(queue=queue, initial=initial, urgent=urgent, fyi_cc=fyi_cc)
-    if deadline is None:
+    options = dict(queue=queue, initial=initial, urgent=urgent, receipts=receipts)
+    if peer:
+        options['current_peer'] = lambda: open_terminal(root, peer[1])
+    if queue_first and (result := queue()) is not None:
+        ok, detail = result
+    elif deadline is None:
         ok, detail = send_report(address, message + suffix, **options)
     else:
         ok, detail = retry_report(address, message + suffix, text, deadline, prior_send, **options)
+    if isinstance(detail, PermissionError):
+        # A failed publication must not supersede a pending receipt for this key.
+        receipts.denied = detail
+        key = (peer[0] if peer else 'coordinator', text)
+        prior = f'{destination or address} queued'
+        if prior not in receipts.confirmed and key in records.queued_reports(records.load_task(root, sender)[1]):
+            receipts.confirmed.append(f'{key[0]} still queued from an earlier report')
+        return 'unpublished', 'Queue write denied'
     outcome = 'queued' if ok is None else 'delivered' if ok else 'undelivered'
-    if deadline is not None and outcome != 'queued':
-        line = receipt(text, outcome, destination, detail, marker if ok else '')
-        records.update_task(root, sender, lambda current: records.receipt_append(current, line, outcome))
-    if ok is False and destination is None:
+    if receipts:
+        if ok is not False:
+            receipts.uncertain.discard(address)
+            receipts.confirmed.append(f'{destination or address} {outcome}')
+        if ok is not None:
+            receipts.store(receipt(text, outcome, destination, detail, marker if ok else ''), outcome)
+    if ok is False and destination is None and not (receipts and receipts.denied):
         print(f'Relay to coordinator: {message}{suffix}')
     return outcome, detail
 
 
-def record_fyi(root, sender, text):
-    records.update_task(root, sender, lambda current: records.receipt_append(current, f'REPORT (fyi): {text}', 'fyi'))
-
-
 def report(root, args):
     deadline = time.monotonic() + 600
-    p, _, values = records.load_task(root, coords.own_task(root, allow_chat=True))
+    # One release only: retire this flag and the old watcher's waking copy together.
+    if args.fyi_cc:
+        if not args.to or args.fyi:
+            raise core.CWError('--fyi-cc requires --to <task> and cannot be combined with --fyi.')
+        print('Note: --fyi-cc is deprecated. --to now records FYI by default.', file=sys.stderr)
+    if args.to:
+        held, owner = monitor.watch_lock_info(root / 'cowork/.watch.lock')
+        silent_copy = not held or owner.get('peer_alerts') is True
+    try:
+        p, _, values = records.load_task(root, coords.own_task(root, allow_chat=True))
+    except PermissionError as exc:
+        raise core.CWError(f'Report not sent. Task access denied before delivery: {exc}') from exc
     if args.text.splitlines() != [args.text] or ';' not in args.text:
         raise core.CWError('Report must be one line: <conclusion>; <path>')
     if re.search(r' \[fyi<=\d+\]$', args.text):
         raise core.CWError('Report text must not end in a [fyi<=N] carry marker.')
-    if args.fyi and (args.urgent or args.fyi_cc):
-        raise core.CWError('--fyi cannot be combined with --urgent or --fyi-cc.')
-    if args.fyi_cc and not args.to:
-        raise core.CWError('--fyi-cc requires --to <task>.')
     if args.fyi:
+        if args.urgent:
+            raise core.CWError('--fyi cannot be combined with --urgent.')
         if args.to:
             raise core.CWError('--fyi reports go to the coordinator only; drop --to.')
-        record_fyi(root, p, args.text)
+        receipts = ReportReceipts(root, p)
+        receipts.store(f'REPORT (fyi): {args.text}', 'fyi')
+        receipts.check()
         print('FYI recorded; the next plain report carries it.')
         return 0
     message = f'[{values["task"]}] {args.text}'
     address = coords.coordinator_address(root, p)
     if args.to:
         return report_to(root, p, args.to, args.text, message, address, deadline=deadline,
-                         urgent=args.urgent, fyi_cc=args.fyi_cc)
+                         urgent=args.urgent, silent_copy=silent_copy)
+    receipts = ReportReceipts(root, p)
     outcome, detail = deliver(root, p, address[0], args.text, message,
-                              include_fyi=True, deadline=deadline, urgent=args.urgent)
+                              include_fyi=True, deadline=deadline, urgent=args.urgent, receipts=receipts)
+    receipts.check()
     if outcome == 'undelivered':
         print(detail, file=sys.stderr)
         return 1
@@ -367,7 +440,9 @@ def target_terminal(root, sender, target, deadline=None):
     path = records.resolve_task(root, sender, target)
     if not path:
         return None, None, 'task record not found'
-    tid = records.task_terminal(records.load_task(root, path)[2])
+    tid = open_terminal(root, path)
+    if tid is None:
+        return path, None, 'peer closed'
     if tid == '-':
         return path, None, 'no terminal assigned'
     if not os.environ.get('HC_TERMINAL_ID'):
@@ -385,20 +460,25 @@ def target_terminal(root, sender, target, deadline=None):
 
 
 def report_to(root, sender, target, text, message, address, recorder=None, deadline=None,
-              urgent=False, fyi_cc=False):
+              urgent=False, silent_copy=True):
+    receipts = ReportReceipts(root, sender) if recorder is None else None
+    silent_copy = silent_copy and not urgent
     path, live, reason = target_terminal(root, sender, target, deadline)
     outcomes = []
     failed = False
 
-    def record(destination, outcome, detail='', *, append=False):
+    def record(destination, outcome, detail='', *, save=False):
         nonlocal failed
+        if outcome == 'unpublished':
+            failed = True
+            return
         failed |= outcome == 'undelivered'
         if recorder:
             recorder(destination, outcome, detail)
             return
         line = receipt(text, outcome, destination, detail)
-        if append:
-            records.update_task(root, sender, lambda current: records.receipt_append(current, line, outcome))
+        if save:
+            receipts.store(line, outcome)
         outcomes.append(line)
 
     if live:
@@ -407,48 +487,60 @@ def report_to(root, sender, target, text, message, address, recorder=None, deadl
         try:
             outcome, detail = deliver(root, sender, tid, text, message, destination=destination,
                                       peer=(target, path), deadline=deadline, urgent=urgent, initial=info,
-                                      fyi_cc=fyi_cc)
+                                      silent_copy=silent_copy, receipts=receipts)
         except PeerUnavailable as exc:
             live, reason = None, str(exc)
+            # Losing a live peer still fails its leg of a two-destination report.
+            failed = not silent_copy
         else:
             record(destination, outcome, detail)
     # A handover may have completed during peer I/O. Lock notifications keep their caller's route.
     coordinator = address[0] if recorder is not None else coords.coordinator_address(root, sender)[0]
     skip_copy = recorder is None and is_self_copy(records.load_task(root, sender)[2],
                                                   os.environ.get('HC_TERMINAL_ID'), coordinator)
-    if live and fyi_cc:
+    # A task alias on the coordinator terminal also resolves its coordinator receipt.
+    if live and silent_copy and not failed and (tid != coordinator or target == 'coordinator'):
         if skip_copy:
             notice = 'FYI skipped (sender is current coordinator).'
         elif tid == coordinator:
             notice = 'FYI skipped (target is the coordinator).'
         else:
-            record_fyi(root, sender, f'[to {target}] {text}')
+            receipts.store(f'REPORT (fyi): [to {target}] {text}', 'fyi')
             notice = 'FYI recorded for coordinator.'
+        receipts.check()
         print(' | '.join([*outcomes, notice]))
-        return int(failed)
-    if not live and not fyi_cc:
-        reason = ' '.join(reason.split()) + '; coordinator only.'
-        message += f' [Target {target} skipped: {reason}]'
+        return 0
     copy = f'coordinator ({coordinator})'
+    shared = live and tid == coordinator and (outcome != 'queued' or silent_copy)
     if skip_copy:
         outcome, detail = 'skipped', 'sender is current coordinator'
         failed |= not live
-    elif live and tid == coordinator:
+    elif shared:
         if outcome == 'queued':
             outcome, detail = 'skipped', 'same terminal as target; queued once'
-        else:
+        elif outcome == 'delivered':
             detail = 'same terminal as target; sent once' + (f'; {detail}' if detail else '')
     else:
-        wire = fallback_message(message, target, reason) if fyi_cc else message
+        wire = message
+        if not live:
+            wire = fallback_message(message, target, reason)
+        elif failed:
+            wire += f' [Target {target} delivery unconfirmed: {" ".join(detail.split())}]'
+        # Keep both logical routes when a waking copy shares a busy terminal.
+        # The watcher coalesces them only if still colocated at dispatch.
         outcome, detail = deliver(root, sender, coordinator, text, wire, destination=copy,
-                                  deadline=deadline, urgent=urgent, prior_send=bool(live))
-        if fyi_cc:
+                                  deadline=deadline, urgent=urgent, prior_send=bool(live), receipts=receipts,
+                                  queue_first=live and tid == coordinator)
+        if not live:
             reason += {'delivered': '; coordinator woken', 'queued': '; coordinator delivery queued',
+                       'unpublished': '; coordinator queue write denied',
                        'undelivered': '; coordinator delivery failed'}[outcome]
     # Defer the skipped receipt until a local spawn denial can no longer abort the whole report.
     if not live:
-        record(target, 'skipped', reason, append=True)
-    record(copy, outcome, detail, append=skip_copy or bool(live and tid == coordinator))
+        record(target, 'skipped', reason, save=True)
+    record(copy, outcome, detail, save=skip_copy or shared)
+    if receipts:
+        receipts.check()
     if outcome == 'undelivered':
         outcomes.append(f'Relay to coordinator: {message}')
     if outcomes:

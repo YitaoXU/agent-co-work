@@ -396,7 +396,7 @@ class RuleTests(unittest.TestCase):
                          mock.patch.object(subprocess, 'run', side_effect=transport), \
                          contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as error:
                         self.assertEqual(report.report(self.root, args), 1 if scenario == 'three-failures' else 0)
-                    destinations = ('t7', 't1') if direct else ('t1',)
+                    destinations = (('t7', 't1') if scenario == 'three-failures' else ('t7',)) if direct else ('t1',)
                     attempts = {'timeout-success': 2, 'visible': 1, 'three-failures': 3}[scenario]
                     self.assertEqual(sends, {dest: attempts for dest in destinations})
                     for dest in destinations:
@@ -414,7 +414,9 @@ class RuleTests(unittest.TestCase):
                     else:
                         self.assertEqual(state.count('(undelivered)'), 1)
                         self.assertIn('(delivered)', records.section(sender.read_text(), 'Receipts'))
-                        self.assertEqual(records.unresolved_reports(sender.read_text()), set())
+                        # A silent peer delivery cannot resolve an older coordinator failure.
+                        self.assertEqual(records.unresolved_reports(sender.read_text()),
+                                         {('coordinator', payload)} if direct else set())
                     self.assertIn('waiting for target (draft or busy), attempt 1/3', error.getvalue())
 
     def test_direct_report_shares_ten_minute_budget_across_destinations(self):
@@ -493,8 +495,8 @@ class RuleTests(unittest.TestCase):
         self.install(live=True)
         sender, peer = self.record('sender'), self.record('peer')
         self.cw('set', peer, 'terminal=peer (t7)')
-        calls, out, err = self.denied_report(sender, '--to', 'peer', fail_at=('send', 't1'))
-        self.assertEqual(calls, [('get', 't7'), ('get', 't7'), ('send', 't7'), ('get', 't1'), ('get', 't1'), ('send', 't1')])
+        calls, out, err = self.denied_report(sender, '--to', 'peer', '--urgent', fail_at=('send', 't1'))
+        self.assertEqual(calls, [('get', 't7'), ('send', 't7'), ('get', 't1'), ('send', 't1')])
         self.assertIn('REPORT to peer (t7) (delivered)', sender.read_text())
         self.assertIn('REPORT to coordinator (t1) (undelivered)', sender.read_text())
         self.assertEqual(records.unresolved_reports(sender.read_text()), {('coordinator', 'tested; evidence')})

@@ -24,7 +24,7 @@ Each agent runs as a named seat in a persistent Herdr tab, keeps state in plain 
 **What you get:**
 - **Approval & risk gates:** `cw start` gates tasks and parented non-advisor steps on user-approved Briefs (standalone steps and seats are outside it); 3-tier Green/Yellow/Red review scales from worker self-checks and coordinator diff review to fresh-session auditors and GPU early gates.
 - **Evidence-first summaries:** workers report with 1-line conclusion + file path; the coordinator reads the evidence before sending short conclusion-first Wrap-ups.
-- **Long-running continuity:** single-coordinator default per project (opt-in research seat for large ops-heavy projects), warm worker reuse, summary-backed handovers, `cw lock` queues, away mode, and consolidation.
+- **Long-running continuity:** single-coordinator default per project, topic-owning discussion seats, warm worker reuse, session resume, summary-backed handovers, `cw lock` queues, away mode, and consolidation.
 
 <p align="center"><img src="guide/workflow.en.svg" alt="Workflow diagram of agent-co-work: five stages (Direction, Plan, Brief, Run, Wrap-up) showing your decisions on top, agents' steps below, the next-task loop from Wrap-up to Brief, and the any-time consent band" width="100%"></p>
 
@@ -74,7 +74,7 @@ What to do first:
 
 - **Set up a new project:** The coordinator asks in order: seats (keep the defaults from your installed CLIs, or adjust each as `agent model effort [life]`); install plan (confirm the seat table, file plan and kit SHA before apply, then check the installed SHA); optional server guide (`docs/server.md`); advisor reviews of Plans and Briefs (`always` / `ask` / `auto` / `off`: every approval, ask each time, by criteria, or on request only); Direction and Plan, then each Brief.
 - **Upgrade an existing project:** Tell the project's coordinator to **upgrade**, review the upgrade plan and kit SHA it shows, confirm before it applies, and check that the installed SHA matches the confirmed plan.
-- **Ask for a discussion or research seat:** Ask the coordinator to open one (name an agent if you prefer), switch to the Herdr tab it gives you, and talk directly there. A discussion seat edits project files only when you ask; tell it when you end so it reports back (see [Modes](#modes) for research).
+- **Ask for a discussion seat:** Ask the coordinator to open one (name an agent if you prefer), switch to the Herdr tab it gives you, and talk directly there. A discussion seat can own a direction or topic with you, plan, read worker results named for it, and send approved runs or result conclusions back to the coordinator; it edits project files only when you ask, and reports final conclusions when you end the discussion.
 - **Approve Briefs and decisions:** Approve each task's Brief before launch, decide escalated hard questions, and review the short conclusion-first Wrap-ups. Anything you must decide ends a message under a bold **▶ Decision needed** block; finished tasks with nothing left for you close automatically and are reported as closed.
 - **Work while you are away:** Approve a queued plan once and review a structured summary on return - see [Modes](#modes).
 
@@ -85,7 +85,6 @@ Say any of these in plain language to the coordinator (you never run `cw` yourse
 - **What needs you now:** `What needs me right now, and what is currently running?`
 - **New project:** `Start a new project <name> with goal <goal>, and draft its Direction and Plan.`
 - **Discussion seat:** `Open a discussion seat on <topic> (optional: using <agent>) and tell me the tab name.`
-- **Research mode:** `Start research mode for <project>: create and start the research seat, give me its tab name, and stay in the background.`
 - **Away mode:** `I will be away for <time>. Prepare an away queue with full Briefs and all questions I need to answer before I leave.`
 - **Coordinator handover:** `Hand over the coordinator now (same seat, or switch to the alternate coordinator) and have the successor summarize current state.`
 - **Cold takeover (in a new coordinator tab):** `Take over as coordinator from old tab <name> without waking it; summarize status and open decisions; do not close the old tab without my confirmation.`
@@ -106,8 +105,7 @@ Any seat can run any supported CLI (`claude`, `codex`, or `agy`); single-CLI set
 | `worker-light` | Specified (incl. frozen design), mechanical or batch work | `claude claude-sonnet-5-5 high long` | `codex gpt-6.3-astra high long` | `codex gpt-6.3-astra high long` |
 | `worker-text` | Docs, translation and other non-coding text | `claude claude-sonnet-5-5 high long` | `agy gemini-4-neon-high high long` | `agy gemini-4-neon-high high long` |
 | `auditor` | Fresh-session Red-tier checks only | `claude claude-sonnet-5-5 high long` | `codex gpt-6.3-astra high long` | `codex gpt-6.3-astra high long` |
-| `discussion` | Talks with you in its own tab | `claude claude-sonnet-5-5 high long` | `agy gemini-4-neon-high high long` | `agy gemini-4-neon-high high long` |
-| `research` | Opt-in (large ops-heavy projects): science & plan docs | `claude claude-opus-5-6 high long` | `agy gemini-4-carbon-high high long` | `claude claude-opus-5-6 high long` |
+| `discussion` | Owns a topic or direction with you in its own tab; plans and reads worker results | `claude claude-sonnet-5-5 high long` | `agy gemini-4-neon-high high long` | `agy gemini-4-neon-high high long` |
 
 <p align="center"><img src="guide/seats.en.svg" alt="Detailed seat diagram of agent-co-work: You, Coordinator (with handover), Advisor, Workers (heavy, light, text), Auditor, and the on-demand discussion side seat" width="100%"></p>
 
@@ -115,11 +113,10 @@ Any seat can run any supported CLI (`claude`, `codex`, or `agy`); single-CLI set
 
 ## Modes
 
-Three ways to work; switch by telling the coordinator.
+Two ways to work; switch by telling the coordinator.
 
-- **Normal:** talk to the coordinator, which plans, dispatches and reports (the workflow above).
-- **Research (opt-in):** only for large, multi-week, ops-heavy research projects (ordinary projects use the single-coordinator default). Ask the coordinator to start research mode: it opens the research tab and stays in the background while you talk science there. The research seat owns `ideas` and plan docs, reads evidence directly, notifies the coordinator via 1-line `cw report` on new Decisions, `ready-for-brief`, or final readout, and acts as single entry for approvals and relays; both seats hand over independently. The coordinator switches to a lighter profile from its next handover (Neon, Codex, or Sonnet, from installed CLIs) and restores it when the mode ends. See [skill cowork-research](skills/cowork-research/SKILL.md).
-- **Away:** run an approved task queue while you are away ([skill cowork-away](skills/cowork-away/SKILL.md)). Start it from either mode; in Research mode the research seat passes your request and your quoted **go** to the coordinator.
+- **Normal:** talk to the coordinator, which plans, dispatches and reports (the workflow above). You can also open `discussion` seat tabs for specific topics or directions; each discussion seat plans with you, reads worker results named for it, and sends approved runs and result decisions to the coordinator (the coordinator starts every worker).
+- **Away:** run an approved task queue while you are away ([skill cowork-away](skills/cowork-away/SKILL.md)). Start it directly with the coordinator or through a discussion seat (which passes your request and your quoted **go** to the coordinator).
   - **Before:** Give a rough time window and answer every question up front. The coordinator prepares the queue with full Briefs, pre-answers, actions authorized by name, and hard limits (including max seats & worktrees); your single **go** approves the plan and every Brief in it.
   - **During:** The normal task loop runs (dispatch, review, audits, Wrap-ups), with your approvals coming from the approved plan, not live prompts. No questions to you: pre-answers are applied and logged; an unforeseen hard question or unauthorized risky action parks only that task while independent tasks continue. Scheduled checks keep running; at the expected return time the current step finishes and nothing new starts.
   - **Return:** One structured summary (**Done**, **Decided for you**, **Current phase**, **Still pending**) plus any remaining decisions.
@@ -164,7 +161,7 @@ See [consolidation](skills/cowork-consolidate/SKILL.md) for each class's lifecyc
 ### Concepts
 
 - **Project**: a long effort in `cowork/projects/<name>/README.md` (Direction, Plan, Resources, Decisions), owned by the coordinator; standalone tasks need none. **Task** (`kind: task`): a unit ending in a user decision, approved by you before launch; approved tasks can run in parallel. **Step** (`kind: step`): work inside a task (review, implementation, audit, fix); coordinator sessions are `kind: seat`. Full definitions: [skill cowork](skills/cowork/SKILL.md).
-- **Seats**: named roles in `cowork/seats.tsv` (`coordinator`, `coordinator-alt`, `advisor`, `worker-heavy`, `worker-light`, `worker-text`, `auditor`, `discussion`, `research`) mapping each role to an agent CLI, model, effort, lifetime (`short` child terminal vs `long` parentless terminal), and optional quoted extra CLI `args`.
+- **Seats**: named roles in `cowork/seats.tsv` (`coordinator`, `coordinator-alt`, `advisor`, `worker-heavy`, `worker-light`, `worker-text`, `auditor`, `discussion`) mapping each role to an agent CLI, model, effort, lifetime (`short` child terminal vs `long` parentless terminal), and optional quoted extra CLI `args`.
 
 Git rules: one trunk, accepted steps committed by the coordinator, publishing only by the path authorized in Decisions; see [Git workflow](guide/reference.md#records-layout-and-git-workflow).
 

@@ -74,6 +74,9 @@ def agent_override(value):
     return result
 
 
+SESSION_ID = re.compile(r'[A-Za-z0-9_][A-Za-z0-9_.-]*')
+
+
 def validate_task_header(values, path=None):
     try:
         task_name(values.get('task', ''))
@@ -96,6 +99,10 @@ def validate_task_header(values, path=None):
             task_name(values['project'], 'Project')
         if 'handover' in values and not re.fullmatch(rf'all|project {core.TASK_RE.pattern}', values['handover']):
             raise core.CWError('Invalid handover scope; expected all or project <name>.')
+        if values.get('session', '-') != '-':
+            agent, _, sid = values['session'].partition(':')
+            if agent not in core.ADAPTERS or not SESSION_ID.fullmatch(sid):
+                raise core.CWError('Invalid session; expected - or agent:id with no whitespace or leading dash.')
         agent_override(values.get('agent', '-'))
         extra_argv(values.get('args', '-'))
     except core.CWError as exc:
@@ -117,6 +124,8 @@ def header(text, path=None, task=True):
             k, v = line.split(':', 1)
             if k.strip() == 'handover' and 'handover' in values and task:
                 raise core.CWError(source + 'Duplicate handover scope.')
+            if k.strip() == 'session' and 'session' in values and task:
+                raise core.CWError(source + 'Duplicate session field.')
             if k.strip() == 'args':
                 comment = seat_comment(v)
                 v = v.rstrip('\r\n')
@@ -414,19 +423,31 @@ def task_terminal(values):
     return match[1] if match else value.split()[0]
 
 
-def _unresolved_map(text, unread=False, queued=False):
+def _receipt_events(text):
+    events = []
+    for line in (section(text, 'State') + section(text, 'Receipts')).splitlines():
+        order = re.search(r' \[receipt: (\d+)\]$', line)
+        events.append((int(order[1]) if order else 0, line[:order.start()] if order else line, line))
+    # Legacy State receipts precede numbered events; stable sorting preserves
+    # their original order. New failures cannot be cleared by older deliveries.
+    return sorted(events, key=lambda event: event[0])
+
+
+def _report_key(destination, payload):
+    if destination:
+        destination = re.sub(r' \([^()]+\)$', '', destination)
+        # Details are JSON strings, so quoted brackets cannot change the key.
+        payload = re.sub(r' \[detail: "(?:\\.|[^"\\])*"\]$', '', payload)
+    return destination or 'coordinator', re.sub(r' \[fyi<=\d+\]$', '', payload)
+
+
+def _unresolved_map(text, unread=False, queued=False, coordinator_only=False):
     """Map each pending report to its latest receipt number (zero for legacy lines)."""
     outcomes = {'queued'} if queued else {'undelivered'}
     if unread:
         outcomes.add('delivered')
     unresolved = {}
-    events = []
-    for line in (section(text, 'State') + section(text, 'Receipts')).splitlines():
-        order = re.search(r' \[receipt: (\d+)\]$', line)
-        events.append((int(order[1]) if order else 0, line[:order.start()] if order else line))
-    # Legacy State receipts precede numbered events; stable sorting preserves
-    # their original order. New failures cannot be cleared by older deliveries.
-    for number, line in sorted(events, key=lambda event: event[0]):
+    for number, line, _ in _receipt_events(text):
         match = re.fullmatch(r'- REPORT(?: to (.+?))? \((undelivered|queued|delivered|read|skipped)\): (.*)', line)
         if not match:
             continue
@@ -439,16 +460,8 @@ def _unresolved_map(text, unread=False, queued=False):
                 limit = min(int(cut[1]), number)
                 unresolved = {key: n for key, n in unresolved.items() if n > limit}
                 continue
-        if destination:
-            destination = re.sub(r' \([^()]+\)$', '', destination)
-            # New receipts delimit even empty details with a JSON string, so
-            # brackets in a payload or transport error cannot change its key.
-            detail = re.search(r' \[detail: "(?:\\.|[^"\\])*"\]$', payload)
-            if detail:
-                payload = payload[:detail.start()]
-        # A carried-FYI cut marker belongs to the delivery, not the report key.
-        key = (destination or 'coordinator', re.sub(r' \[fyi<=\d+\]$', '', payload))
-        if outcome in outcomes:
+        key = _report_key(destination, payload)
+        if outcome in outcomes and not (coordinator_only and outcome == 'delivered' and key[0] != 'coordinator'):
             unresolved[key] = number
         else:
             unresolved.pop(key, None)
@@ -457,6 +470,11 @@ def _unresolved_map(text, unread=False, queued=False):
 
 def unresolved_reports(text, unread=False):
     return set(_unresolved_map(text, unread))
+
+
+def coordinator_pending(text):
+    """All failures and unread coordinator deliveries. Ack and close still cover every destination."""
+    return set(_unresolved_map(text, unread=True, coordinator_only=True))
 
 
 def queued_reports(text):
@@ -490,16 +508,24 @@ def _without_timestamp(line):
 
 def plain_reports(text):
     """Worker reports and lock notices, excluding FYIs, watcher carries and coordinator reads."""
-    reports = set()
-    for line in (section(text, 'State') + section(text, 'Receipts')).splitlines():
+    reports, queued = set(), set()
+    for _, line, original in _receipt_events(text):
         if not line.startswith('- '):
             continue
         notice = _without_timestamp(line[2:])
         # Classify the outer outcome before considering any quoted payload.
-        report = re.match(r'REPORT(?: to .+?)? \(([^()]+)\): ', notice)
-        if ((report and report[1] in ('undelivered', 'queued', 'delivered', 'skipped'))
-                or re.match(rf'LOCK {core.TASK_RE.pattern} (?:released|expected)\b', notice)):
-            reports.add(line)
+        report = re.fullmatch(r'REPORT(?: to (.+?))? \(([^()]+)\): (.*)', notice)
+        if report and report[2] in ('undelivered', 'queued', 'delivered', 'skipped'):
+            key = _report_key(report[1], report[3])
+            # The worker acted at enqueue. A later watcher completion belongs to that turn.
+            if report[2] == 'queued' and key[0] != 'coordinator':
+                queued.add(key)
+            elif report[2] in ('delivered', 'undelivered') and key in queued:
+                queued.remove(key)
+                continue
+        elif not re.match(rf'LOCK {core.TASK_RE.pattern} (?:released|expected)\b', notice):
+            continue
+        reports.add(original)
     return reports
 
 

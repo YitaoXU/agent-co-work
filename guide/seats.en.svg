@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 660" width="960" height="660" role="img" aria-labelledby="title desc">
   <title id="title">agent-co-work seats and handoffs</title>
-  <desc id="desc">Detailed five-lane seat diagram (You, Coordinator, Advisor, Workers: heavy/light/text with warm worker reuse, Auditor) across five stages (Direction, Plan, Brief, Run and review, Wrap-up) with five user decision cards, a full-width any-time consent band under the You lane, an on-demand discussion / opt-in research side box linked to You and Coordinator, a coordinator handover marker (~50-60% ctx; stage before idle) inside the Coordinator lane label area, a light one-row 3-tier Green/Yellow/Red review-by-risk summary, and a light one-coordinator-per-project inset.</desc>
+  <desc id="desc">Detailed five-lane seat diagram (You, Coordinator, Advisor, Workers: heavy/light/text with warm worker reuse, Auditor) across five stages (Direction, Plan, Brief, Run and review, Wrap-up) with five user decision cards, a full-width any-time consent band under the You lane, an on-demand discussion side box linked to You and Coordinator, a coordinator handover marker (~50-60% ctx; stage before idle) inside the Coordinator lane label area, a light one-row 3-tier Green/Yellow/Red review-by-risk summary, and a light one-coordinator-per-project inset.</desc>
   <style>
     :root {
       --bg: #f6f7f9;
@@ -274,14 +274,13 @@
   <polygon points="212,227 216,231 212,235 208,231" class="dec-mark"/>
   <text x="496" y="235" class="band-txt">Any time - consent: deletions, data moves, destructive Git, unauthorized publish, close coordinator</text>
 
-  <!-- Discussion / opt-in research dashed side box at right end of You lane -->
+  <!-- Discussion dashed side box at right end of You lane -->
   <rect x="830" y="133" width="112" height="113" rx="8" class="side-box"/>
-  <text x="886" y="152" class="step-title-acc">discussion /</text>
-  <text x="886" y="166" class="step-title-acc">opt-in research</text>
-  <text x="886" y="185" class="step-sub">talks with you</text>
-  <text x="886" y="199" class="step-sub">in its own tab;</text>
-  <text x="886" y="217" class="step-sub">hands conclusions</text>
-  <text x="886" y="231" class="step-sub">to coordinator</text>
+  <text x="886" y="156" class="step-title-acc">discussion</text>
+  <text x="886" y="178" class="step-sub">owns a direction</text>
+  <text x="886" y="193" class="step-sub">with you; plans &amp;</text>
+  <text x="886" y="208" class="step-sub">reads results;</text>
+  <text x="886" y="223" class="step-sub">requests runs</text>
 
   <!-- === LANE 2: COORDINATOR === -->
   <rect x="164" y="284" width="96" height="64" rx="8" class="step-box"/>

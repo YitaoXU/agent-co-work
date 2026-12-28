@@ -119,9 +119,9 @@ footer { font-size: 13px; color: var(--muted); border-top: 1px solid var(--line)
     <div class="part"><span class="name">cowork/cw</span>
       <p data-l="en">One standard-library Python CLI for task records, approval gates, launches, reports, resource locks, handovers and consolidation.</p>
       <p data-l="zh">只用标准库的 Python CLI。负责任务记录、批准关卡、启动、汇报、资源锁、交接和整理。</p></div>
-    <div class="part"><span class="name">7 skills</span>
-      <p data-l="en"><code>cowork-worker</code> holds the rules every seat follows and <code>cowork</code> adds the coordinator rules; <code>cowork-init</code>, <code>cowork-seat</code>, <code>cowork-consolidate</code>, <code>cowork-away</code> and <code>cowork-research</code> cover install, seats and handover, consolidation, away mode, and the research seat.</p>
-      <p data-l="zh"><code>cowork-worker</code> 是所有席位的规则，<code>cowork</code> 补充协调员规则；<code>cowork-init</code>、<code>cowork-seat</code>、<code>cowork-consolidate</code>、<code>cowork-away</code>、<code>cowork-research</code> 分别管安装、角色与交接、整理、离开模式、研究席位。</p></div>
+    <div class="part"><span class="name">6 skills</span>
+      <p data-l="en"><code>cowork-worker</code> holds the rules every seat follows and <code>cowork</code> adds the coordinator rules; <code>cowork-init</code>, <code>cowork-seat</code>, <code>cowork-consolidate</code> and <code>cowork-away</code> cover install, seats and handover, consolidation, and away mode.</p>
+      <p data-l="zh"><code>cowork-worker</code> 是所有席位的规则，<code>cowork</code> 补充协调员规则；<code>cowork-init</code>、<code>cowork-seat</code>、<code>cowork-consolidate</code>、<code>cowork-away</code> 分别管安装、角色与交接、整理、离开模式。</p></div>
   </div>
 </section>
 
@@ -136,7 +136,7 @@ footer { font-size: 13px; color: var(--muted); border-top: 1px solid var(--line)
     <li><span data-l="en"><b>Install</b>: confirm the recommended seat table, file plan and kit SHA.</span><span data-l="zh"><b>安装</b>：确认协调员推荐的角色配置、文件计划和 kit 版本号。</span></li>
     <li><span data-l="en"><b>Daily work</b>: agree Direction and Plan, approve each Brief, decide escalated questions, read the Wrap-up summaries.</span><span data-l="zh"><b>日常</b>：定方向和计划，每个任务前批准 Brief，裁决上报的问题，看收尾摘要。</span></li>
     <li><span data-l="en"><b>Upgrade</b>: say “upgrade”; nothing applies until you confirm the plan and SHA.</span><span data-l="zh"><b>升级</b>：对协调员说“升级”，确认它给出的计划和版本号后才会应用。</span></li>
-    <li><span data-l="en"><b>Modes</b>: <i>Normal</i> talks to the coordinator; <i>Research</i> (say “start research mode for &lt;project&gt;”) gives you a research seat tab to talk science and give Plan/Brief approvals in, which the coordinator records from the background, and every decision it needs from you reaches you through that tab; <i>Away</i> runs an approved queue, started from either mode (roughly how long, answer its questions, say <b>go</b>; read the summary on return). A discussion seat is a plain chat tab.</span><span data-l="zh"><b>模式</b>：<i>普通</i>与协调员对话；<i>研究</i>（说“为 &lt;project&gt; 开启研究模式”）给你一个研究席位标签页，在其中讨论科学问题并给出 Plan/Brief 批准，由后台的协调员记录，协调员需要你做的每项决定也都经该标签页转达；<i>离开</i>按已批准的队列运行，两种模式都可发起（说大约离开多久、回答问题、说 <b>go</b>，回来后看摘要）。讨论席位是纯聊天标签页。</span></li>
+    <li><span data-l="en"><b>Modes</b>: <i>Normal</i> talks to the coordinator, with optional <code>discussion</code> tabs that own specific topics or directions (plan with you, read worker results, and route approved runs through the coordinator); <i>Away</i> runs an approved queue, started from the coordinator or a discussion tab (roughly how long, answer its questions, say <b>go</b>; read the summary on return).</span><span data-l="zh"><b>模式</b>：<i>普通</i>与协调员对话，可按需打开负责具体主题或方向的 <code>discussion</code> 标签页（与你制定计划、阅读工作席位结果，并把已批准的运行交给协调员）；<i>离开</i>按已批准的队列运行，可由协调员或讨论标签页发起（说大约离开多久、回答问题、说 <b>go</b>，回来后看摘要）。</span></li>
   </ol>
 </section>
 
@@ -154,8 +154,7 @@ footer { font-size: 13px; color: var(--muted); border-top: 1px solid var(--line)
       <tr><td><code>worker-light</code></td><td><span data-l="en">Specified single-module, mechanical or batch work</span><span data-l="zh">已经写清楚的单模块、机械性或批量工作</span></td></tr>
       <tr><td><code>worker-text</code></td><td><span data-l="en">Docs, translation and other non-coding text</span><span data-l="zh">文档、翻译等非代码文本工作</span></td></tr>
       <tr><td><code>auditor</code></td><td><span data-l="en">Fresh-session checks of high-risk changes, never by their author</span><span data-l="zh">用全新会话检查高风险改动，不能是作者本人</span></td></tr>
-      <tr><td><code>research</code></td><td><span data-l="en">Research mode: talks science with you, owns ideas and plan docs, tells the coordinator by report at three events</span><span data-l="zh">研究模式：和你讨论科学问题，拥有 ideas 与计划文档，仅在三个事件向协调员汇报</span></td></tr>
-      <tr><td><code>discussion</code></td><td><span data-l="en">Talks with you directly in its own tab and hands conclusions to the coordinator</span><span data-l="zh">在单独标签页里直接和你讨论，结束时把结论交给协调员</span></td></tr>
+      <tr><td><code>discussion</code></td><td><span data-l="en">Owns a topic or direction with you in its own tab: plans, reads worker results, and requests runs or closes through the coordinator</span><span data-l="zh">在单独标签页里与你共同负责某主题或方向：制定计划、阅读工作席位结果，并向协调员申请运行或关闭工作席位</span></td></tr>
     </tbody>
   </table></div>
   <img data-l="en" src="guide/seats.en.svg" alt="Detailed seat diagram of agent-co-work: You, Coordinator (with handover), Advisor, Workers (heavy, light, text), Auditor, and the on-demand discussion side seat" width="960" height="660" style="display:block;width:100%;height:auto">

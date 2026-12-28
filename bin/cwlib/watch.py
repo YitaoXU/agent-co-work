@@ -51,7 +51,8 @@ def restart_warning(info):
     missing = [label for key, label in (('monitor_timers', 'monitor timers'),
                                        ('compact_read_receipts', 'compact read receipts'),
                                        ('monitor_on_file', 'on-file monitors'),
-                                       ('idle_inbox', 'idle-safe inbox'))
+                                       ('idle_inbox', 'idle-safe inbox'),
+                                       ('peer_alerts', 'peer report alerts'))
                if not info.get(key)]
     if not missing:
         return ''
@@ -308,9 +309,8 @@ class WatchEvents:
                                   marker if outcome == 'delivered' else '')
             updated = task_records.receipt_append(text, line, outcome)
             copy = None
-            if expired and 'fallback_project' in item:
+            if outcome == 'undelivered' and 'fallback_project' in item:
                 # Replace the failed peer with one durable, logically routed coordinator copy.
-                # Ordinary --to already has that copy and never sets fallback_project.
                 copy = dict(sender_task=item['sender_task'], sender_identity=item['sender_identity'],
                             dest_kind='coordinator', dest_project=item['fallback_project'],
                             directed=True, include_fyi=False, text=item['text'], enqueued_at=time.time(),
@@ -650,8 +650,8 @@ class WatchEvents:
         if (task_records.task_terminal(values) not in (tid, name) or values['status'] == 'closed'
                 or values['seat'] in (*core.COORDINATOR_SEATS, *core.CHAT_SEATS)):
             return None
-        if reason != 'blocked' and (values['status'] != 'running' or task_records.unresolved_reports(text, unread=True)
-                                    or task_records.queued_reports(text)):
+        if reason != 'blocked' and (values['status'] != 'running' or task_records.coordinator_pending(text)
+                                    or any(dest == 'coordinator' for dest, _ in task_records.queued_reports(text))):
             return None
         rows = coords.coordinator_rows(self.root)
         if tid in {row[0] for row in rows.values()}:
@@ -662,7 +662,7 @@ class WatchEvents:
             # A monitored seat waits by design. Its FYIs ride the next plain report.
             if monitor.active(self.root, path):
                 return None
-            # A peer handoff counts as a report even when --fyi-cc left a pending FYI.
+            # A peer handoff suppresses idle only for the turn that sent it.
             if task_records.plain_reports(text) - baseline:
                 return None
             fyi = task_records.pending_fyi(text)
@@ -998,7 +998,7 @@ async def watch_foreground(root, notify_only):
         labels = current.get('labels') or {}
         argv = current.get('argv')
         info = dict(tid=tid, pid=os.getpid(), monitor_timers=True, compact_read_receipts=True, monitor_on_file=True, idle_inbox=True,
-                    name=current.get('name') or 'foreground',
+                    peer_alerts=True, name=current.get('name') or 'foreground',
                     space=labels.get('herdr.space'), started=dt.datetime.now(dt.timezone.utc).isoformat(),
                     created_ms=current.get('created_ms'), argv=argv if argv == watcher_command(root, notify_only) else None,
                     managed=labels.get('cowork.watch') if argv == watcher_command(root, notify_only) else None)

@@ -11,15 +11,15 @@ Core: plans, results, implementation, archive. Add the others when needed. Small
 
 | Role | Path | Owner | Notes |
 |---|---|---|---|
-| plans / tasks | `plans/` | research seat (opt-in) for plans, else coordinator | Active L2 Plan Head (`<=25` lines / `<=1 KiB`: `Status:`, `## Key Conclusions` Useful/Useless/Excluded, sole `## Subgoals` table); folder README is a static index; signed sub-plans stay frozen; coordinator writes Briefs. |
+| plans / tasks | `plans/` | coordinator or discussion seat (plans) | Active L2 Plan Head (`<=25` lines / `<=1 KiB`: `Status:`, `## Key Conclusions` Useful/Useless/Excluded, sole `## Subgoals` table); folder README is a static index; signed sub-plans stay frozen; coordinator writes Briefs. |
 | results / readouts | `results/` | | Readouts (question, setup, result, conclusion, evidence) and registries (ID, status, evidence). |
 | implementation | `implementation/` | | How it is built and run. |
 | archive | `archive/` | | Superseded prose. |
 | background | `background/` | | Literature, problem setting. |
-| ideas | `ideas/` | research seat (opt-in), else coordinator | User-authored notes stay the user's. |
+| ideas | `ideas/` | coordinator or discussion seat | User-authored notes stay the user's. |
 | products | `manuscripts/`, `talks/` | | What leaves the project. Not called `outputs`. |
 | personal notes | `notes/<person>/` | each person | Daily notes and drafts; may be local-only. May link out; nothing links in. |
-| decisions | `STATUS.md` / tracked plans | coordinator (plan science/design: opt-in research seat) | Durable scientific/design conclusions in tracked Plan/synthesis/`STATUS.md` (written by opt-in research seat in plan `## Decisions` when active, linked once by coordinator); operational authorizations/locks in `cowork/projects/<name>/README.md` (coordinator). |
+| decisions | `STATUS.md` / tracked plans | coordinator (plan science/design: discussion seat or coordinator) | Durable scientific/design conclusions in tracked Plan/synthesis/`STATUS.md` (written in plan `## Decisions`, linked once by coordinator); operational authorizations/locks in `cowork/projects/<name>/README.md` (coordinator). |
 
 Edit the Path column to match this project's folders; a role may list several paths; delete unused roles. Mark a role `local-only` if its files are untracked. Existing folders stay where they are.
 

@@ -316,6 +316,7 @@ def rename_caller(caller, name, info):
 
 def commit_assignment(root, path, original, updated, rows, previous, caller):
     """Called under the table lock. Replacement commits before staging cleanup."""
+    updated = coords.with_session(path, updated)
     address = 'cowork/coordinator.addr'
     committed = set()
     try:

@@ -143,7 +143,7 @@ def project_seat_change(root, args, apply):
                     print(f"  {records.task_identity(root, p)} ({values['kind']}, {values['status']}, {values['seat']}): "
                           "keeps the old model until relaunch")
         if apply and (args.action == 'set' or changed):
-            task = coords.own_task(root)
+            task = coords.own_task(root, sync=False)
             summary = ', '.join(f"{name}: {seat_config(after)} args={shlex.quote(after['args'])}"
                                 for name, (_, after) in changes.items())
             state = records.state_append(core.read(task), 'seat ' + summary)

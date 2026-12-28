@@ -9,10 +9,10 @@ Load and follow `cowork-worker` first. Use `hc --skill`/`herdr-app --skill` only
 
 ## Seats
 
-Default: one coordinator per project (`research` opt-in: [cowork-seat](../cowork-seat/SKILL.md), [cowork-research](../cowork-research/SKILL.md)). `cowork/coordinator.addr` maps `<project|*> <t-id> <name>` via `cw` only; `*` handles `_misc`/unlisted and owns upgrades, seats, `AGENTS.md` block, distilled lessons, `cw index`, stale-lock recovery.
+Default: one coordinator per project; coordinator starts every worker. `cowork/coordinator.addr` maps `<project|*> <t-id> <name>` via `cw` only; `*` handles `_misc`/unlisted and owns upgrades, seats, `AGENTS.md` block, distilled lessons, `cw index`, stale-lock recovery.
 `cowork/seats.tsv` sets agent, model, effort, life (`short`/`long`), and `args`; task `agent:` overrides, `args:` extends (`-a never` per-task only). Pick by dominant work, one coarse owner per line, chain warm (`codex` <=25-30m), batch local prep/reviews (no micro-dispatches or churn while GPU/host blocked). Launch short-cache/`agy` seats (`worker-text`) when inputs are ready and close via `closed --ack`.
 
-- `coordinator` (`coordinator-alt` on low tokens): plans, dispatches, decides, accepts. `advisor`: reviews/proposes; never owns the plan. `discussion`: standalone deep dives ([cowork-seat](../cowork-seat/SKILL.md)); outputs hypotheses/controls/interpretation only (no acceptance code or sign-off gates); distill into <=25-line Plan Head.
+- `coordinator` (`coordinator-alt` on low tokens): plans, dispatches, decides, accepts. `advisor`: reviews/proposes; never owns the plan. `discussion`: owns a topic or direction with the user, reads worker results named for it, and requests runs/closes via coordinator ([cowork-seat](../cowork-seat/SKILL.md) step 8); outputs hypotheses/controls/interpretation only (no acceptance code or sign-off gates); distill into <=25-line Plan Head.
 - `worker-light`: default for single-module/mechanical/batch/routine runs & post-gate monitoring. `worker-heavy`: cross-module/core-algorithm/critical-path only. `worker-text`: docs/slides/summaries (verify facts). `auditor`: non-author Red-only reviewer. Status: `cw status --compact` (full: `cw status`).
 
 ## Task loop
@@ -21,7 +21,7 @@ Projects: `cowork/projects/<name>/README.md` (`status: active|closed`, Direction
 
 1. Direction: agree with user.
 2. Plan: first Plan asks `advisor:` mode (default `ask`); record in README header and Decisions. Agree on numbered tasks; log dated approval.
-3. Brief: draft under advisor mode; state seat + model/effort concisely for user approval (and before any heavier seat/model; `approved: user, YYYY-MM-DD`, `status: approved`). Never auto-continue unapproved. Research exception: on live `research` `Status: ready-for-brief` with quoted user approval for a frozen plan (advisor met), log in README Decisions, write a 1-line Brief citing plan sections, `cw set` approve, and dispatch. Gaps, param/cost/seat changes, deletes, moves, or publishes still need user approval.
+3. Brief: draft under advisor mode; state seat + model/effort concisely for user approval (and before any heavier seat/model; `approved: user, YYYY-MM-DD`, `status: approved`). Never auto-continue unapproved. Discussion exception: on a live `discussion` seat report with quoted user approval for a run (plan path, resources; advisor met), log in README Decisions, write a 1-line Brief citing plan sections, `cw set` approve, and dispatch. Gaps, param/cost/seat changes, deletes, moves, or publishes still need user approval.
 4. Run: check `git status` before dispatch; settle routine questions. Escalate hard questions (`cowork-worker`) to user first. Direct-edit only small docs/records (1-3 files, no code/tests); delegate wider edits, code, and tests.
 5. Wrap-up: draft conclusion-first (done, result, path, next, decision; advisor if needed); update Direction/Plan after decision. Close accepted idle workers promptly (`cw set <taskfile> status=closed --ack` ends idle terminal, acks, closes; `--keep-terminal` skips; coordinator close needs `--user-approved` and keeps live) and report closed; open decisions (direction, scope, failed gate, branch, worktree) wait.
 6. Repeat from 3 until the user closes the project; distill durable conclusions into project docs.
@@ -40,12 +40,12 @@ Queue one successor via `cw lock next <resource> <task|->` (backlog in Plan; hol
 
 Commit code, data, living `docs/`; keep `cowork/`, `output/`, `.scratch/`, `.tmp/`, `.worktrees/` local (`guide/`). Distill conclusions into living docs with a dated Wrap-up or Decisions note.
 Records: `cowork/projects/<project>/<yyyymmdd>/<task>.md` (project, else parent, else `_misc`, including seats/discussions); steps share parent folder; project fixed, unique/day, ID `yyyymmdd/<task>`, never moved. Integrate shared indexes from worker deltas unless Brief names one writer. Launch via `cw start`, never raw `hc run`.
-Wait silently (end turn) for `cw report`/watch, following `cowork-worker`. Never pass `--fyi-cc` as coordinator; do not trust `agy` `done`. Quiet coordinator: worker wakes != user replies; accept, record, dispatch, and fix silently unless a new conclusion/decision arises; answer each user question once (track answered vs unanswered across compact/handover). Run `cw check --compact` first, then close per step 5 or `cw ack`.
+Wait silently (end turn) for `cw report`/watch, following `cowork-worker`. Who gets which message: [cowork-seat](../cowork-seat/SKILL.md) step 8 (name the discussion seat in the Brief when worker results go there; coordinator starts every worker). Do not trust `agy` `done`. Quiet coordinator: worker wakes != user replies; accept, record, dispatch, and fix silently unless a new conclusion/decision arises; answer each user question once (track answered vs unanswered across compact/handover). Run `cw check --compact` first, then close per step 5 or `cw ack`.
 
 ## Escalation and review
 
 Prompts: `hc read` full screen first. Answer harmless local prompts (root/worktree trust, reads, `cowork/cw`, local programs/tests). Pre-approved (user, 2026-12-02) for approved-Brief commands including user-named outside writes: session or safe-prefix only (never `zsh/bash/sh -c`). Escalate destructive actions, deletes, data moves, Git writes, push/publish, external writes, out-of-Brief commands, and risky/unknown prompts to user without keys (`guide/` for auto-answers).
-Escalate unresolved hard advisor disagreements to user. With live `research`, check completeness, ops gates, acceptance, and audits, then send `evidence ready: <path>`. Send urgent decisions, failed gates, and blockers via `hc send` immediately (user only if none live); batch non-urgent relays in `State`, skip FYIs, carry undelivered on handover.
+Escalate unresolved hard advisor disagreements to user.
 3-tier audit (never rerun passed audits/runs). No per-run packages, seals, custody, receipts, or GO tickets; a new input, config, or budget is not new infra.
 - Green: runs via committed project entry+config (incl. new inputs, params, or budgets); worker self-verifies (escalate only data loss, foreign procs/files, or publish).
 - Yellow: default-off switches, user-approved behaviour edits, ordinary code, docs, plans; coordinator reviews diff + tests (no fresh auditor).

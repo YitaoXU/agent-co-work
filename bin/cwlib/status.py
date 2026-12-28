@@ -177,7 +177,7 @@ def collect_status(root, for_handover=False):
         kind = values['kind']
         closed = status == 'closed'
         pending = records.unresolved_reports(text)
-        unread = set() if closed else records.unresolved_reports(text, unread=True) - pending
+        unread = set() if closed else records.coordinator_pending(text) - pending
         blocked = not closed and (status == 'blocked' or records.state_blocked(text))
         identity = records.task_identity(root, p)
         age = index.task_age(p, text, values)
