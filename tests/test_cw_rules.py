@@ -204,7 +204,7 @@ class RuleTests(unittest.TestCase):
                         raise OSError('receipt denied')
                     return write(root, target, text, **kwargs)
                 with mock.patch.dict(os.environ, {**self.env, 'COWORK_TASK': str(a)}, clear=True), \
-                     mock.patch.object(report, 'send_report', return_value=(fault != 'notice', 'notice failed')), \
+                     mock.patch.object(report, 'retry_report', return_value=(fault != 'notice', 'notice failed')), \
                      mock.patch.object(core, 'write', side_effect=failing_write if fault == 'receipt' else write), \
                      contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
                     if fault == 'stdout':
@@ -377,13 +377,14 @@ class RuleTests(unittest.TestCase):
                         action, destination = argv[1:3]
                         calls.append((action, destination, kwargs['timeout']))
                         if action == 'get':
-                            return subprocess.CompletedProcess(argv, 0, json.dumps({'state': 'live'}), '')
+                            turn = 8 if scenario == 'visible' and sends else 7
+                            return subprocess.CompletedProcess(argv, 0, json.dumps({'state': 'live', 'turn': turn, 'status': {'state': 'done'}}), '')
                         if action == 'read':
-                            screen = '\x1b[32m' + (payload if direct else message).replace('; ', ';\n') + '\x1b[0m' if scenario == 'visible' else 'unfinished draft'
+                            screen = '\x1b[32m' + message.replace('; ', ';\n') + '\x1b[0m' if scenario == 'visible' else 'unfinished draft'
                             return subprocess.CompletedProcess(argv, 0, screen, '')
                         self.assertEqual(action, 'send')
                         sends[destination] = sends.get(destination, 0) + 1
-                        self.assertAlmostEqual(kwargs['timeout'], 180)
+                        self.assertAlmostEqual(kwargs['timeout'], 210)
                         if scenario == 'three-failures':
                             return subprocess.CompletedProcess(argv, 1, '', 'transport failed')
                         if sends[destination] == 1:
@@ -401,7 +402,7 @@ class RuleTests(unittest.TestCase):
                     self.assertEqual(sends, {dest: attempts for dest in destinations})
                     for dest in destinations:
                         actions = [action for action, address, _ in calls if address == dest and action != 'get']
-                        self.assertEqual(actions, {'timeout-success': ['send', 'read', 'send'],
+                        self.assertEqual(actions, {'timeout-success': ['send', 'read', 'read', 'send'],
                                                   'visible': ['send', 'read'],
                                                   'three-failures': ['send', 'read', 'send', 'read', 'send']}[scenario])
                     state = records.section(sender.read_text(), 'State')
@@ -419,6 +420,21 @@ class RuleTests(unittest.TestCase):
                                          {('coordinator', payload)} if direct else set())
                     self.assertIn('waiting for target (draft or busy), attempt 1/3', error.getvalue())
 
+    def test_f1_indented_screen_wraps_inside_words_and_chinese(self):
+        for body, column in [('x' * 98, 80), ('这条消息在汉字之间换行', 14)]:
+            payload = body + '; result.md'
+            wire = '[sender] ' + payload + ' (+1 FYI: review)'
+            screen = wire[:column] + '\n    ' + wire[column:]
+            with self.subTest(body=body), mock.patch.dict(os.environ, {'HC_TERMINAL_ID': 't2'}), \
+                    mock.patch.object(herdr, 'hc', side_effect=[
+                        {'state': 'live', 'status': {'state': 'idle'}, 'turn': 7},
+                        core.HCTimeout('lost reply'), screen, {'state': 'live', 'turn': 8}]) as hc:
+                ok, _ = report.retry_report('t1', wire, time.monotonic() + 600)
+                self.assertTrue(ok)
+                self.assertEqual([call.args[0] for call in hc.call_args_list], ['get', 'send', 'read', 'get'])
+                self.assertFalse(report.delivery(7, {'state': 'live', 'turn': 8}, screen.split(' (')[0], wire))
+                self.assertFalse(report.delivery(7, {'state': 'live', 'turn': 7}, screen, wire))
+
     def test_direct_report_shares_ten_minute_budget_across_destinations(self):
         self.install(live=True)
         sender, peer = self.record('sender'), self.record('peer')
@@ -429,7 +445,9 @@ class RuleTests(unittest.TestCase):
             action, dest = argv[1:3]
             calls.append((action, dest, kwargs['timeout']))
             if action == 'get':
-                return subprocess.CompletedProcess(argv, 0, json.dumps({'state': 'live'}), '')
+                # A turn change after two full waits makes a third peer send unsafe.
+                turn = 8 if dest == 't7' and elapsed[0] >= 420 else 7
+                return subprocess.CompletedProcess(argv, 0, json.dumps({'state': 'live', 'turn': turn, 'status': {'state': 'done'}}), '')
             if action == 'read':
                 return subprocess.CompletedProcess(argv, 0, 'unfinished draft', '')
             elapsed[0] += kwargs['timeout']
@@ -437,12 +455,13 @@ class RuleTests(unittest.TestCase):
         args = cli.parser().parse_args(['report', '--to', 'peer', 'bounded; result.md'])
         with mock.patch.dict(os.environ, {**self.env, 'HC_TERMINAL_ID': 't2', 'COWORK_TASK': str(sender)}, clear=True), \
              mock.patch.object(time, 'monotonic', side_effect=lambda: elapsed[0]), \
+             mock.patch.object(time, 'sleep', side_effect=lambda n: elapsed.__setitem__(0, elapsed[0]+n)), \
              mock.patch.object(subprocess, 'run', side_effect=transport), \
              contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(report.report(self.root, args), 1)
         self.assertEqual(elapsed[0], 600)
         self.assertEqual([(dest, timeout) for action, dest, timeout in calls if action == 'send'],
-                         [('t7', 180), ('t7', 180), ('t7', 180), ('t1', 60)])
+                         [('t7', 210), ('t7', 210), ('t1', 177)])
         self.assertEqual(sender.read_text().count('(undelivered)'), 2)
 
     def test_non_report_notifications_keep_single_send(self):
@@ -450,10 +469,11 @@ class RuleTests(unittest.TestCase):
 
         with mock.patch.dict(os.environ, {**self.env, 'HC_TERMINAL_ID': 't2'}, clear=True), \
              mock.patch.object(herdr, 'hc', side_effect=[
-                 {'state': 'live', 'status': {'state': 'idle'}}, core.HCTimeout('timeout')]) as hc:
-            self.assertFalse(report.send_report('t1', 'lock notice')[0])
+                 {'state': 'live', 'status': {'state': 'idle'}}, core.HCTimeout('timeout'), '', {'state': 'live'}]) as hc:
+            self.assertFalse(report.retry_report('t1', 'lock notice')[0])
         self.assertEqual([c.args for c in hc.call_args_list],
-                         [('get', 't1', '--json'), ('send', '--if', 'idle', 't1', 'lock notice', '--json')])
+                         [('get', 't1', '--json'), ('send', '--if', 'idle', 't1', 'lock notice', '--json'),
+                          ('read', 't1', '--lines', '100'), ('get', 't1', '--json')])
 
     def denied_report(self, sender, *args, fail_at, ambiguous=False):
         calls = []
@@ -536,5 +556,5 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(sender.read_text().count('REPORT (undelivered)'), 2)
         with mock.patch.dict(os.environ, HC_TERMINAL_ID='t2'), mock.patch.object(
                 subprocess, 'run', side_effect=PermissionError(errno.EPERM, 'Operation not permitted')) as run:
-            self.assertFalse(report.send_report('t1', 'committed lock notice')[0])
+            self.assertFalse(report.retry_report('t1', 'committed lock notice')[0])
             self.assertEqual(run.call_count, 1)

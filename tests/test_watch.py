@@ -782,7 +782,7 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
                 text = f'handoff {state}; out'
                 self.clear_calls()
                 with watch.watch_lease(self.root / 'cowork/.watch.lock', 'busy') as guard:
-                    json.dump(dict(idle_inbox=True, peer_alerts=True), guard)
+                    json.dump(dict(idle_inbox=True, compact=True), guard)
                     guard.flush()
                     self.cw('report', '--to', 'peer', text, env=worker)
                 sends = [c[-3:-1] for c in self.calls() if c[0] == 'send']

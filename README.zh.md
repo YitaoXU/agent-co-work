@@ -137,8 +137,8 @@ git clone https://github.com/YitaoXU/agent-co-work.git ~/.agent-co-work
 │   ├── seats.tsv, coordinator.addr      # 席位表；<project|*> <t-id> <name> 地址表
 │   ├── README.md                        # 自动生成的活跃/近期记录总览
 │   ├── projects/<project>/              # 按项目分组（无项目时为 _misc）
-│   │   ├── README.md                    # Direction、Plan、Resources、Decisions
-│   │   ├── history.md, INDEX.md         # 归档的历史决策；自动生成的索引
+│   │   ├── README.md                    # 未关闭 Plan 行、Direction、Resources、单行 Decisions
+│   │   ├── history.md, INDEX.md, index/ # 原文归档历史；自动生成的任务索引与月度页
 │   │   └── <yyyymmdd>/<task>.md           # 任务与步骤记录
 │   ├── locks/                           # 串行化的独占资源锁文件
 │   └── lessons/                         # 每日 Wrap-up 经验与提炼总览
@@ -148,7 +148,7 @@ git clone https://github.com/YitaoXU/agent-co-work.git ~/.agent-co-work
 └── .worktrees/                          # Git 忽略：隔离任务检出（合并时移除）
 ```
 
-记录位于 `cowork/projects/<project>/<yyyymmdd>/<task>.md`（目录依次取任务的 project、父任务的 project，否则 `_misc`），创建后不再移动；`cw index` 生成每个项目的 `INDEX.md`。在 `AGENTS.md` 中写一行 `cowork-outputs: <template>` 可覆盖默认输出路径；Brief 明确指定的路径始终优先。忽略的证据留在本地，需要你自己的备份策略；`.tmp/` 和 `.worktrees/` 不是持久的（先导出必要证据，合并时移除 worktree）。规则与完整路径表见[记录布局](guide/reference.zh.md#记录布局与-git-工作流)。
+记录位于 `cowork/projects/<project>/<yyyymmdd>/<task>.md`（目录依次取任务的 project、父任务的 project，否则 `_misc`），创建后不再移动；`cw index` 生成每个项目的 `INDEX.md`（未关闭任务、最近 30 条带直白标题与结果的已关闭任务，以及月度 `index/<yyyymm>.md` 归档页（生成页面带生成注释，`cw index` 绝不覆盖符号链接或非其生成的月度页），取代手写输出索引）。在 `AGENTS.md` 中写一行 `cowork-outputs: <template>` 可覆盖默认输出路径；Brief 明确指定的路径始终优先。忽略的证据留在本地，需要你自己的备份策略；`.tmp/` 和 `.worktrees/` 不是持久的（先导出必要证据，合并时移除 worktree）。规则与完整路径表见[记录布局](guide/reference.zh.md#记录布局与-git-工作流)。
 
 各类文件的生命周期、建议长度和历史位置见 [归纳技能](skills/cowork-consolidate/SKILL.md)。
 

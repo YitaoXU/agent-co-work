@@ -215,7 +215,7 @@ class StatusBoardTests(TestCase):
         self.assertEqual(details.count(' ! stale holder'), 3)
         self.assertCountEqual(self.calls(), [['get', 't7', '--json'], ['get', 't8', '--json']])
 
-    def test_index_nests_only_steps_with_a_visible_same_day_parent(self):
+    def test_index_links_steps_on_resolved_parent_and_lists_orphans(self):
         day = test_cw.DAY
         self.record('earlier', day='20000101')
         self.record('work')
@@ -226,19 +226,12 @@ class StatusBoardTests(TestCase):
         self.record('standalone', 'step')
         self.cw('index')
         index = (self.folder / 'INDEX.md').read_text()
-        active = records.section(index, 'Active')
-        dated = index.split('### ' + day + '\n')[1].split('### 20000101')[0]
-        work = f'- [work]({day}/work.md) | task | advisor | draft | -'
-        child = f'  - [child]({day}/child.md) | step | advisor | draft | - | parent: work'
-        today = dt.date.today().isoformat()
-        for body, age in ((active, f' | started {today} (0d), updated {today}'), (dated, '')):
-            self.assertIn(work + age + '\n' + child + age, body)
-            self.assertIn(f'\n- [other-day]({day}/other-day.md)', body)
-            self.assertIn(f'\n- [standalone]({day}/standalone.md)', body)
-            self.assertLess(body.index(work), body.index('\n- [other-day]'))
-        self.assertIn(f'\n- [open-child]({day}/open-child.md)', active)
-        self.assertIn(f'- [closed]({day}/closed.md) | task | advisor | closed | -\n  - [open-child]', dated)
-        self.assertLess(index.index('### ' + day), index.index('### 20000101'))
+        active = records.section(index, 'Open tasks')
+        self.assertIn(f'[work]({day}/work.md) · 1 step: [child]({day}/child.md)', active)
+        self.assertIn(f'[earlier](20000101/earlier.md) · 1 step: [other-day]({day}/other-day.md)', active)
+        self.assertIn(f'[closed]({day}/closed.md) · 1 step: [open-child]({day}/open-child.md)', index)
+        self.assertIn(f'Open steps without a parent: [standalone]({day}/standalone.md)', index)
+        self.assertNotIn('parent: work', index)
 
     def test_open_task_and_step_age_across_month_and_latest_section_dates(self):
         today = dt.date.today()
@@ -260,13 +253,7 @@ class StatusBoardTests(TestCase):
         for path in (task, step):
             os.utime(path, (stamp, stamp))
         self.cw('index')
-        index = (self.folder / 'INDEX.md').read_text()
-        active = records.section(index, 'Active')
         age = f' | started {started.isoformat()} ({today.day}d), updated {today.isoformat()}'
-        task_row = f'- [lasting]({day}/lasting.md) | task | advisor | running | -'
-        step_row = f'  - [child]({day}/child.md) | step | advisor | running | - | parent: lasting'
-        self.assertIn(task_row + age + '\n' + step_row + age, active)
-        self.assertIn(task_row + '\n' + step_row + '\n', records.section(index, 'By date'))
         overview = records.section((self.root / 'cowork/README.md').read_text(), 'Active tasks')
         self.assertIn(f'- [lasting](projects/_misc/{day}/lasting.md) | advisor | running | - | 1 step' + age, overview)
         self.assertNotIn('[child]', overview)
@@ -288,8 +275,7 @@ class StatusBoardTests(TestCase):
         os.utime(path, (stamp, stamp))
         age = f' | started {today.isoformat()} (0d), updated {updated.isoformat()}'
         self.cw('index')
-        for body in (records.section((self.folder / 'INDEX.md').read_text(), 'Active'),
-                     records.section((self.root / 'cowork/README.md').read_text(), 'Active tasks'),
+        for body in (records.section((self.root / 'cowork/README.md').read_text(), 'Active tasks'),
                      self.cw('status').stdout):
             row = next(line for line in body.splitlines() if 'fallback' in line)
             self.assertTrue(row.endswith(age), row)
@@ -320,5 +306,80 @@ class StatusBoardTests(TestCase):
         self.assertEqual(rows[-1], '- ... 2 more in the project INDEX pages')
         self.assertNotIn(' | started ', recent)
         index = (self.folder / 'INDEX.md').read_text()
-        for name in ('closed-step', 'outside', 'older-8', 'older-9'):
+        self.assertNotIn('[closed-step]', index)
+        self.assertIn('[closed-step]', (self.folder / f'index/{test_cw.DAY[:6]}.md').read_text())
+        for name in ('outside', 'older-8', 'older-9'):
             self.assertIn(f'[{name}]', index)
+
+    def test_title_result_and_close_reminder(self):
+        args = ('--seat', 'advisor', '--kind', 'task', '--title')
+        for bad in ('cut #short', 'two\nlines'):
+            self.cw('new', 'sample', *args, bad, code=1)
+        self.cw('new', 'sample', *args, 'Issue#3')
+        task = self.folder / test_cw.DAY / 'sample.md'
+        self.assertEqual(records.header(task.read_text())[0]['title'], 'Issue#3')
+        before = task.read_bytes()
+        for bad in ('result=skip\t#tail', 'title=two\rlines'):
+            self.cw('set', task, 'status=closed', bad, code=1)
+            self.assertEqual(task.read_bytes(), before)
+        result = self.cw('set', task, 'status=closed')
+        self.assertEqual(result.stderr.splitlines(), [
+            f'Add a result: cowork/cw set {task.relative_to(self.root)} result="One sentence about the outcome"'])
+        self.cw('set', task, 'title=Compare A | B', 'result=A | B tied')
+        self.assertNotIn('Add a result', self.cw('set', self.record('check', 'step'), 'status=closed').stderr)
+        old = self.record('long-job', day='20000101')
+        self.assertNotIn('Add a result', self.cw('set', old, 'status=closed', 'result=Done').stderr)
+        summary = f'output/_misc/{test_cw.DAY}/sample/summary.md'
+        (self.root / summary).parent.mkdir(parents=True)
+        (self.root / summary).touch()
+        self.cw('index')
+        index = (self.folder / 'INDEX.md').read_text()
+        self.assertIn(r'| Compare A \| B | A \| B tied | [sample]', index)
+        self.assertIn(f'`{summary}`', index)
+        self.assertIn(f'| {dt.date.today()} | — | Done | [long-job](20000101/long-job.md)', index)
+
+    def test_legacy_index_sentences_and_thirty_most_recent_closures(self):
+        for i in range(28):
+            self.record(f'new-{i}', status='closed')
+        long_job = self.record('new-close', day='20000101')
+        self.cw('set', long_job, 'status=closed', 'result=Done')
+        for days, result in ((40, '- **Result:** [Good](note.md) | `OK`'), (41, '- 结果：' + '好' * 101)):
+            day = (dt.date.today() - dt.timedelta(days=days)).strftime('%Y%m%d')
+            task = self.record('example', day=day, status='closed')
+            text = task.read_text().replace('title:\nresult:\n', '')
+            text = records.replace_section(text, 'Goal', '- **Try** `a_b` | test。Next sentence.\n')
+            text = records.replace_section(text, 'Wrap-up', '- Other\n' + result + '\n- Result: ignored\n')
+            task.write_text(text)
+        before = {p: p.read_bytes() for p in records.task_paths(self.root)}
+        self.cw('index')
+        index = (self.folder / 'INDEX.md').read_text()
+        self.assertIn(r'| Try a_b \| test。 | Good \| OK |', index)
+        self.assertIn('## Recently closed', index)
+        self.assertIn('[new-close]', index)
+        self.assertEqual(sum(line.startswith('| 20') for line in index.splitlines()), 30)
+        self.assertNotIn('Next sentence', index)
+        self.assertNotIn('ignored', index)
+        self.assertNotIn('好', index)
+        self.assertIn(f'(index/{day[:6]}.md)', index)
+        self.assertIn('好' * 99 + '… |', (self.folder / f'index/{day[:6]}.md').read_text())
+        self.assertEqual(before, {p: p.read_bytes() for p in before})
+
+    def test_long_section_warnings_and_plan_data_rows(self):
+        self.cw('project', 'new', 'demo')
+        hub = self.root / 'cowork/projects/demo/README.md'
+        rows = ''.join(f'| {i} | short |\n' for i in range(20))
+        for path in (self.record('open'), self.record('done', status='closed'), hub):
+            text = path.read_text()
+            for title in (('Decisions',) if path == hub else ('Goal', 'State', 'Handover', 'Receipts')):
+                body = '\n'.join(title[0] * size for size in (300, 301, 333)) + '\n'
+                text = records.replace_section(text, title, body)
+            path.write_text(text)
+        hub.write_text(hub.read_text().replace('## Resources', rows + '## Resources'))
+        self.assertNotIn('Plan has', self.cw('lint').stdout)
+        hub.write_text(hub.read_text().replace('## Resources', '| ' + 'x' * 301 + ' |\n## Resources'))
+        warnings = [line for line in self.cw('lint').stdout.splitlines() if 'over 300 characters' in line]
+        self.assertEqual(len(warnings), 5, warnings)
+        for title in ('Goal', 'State', 'Handover', 'Decisions'):
+            self.assertEqual(sum(f'{title} 2 over 300 characters (longest 333)' in line for line in warnings), 1)
+        self.assertTrue(any('Plan has 21 rows (guideline 20), 1 over 300 characters (longest 305)' in line
+                            for line in warnings))

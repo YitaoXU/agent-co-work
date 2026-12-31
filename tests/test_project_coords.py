@@ -255,7 +255,7 @@ class ProjectCoordinatorTests(unittest.TestCase):
                 with self.subTest(flag=flag, rollback=rollback), mock.patch.dict(os.environ, env), \
                         mock.patch.object(handover.herdr, 'hc', side_effect=lookup), \
                         mock.patch.object(handover, 'handover_pack'), \
-                        mock.patch.object(handover.report, 'send_report', return_value=(True, '')) as send, \
+                        mock.patch.object(handover.report, 'retry_report', return_value=(True, '')) as send, \
                         mock.patch.object(core, 'write', fail_address if rollback else write):
                     if rollback:
                         with self.assertRaisesRegex(OSError, 'address failed'):
@@ -315,7 +315,7 @@ class ProjectCoordinatorTests(unittest.TestCase):
         path = test_cw.pending_successor(self.root)
         env = {'COWORK_TASK': str(path), 'HC_TERMINAL_ID': 't2'}
         args = cli.parser().parse_args(['handover', '--accept', '--notify'])
-        with mock.patch.dict(os.environ, env), mock.patch.object(handover.report, 'send_report',
+        with mock.patch.dict(os.environ, env), mock.patch.object(handover.report, 'retry_report',
                                                                side_effect=OSError('interrupted')):
             with self.assertRaisesRegex(OSError, 'interrupted'):
                 handover.handover(self.root, args)

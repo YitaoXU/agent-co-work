@@ -1,5 +1,7 @@
 ---
 task: {task}
+title:
+result:
 kind: {kind}
 project: {project}
 line: {line}

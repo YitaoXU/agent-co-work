@@ -1,51 +1,44 @@
 # Plan NNN: <title>, brief
 
-Role: `<seat>` (`<agent> <model> <effort>`). Task file: `cowork/projects/<project>/<yyyymmdd>/<task>.md`. Plan/subgoal: `<plan-path>#<section>` (1-line pointer; cite instead of copying spec). Experiment tier (optional): `<Pilot (Green) | Exploration (Yellow) | Formal (Red)>`.
+Role: `<seat>` (`<agent> <model> <effort>`). Task file: `cowork/projects/<project>/<yyyymmdd>/<task>.md`. Plan/subgoal: `<plan-path>#<section>` (1-line pointer; cite instead of copying spec). Tier (optional): `<Pilot (Green) | Exploration (Yellow) | Formal (Red)>`.
 
 ## Goal
 
-State the question this answers or the deliverable it produces, and why it matters for the plan, in one or two sentences.
-
-## Inputs
-
-- Frozen Layer-1 infra (when running jobs): `<entry point>` at commit `<SHA>` (verify clean/exact SHA before launch; never rewrite monitoring, eviction, or hard-budget guards per task).
-- Auditor minimal pack (when `seat: auditor`): `<git diff / commit range>`, `<SHA & dependency manifest>`, `<evidence paths>` (read only cited inputs; no full-repo or history scans).
-- List exact paths, existing entry points, commits, and budgets; leave nothing the agent has to search for. Read a doc's summary or TOC first and open sections only on demand.
+State the question or deliverable, and why it matters for the plan, in 1–2 plain sentences.
 
 ## Steps
 
-1. **<location and path>** <action with the exact command>. Done when <observable condition has been used or verified>.
-2. **<location and path>** <next action with the exact command>. Done when <observable condition has been used or verified>.
+1. **<location/path>** <exact action or command>. Done when <observable condition is verified>.
+2. **<location/path>** <next action or command>. Done when <observable condition is verified>.
 
-Write one action per step. Name phase transitions, who acts and which reports are required (name the discussion seat here if worker results go to it). Send one plain `cw report` per stage/completion (no split `PASS` + `Wrap-up` double wakes or `"registered"`/`"locked"` plain wakes), stops, decisions, sync, gates (early acceptance, awaited phases/jobs, `next`), and idle/waiting; use `--to <task>` to report worker results or science questions to the named discussion seat or for authorized worker↔auditor narrow-fix loops (recording a silent coordinator FYI; plain `cw report` stays mandatory for audit verdicts, stops, blockers, failed gates, GPU, locks, permissions, env, or budget) and `--urgent` strictly for stop-now emergencies. Lock release with evidence is its phase report. Keep internal progress in State. Use `--fyi` only when nobody acts. Avoid "if needed", "as appropriate", and "consider"; decide every choice or give a default. Each gate states what it rules out and what happens on failure; calibrate stop thresholds against a control in the same setting.
+Write one instruction per line. Name phase transitions, owners, required reports, and any discussion seat receiving results. Follow `cowork-worker` and `cowork-seat` step 8 for reporting (plain `cw report`, `--to <task>`, `--urgent`, `--fyi`, `cw lock release --evidence`; routine progress in `State`; no duplicate plain report). Decide every choice or give a default (no "if needed", "as appropriate", "consider"). Each gate states what it rules out, failure action, and control calibration in the same setting.
+
+## Inputs, history, and evidence
+
+- Exact paths, entry points, commits, and budgets (nothing to search for). Read summary or TOC first; open sections on demand.
+- Frozen Layer-1 infra (jobs): `<entry point>@<SHA>` — verify clean/exact SHA before launch; never rewrite monitoring, eviction, or hard-budget guards (escalate to Red if infra must change).
+- Auditor minimal pack (`seat: auditor`): `<git diff / range>`, `<SHA & deps>`, `<evidence paths>` (cited inputs only; no repo/history scans).
+- Permission history, budget history, and evidence lists go here, below the steps.
 
 ## Non-goals and constraints
 
-- Files allowed to change: `<exact paths>`; do not touch `<out-of-scope paths>`.
-- Frozen Layer-1 infra guard: use `<entry point>@<SHA>` as-is (verify before launch; no per-task monitoring/eviction/hard-budget guard rewrites; escalate to Red if infra changes are needed).
-- Budget limits: `<time / GPU / tokens; Task / Agent / Resource concurrency caps; reuse warm worker on this line; no autonomous extra seats or worktrees; optional bounded read-only helpers: default 0 — if authorized: local readers <=2 total, <=2 concurrent, 90 s, 12k combined tokens, read <paths> only; stop & join before handover/close>`.
-- Actions not allowed: `<e.g. staging/commits, schema or seat edits>`; put disposable scratch and test fixtures in `.tmp/<task>/`.
+- Allowed files: `<exact paths>`; do not touch `<out-of-scope paths>`.
+- Budget limits: `<time / GPU / tokens; Task / Agent / Resource caps; reuse warm worker; no autonomous seats or worktrees; bounded read-only helpers: default 0 — opt-in: local readers <=2 total, <=2 concurrent, 90 s, 12k combined tokens, read <paths> only; stop & join before handover/close>`.
+- Disallowed actions: `<e.g. staging/commits, schema/seat edits>`; scratch/fixtures go in `.tmp/<task>/`.
 
 ## Acceptance checks
 
 - `<exact command>` -> `<expected exit code or output>`.
-- `git diff --check` -> clean, and only the allowed files above changed.
+- `git diff --check` -> clean; only allowed files changed.
 
 ## Stop and report if
 
-List conditions whose outcome changes a conclusion or what runs next. At a stop, write `BLOCKED: <reason>` in the task's State and run `cowork/cw report "<conclusion>; <evidence path>"`.
+Conditions that change a conclusion or next step. Write `BLOCKED: <reason>` in `State` and run `cowork/cw report "<conclusion>; <evidence path>"`.
 
 ## Outputs
 
-For sweeps, name a compact readout (<50 lines) with counts, exclusions, failures, units, outcome rows and raw paths/row IDs alongside raw data. List exact paths of all files this task writes, including records and durable evidence (default `output/<project>/<yyyymmdd>/<task>/`, subject to the AGENTS.md layout). These exact Brief paths take precedence over defaults; preserve existing citations. Omit an extra `summary.md` unless it is an explicit deliverable ("Write once": `## Wrap-up` owns conclusion, next action, decision, and evidence reference).
-A `worker-light` Brief names every file to touch. A `worker-text` Brief names the sources, target deliverable and audience. Include an example when the output format is unclear.
+Exact paths this task writes (Brief wins over `output/<project>/<yyyymmdd>/<task>/` and `AGENTS.md`; preserve citations). Sweeps name a `<50`-line readout (counts, exclusions, failures, units, outcome rows, raw paths/row IDs) with raw data. Omit `summary.md` unless a deliverable (open `<=8` lines, explain labels: `cowork-worker`). `worker-light`: every file; `worker-text`: sources, deliverable, audience; add an example if unclear.
 
 ## Completion summary
 
-Write once: `## Wrap-up` in the task record owns conclusion, next action, decision, and evidence reference (do not duplicate it in an extra `summary.md` unless required as a deliverable). Fill `## Wrap-up`, then run `cowork/cw report "<conclusion>; <evidence path>"` (1-line conclusion + evidence path only, no prose walls):
-
-- Result: what was carried out and verified.
-- Where: output paths, evidence, and commits.
-- lesson: <one to three lesson lines>.
-- Proposed next: the next action for the coordinator to review.
-- User decision: pending until the user decides.
+Write once in `## Wrap-up`, then run `cowork/cw report "<conclusion>; <evidence path>"` (1 line): Result, Where, `- lesson:` (1–3), Proposed next, User decision (pending).

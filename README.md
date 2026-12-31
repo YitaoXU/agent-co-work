@@ -138,8 +138,8 @@ Installing agent-co-work adds collaboration records, outputs, and optional plan 
 │   ├── seats.tsv, coordinator.addr      # seat table; <project|*> <t-id> <name> addresses
 │   ├── README.md                        # generated overview of active/recent records
 │   ├── projects/<project>/              # per-project folder (_misc when project-less)
-│   │   ├── README.md                    # Direction, Plan, Resources, Decisions
-│   │   ├── history.md, INDEX.md         # archived Decisions; generated index
+│   │   ├── README.md                    # open Plan rows, Direction, Resources, one-line Decisions
+│   │   ├── history.md, INDEX.md, index/ # verbatim history; generated task index & monthly pages
 │   │   └── <yyyymmdd>/<task>.md           # task and step records
 │   ├── locks/                           # serialized exclusive-resource lock files
 │   └── lessons/                         # daily Wrap-up lessons and distilled README
@@ -149,7 +149,7 @@ Installing agent-co-work adds collaboration records, outputs, and optional plan 
 └── .worktrees/                          # ignored isolated task checkouts (remove at merge)
 ```
 
-Records sit at `cowork/projects/<project>/<yyyymmdd>/<task>.md` (folder from the task's project, then its parent's, else `_misc`) and never move; `cw index` generates each project's `INDEX.md`. One optional `cowork-outputs: <template>` line in `AGENTS.md` overrides the default output path; a Brief-named path always wins. Ignored evidence is local and needs your own backup policy; `.tmp/` and `.worktrees/` are not durable (export needed evidence first, remove worktrees at merge). Rules and the full path table: [records layout](guide/reference.md#records-layout-and-git-workflow).
+Records sit at `cowork/projects/<project>/<yyyymmdd>/<task>.md` (folder from the task's project, then its parent's, else `_misc`) and never move; `cw index` generates each project's `INDEX.md` (open tasks, 30 recently closed tasks with plain titles and results, and monthly `index/<yyyymm>.md` pages (generated pages start with a generated-by comment; `cw index` never replaces a symlink or a month page it did not write) — replacing hand-kept output lists). One optional `cowork-outputs: <template>` line in `AGENTS.md` overrides the default output path; a Brief-named path always wins. Ignored evidence is local and needs your own backup policy; `.tmp/` and `.worktrees/` are not durable (export needed evidence first, remove worktrees at merge). Rules and the full path table: [records layout](guide/reference.md#records-layout-and-git-workflow).
 
 See [consolidation](skills/cowork-consolidate/SKILL.md) for each class's lifecycle, length guideline, and archive destination.
 

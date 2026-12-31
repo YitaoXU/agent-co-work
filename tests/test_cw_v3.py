@@ -307,7 +307,7 @@ class V3Tests(unittest.TestCase):
             snapshots.append((address, (self.root / 'cowork/locks/gpu').read_text()))
             return False, 'simulated send failure'
         with mock.patch.dict(os.environ, {'COWORK_TASK': str(a), 'HC_TERMINAL_ID': 't2'}), \
-             mock.patch.object(report, 'send_report', side_effect=send), \
+             mock.patch.object(report, 'retry_report', side_effect=send), \
              mock.patch.object(herdr, 'hc', return_value={'state': 'live'}):
             self.assertEqual(locks.resource_lock(self.root, args), 3)
         self.assertEqual([address for address, _ in snapshots], ['t9', 't1'])

@@ -20,23 +20,23 @@ Limits: <tokens, time, cost; 3D caps — Task concurrency (research lines), Agen
 
 3. **Approve once.** Show the task list (seat + model/effort each) and plan. Remind `/compact` before "go" only per [cowork-seat](../cowork-seat/SKILL.md) step 6. One user "go" approves all listed Briefs and extras: run `cw set` for `approved: user, <date>` (note `away plan` in State) and `status: approved` on `away.md` and queued tasks. Start nothing outside the queue.
 4. **During.** Ask no user questions or approvals; follow quiet-coordinator. The window ends only on explicit user return or end-away; mid-window user answers act as pre-answers (apply, log `decided`, continue queue, no return summary).
-   - **Concurrency & seats**: enforce Task, Agent, and Resource `Limits:` separately (never spawn seats or worktrees beyond Limits); reuse warm owner-workers and do not start downstream short-cache/`agy` seats early ([cowork](../cowork/SKILL.md#seats)).
-   - **Unforeseen issues**: approved Green runs proceed automatically; away mode never invents new gates, audits, or sign-off flows. Hard questions (science, scope, budget, risk, failed gate) or unauthorized deletions, data moves, destructive Git, pushes, or external writes park the task (`status: blocked`, `BLOCKED:` in State, log `parked`); continue independent tasks. Other unforeseen items take the reversible conservative choice (`decided`).
-   - **Context & handover**: keep State current and reads bounded; never self-poll `hc read --lines 0`; follow [cowork](../cowork/SKILL.md#size-limits-consolidation-and-handover) and [cowork-seat](../cowork-seat/SKILL.md) step 6.
-   - **Monitoring, reporting & closure**: follow [cowork-worker](../cowork-worker/SKILL.md#reports-and-stops) and [cowork-worker](../cowork-worker/SKILL.md#locks-and-jobs) (routine progress in `State`; no short polling). Never attach `cw monitor` to `away.md` or coordinator seats/terminals. Keep global `cw watch` and idle-safe `.inbox/` alerts active while tasks run. Close accepted tasks without pending decisions per `cowork`; leave the rest at `wrap-up`; Takeaways wait for the user.
-   - **Quiet gap**: before a long idle gap or once all queued tasks and detached jobs finish or park, update `away.md` State and `away/log.md`, archive `State` (<=3 lines), refresh `Handover` without launching an idle successor, and end turn silently.
+   - **Concurrency & seats**: enforce Task, Agent, and Resource `Limits:` separately (never exceed Limits); seat reuse and launch timing follow [cowork](../cowork/SKILL.md#seats).
+   - **Unforeseen issues**: approved Green runs proceed automatically; never invent new gates, audits, or sign-off flows. Hard questions ([cowork-worker](../cowork-worker/SKILL.md#work)) or unauthorized deletions, data moves, destructive Git, pushes, or external writes park the task (`status: blocked`, `BLOCKED:` in State, log `parked`); continue independent tasks. Other unforeseen items take the reversible conservative choice (`decided`).
+   - **Context & handover**: follow [cowork](../cowork/SKILL.md#size-limits-consolidation-and-handover) and [cowork-seat](../cowork-seat/SKILL.md) step 6.
+   - **Monitoring, reporting & closure**: follow [cowork-worker](../cowork-worker/SKILL.md#reports-and-stops) and [locks/jobs](../cowork-worker/SKILL.md#locks-and-jobs). Never attach `cw monitor` to `away.md` or coordinator seats/terminals. Keep `cw watch` and `.inbox/` alerts active while tasks run. Close accepted tasks without pending decisions per `cowork`; leave the rest at `wrap-up`; Takeaways wait for the user.
+   - **Quiet gap**: before a long idle gap or once all queued tasks and detached jobs finish or park, update `away.md` State and `away/log.md`, stage per [cowork-seat](../cowork-seat/SKILL.md) step 6, run `cowork/cw compact` last (`claude`/`agy` coordinators), and end turn silently.
    - **Event log**: append 1 line per event to `output/<project>/<yyyymmdd>/away/log.md`:
 
 ```text
 - <time> [decided|parked|issue|done|check] <task>: <what>; <evidence>
 ```
 
-5. **Return.** When the user returns or ends away, first send this summary in the user's language (translating headings), then continue. Fill `away.md` Wrap-up and set `status: wrap-up` until the user answers; never infer decisions.
+5. **Return.** When the user returns or ends away, first send this summary in plain words in the user's language (translate headings; explain any label at first use per [cowork-worker](../cowork-worker/SKILL.md#outputs)), then continue. Fill `away.md` Wrap-up and set `status: wrap-up` until the user answers; never infer decisions.
 
 ```markdown
 Window: <start to return>; Queue progress: <n/m completed>
 1. Done
-   <each task: result; evidence path>
+   <each task: plain result and whether it can be used; evidence path>
 2. Decided for you
    <each pre-answer or default applied, for review>
 3. Current phase

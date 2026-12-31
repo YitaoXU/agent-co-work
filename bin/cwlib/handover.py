@@ -466,7 +466,7 @@ def accept_handover(root, args, caller, outgoing, scope, successor=None):
         rename_caller(caller, name, info)
         if not skipped:
             message = f'[{path.stem}] {conclusion}'
-            delivered, detail = report.send_report(previous, message, deadline=deadline)
+            delivered, detail = report.retry_report(previous, message)
             outcome = 'delivered' if delivered else 'undelivered'
             line = f'HANDOVER acceptance to {previous} ({outcome}): {conclusion}'
             if detail:

@@ -48,17 +48,10 @@ def watch_lease(path, message):
 
 
 def restart_warning(info):
-    missing = [label for key, label in (('monitor_timers', 'monitor timers'),
-                                       ('compact_read_receipts', 'compact read receipts'),
-                                       ('monitor_on_file', 'on-file monitors'),
-                                       ('idle_inbox', 'idle-safe inbox'),
-                                       ('peer_alerts', 'peer report alerts'))
-               if not info.get(key)]
-    if not missing:
+    if info.get('compact') is True:
         return ''
     mode = ' --notify-only' if '--notify-only' in (info.get('argv') or []) else ''
-    labels = ' and '.join(missing) if len(missing) < 3 else ', '.join(missing[:-1]) + ' and ' + missing[-1]
-    warning = f'! watcher lacks {labels}'
+    warning = '! watcher needs restart'
     if not info.get('managed'):
         return f'{warning}; interrupt the foreground watcher and restart it manually in its previous mode{mode}'
     return f"{warning}; run 'cowork/cw watch stop' then 'cowork/cw watch start{mode}'"
@@ -142,7 +135,7 @@ def manage_watch(root, action, notify_only=False, caller_info=None):
 async def watch_hc(*args, raw=False):
     child = await asyncio.create_subprocess_exec('hc', *args, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     try:
-        out, err = await asyncio.wait_for(child.communicate(), 70 if args[0] == 'send' else 5)
+        out, err = await asyncio.wait_for(child.communicate(), core.SEND_TIMEOUT if args[0] == 'send' else 5)
     finally:
         if child.returncode is None:
             try:
@@ -158,6 +151,62 @@ async def watch_hc(*args, raw=False):
             error = {}
         raise core.HCError(f'hc {args[0]} failed ({child.returncode}): {detail}', error)
     return out.decode() if raw else json.loads(out)
+
+
+def empty_prompt(agent, screen):
+    rule = r'─{4,}'
+    if agent == 'claude':
+        title = r'(?: [\w.-]+ ─+)?'
+        status = r'(?: *\[[^\n\]]+\] [█░]+ \d+% \| [^\n]+\n)?'
+        footer = r' *⏵⏵ auto mode on (?:\(shift\+tab to cycle\)(?: · ← for agents)?|· \d+ shells? · (?:[^\n]* · )?↓ to manage)'
+        block = rf'{rule}{title}\n❯[ \xa0]*\n{rule}\n{status}{footer}'
+    elif agent == 'agy':
+        task = r' *● \[\d\d:\d\d:\d\d\] [^\n]+ running *\n'
+        footer = r'Gemini[^\n]* \| ctx \[[^]\n]+\](?: \d+(?:\.\d+)?%[^\n]*)?'
+        block = rf'{rule}\n>[ \xa0]*\n{rule}\n(?:(?:{task})+{rule}\n)?{footer}'
+    else:
+        return False
+    return re.search(rf'(?m)^{block}\s*\Z', screen) is not None
+
+
+def compact_owner(root, path, tid, live):
+    values = task_records.load_task(root, path)[2]
+    if (not task_records.is_coordinator_seat(values) or values['status'] == 'closed'
+            or tid != task_records.task_terminal(values) or tid not in {a for a, _ in coords.coordinator_rows(root).values()}):
+        raise core.CWError('Only the owning coordinator can request compact.')
+    if not live or live.get('state') != 'live' or live.get('address') != tid or type(live.get('turn')) is not int:
+        raise core.CWError('Terminal unavailable.')
+    if not live.get('pid') or live.get('created_ms') is None:
+        raise core.CWError('Missing terminal identity.')
+    agent = {'claude-code': 'claude', 'antigravity': 'agy'}.get((live.get('status') or {}).get('app'))
+    return [agent, live['created_ms'], live['pid'], values.get('session')]
+
+
+def request_compact(root):
+    tid = os.environ.get('HC_TERMINAL_ID', '')
+    held, owner = watch_lock_info(root / 'cowork/.watch.lock')
+    if not held or not owner.get('compact') or not owner.get('started'):
+        raise core.CWError('Please restart the watcher with compact support.')
+    if not re.fullmatch(core.TID_RE, tid):
+        raise core.CWError('Compact requires a coordinator terminal.')
+    path = coords.own_task(root, sync=False)
+    live = herdr.terminal(herdr.hc('get', tid, '--json'))
+    agent, _, _, session = compact_owner(root, path, tid, live)
+    if not agent:
+        raise core.CWError('Compact supports Claude and agy only. Codex cannot distinguish an empty prompt from a draft.')
+    sid = os.environ.get('CLAUDE_CODE_SESSION_ID' if agent == 'claude' else 'ANTIGRAVITY_CONVERSATION_ID')
+    if not sid or session not in (None, '-', f'{agent}:{sid}') or monitor.agent_state(live) != 'working':
+        raise core.CWError('Expected the active coordinator session during its turn.')
+    task_records.update_task(root, path, lambda text: coords.with_session(path, text))
+    binding = compact_owner(root, path, tid, live)
+    if binding[-1] != f'{agent}:{sid}':
+        raise core.CWError('Cannot identify coordinator session.')
+    request = dict(started=owner['started'], task=str(path.relative_to(root)), binding=binding, turn=live['turn'], until=time.time() + 600)
+    marker = report.inbox_directory(root) / f'compact.{tid}'
+    with core.directory_lock(root / 'cowork'):
+        if marker.exists() or marker.is_symlink():
+            raise core.CWError('Compact already pending.')
+        core.write(root, marker, json.dumps(request))
 
 
 def runtime_cw_keys(root, screen, status):
@@ -243,6 +292,7 @@ class WatchEvents:
         self.record_paths = {}
         self.refresh_after = 0
         self.seq = -1
+        self.started = None
         self.heartbeat = False
         self.reported = {}  # tid -> plain report lines when it went working after its last idle episode
         self.idle_since = {}
@@ -277,12 +327,12 @@ class WatchEvents:
             return None
         return sender, text, values
 
-    async def inbox(self):
+    async def inbox(self, *, nowait=False):
         groups = {}
         folder = report.inbox_directory(self.root)
-        if not any(folder.glob('*.json')):
+        if not nowait and not any(folder.glob('*.json')):
             return groups
-        async with monitor.timer_lock(self.root):
+        async with monitor.timer_lock(self.root, nowait=nowait):
             with report.inbox_files(self.root) as (directory, names):
                 for name in names:
                     path = folder / name
@@ -303,23 +353,26 @@ class WatchEvents:
                 continue
             sender, text, values = pending
             label = item.get('dest_label', 'coordinator')
-            directed = item['directed'] or (outcome == 'undelivered' and not expired)
+            route = report.resolve_destination(self.root, item) if outcome == 'delivered' else dest
+            directed = route != dest or item['directed'] or (outcome == 'undelivered' and not expired)
             destination = f'{label} ({dest})' if directed else None
             line = report.receipt(item['text'], outcome, destination, detail,
                                   marker if outcome == 'delivered' else '')
             updated = task_records.receipt_append(text, line, outcome)
             copy = None
-            if outcome == 'undelivered' and 'fallback_project' in item:
-                # Replace the failed peer with one durable, logically routed coordinator copy.
+            if route != dest and (route != '-' or 'fallback_project' not in item):
+                copy = {k: v for k, v in item.items() if not k.startswith('_')}
+                copy['directed'] = True
+            elif (outcome == 'undelivered' or route != dest) and 'fallback_project' in item:
                 copy = dict(sender_task=item['sender_task'], sender_identity=item['sender_identity'],
                             dest_kind='coordinator', dest_project=item['fallback_project'],
                             directed=True, include_fyi=False, text=item['text'], enqueued_at=time.time(),
-                            message=report.fallback_message(item['message'], label, detail))
-                coordinator = report.resolve_destination(self.root, copy)
-                if report.is_self_copy(values, task_records.task_terminal(values), coordinator):
+                            message=item['message'] if route != dest else report.fallback_message(item['message'], label, detail))
+                label, route = 'coordinator', report.resolve_destination(self.root, copy)
+                if report.is_self_copy(values, task_records.task_terminal(values), route):
                     copy = None
             if copy:
-                report.publish(self.root, sender, text, copy, f'coordinator ({coordinator})', prior=updated)
+                report.publish(self.root, sender, text, copy, f'{label} ({route})', prior=updated)
                 self.rerouted = True
                 if self.inbox_due:
                     self.inbox_due.set()
@@ -389,6 +442,21 @@ class WatchEvents:
         self.finish_locked(dest, duplicates, 'delivered', 'recent duplicate')
         return messages, batch
 
+    async def send_routed(self, dest, batch, wire, state):
+        attempt = self.hc(*monitor.send_args(dest, wire, state))
+        if not batch:  # Standalone alerts have no queued routes to re-resolve.
+            return await attempt
+        send = asyncio.create_task(attempt)
+        try:
+            while not (await asyncio.wait([send], timeout=2))[0]:
+                if any(report.resolve_destination(self.root, item) != dest for _, item, _ in batch):
+                    raise asyncio.TimeoutError('route changed')
+            return send.result()
+        finally:
+            if not send.done():
+                send.cancel()
+                await asyncio.gather(send, return_exceptions=True)
+
     async def dispatch(self, dest, items, alerts):
         def contended():
             raise BlockingIOError
@@ -435,17 +503,7 @@ class WatchEvents:
         self.inflight.update(claimed)
         try:
             try:
-                await self.hc(*monitor.send_args(dest, wire, monitor.agent_state(live)))
-            except asyncio.CancelledError:
-                # Only watcher shutdown can cancel an owned send. Never wait on a
-                # lifecycle lock held by the process stopping this watcher.
-                detail = f'delivery unconfirmed on shutdown; inspect hc read {dest} --lines 100'
-                try:
-                    with core.directory_lock(self.root / 'cowork', on_wait=contended):
-                        self.finish_locked(dest, batch, 'undelivered', detail)
-                except BlockingIOError:
-                    print(f'Inbox {dest}: {detail}', flush=True)
-                raise
+                await self.send_routed(dest, batch, wire, monitor.agent_state(live))
             except (core.CWError, OSError, ValueError, asyncio.TimeoutError) as exc:
                 if monitor.busy_error(exc):
                     self.busy.add(dest)
@@ -455,31 +513,89 @@ class WatchEvents:
                     self.inflight.difference_update(claimed)
                     await self.missing(dest, items)
                     return False
-                detail = f'delivery unconfirmed; inspect hc read {dest} --lines 100: {str(exc) or type(exc).__name__}'
-                await self.finish(dest, batch, 'undelivered', detail)
-                raise
+                confirmed = False
+                if isinstance(exc, asyncio.TimeoutError) and batch:
+                    try:
+                        for check in range(2):
+                            if check:
+                                await asyncio.sleep(3)
+                            screen = await self.hc('read', dest, '--lines', '100', raw=True)
+                            confirmed = report.delivery(live.get('turn'), await self.probe(dest), screen, wire)
+                            if confirmed is not None:
+                                break
+                    except (core.CWError, OSError, ValueError, KeyError, asyncio.TimeoutError):
+                        confirmed = False
+                # A cancelled producer cannot revalidate the original combined wire.
+                if confirmed is None and not any(f.cancelled() for f, _, _ in alerts):
+                    return False
+                if not confirmed:
+                    detail = f'delivery unconfirmed; inspect hc read {dest} --lines 100: {str(exc) or type(exc).__name__}'
+                    await self.finish(dest, batch, 'undelivered', detail)
+                    raise
             self.recent.update(dict.fromkeys(messages, time.monotonic()))
-            await self.finish(dest, batch, 'delivered')
+            try:
+                await self.finish(dest, batch, 'delivered')
+            except asyncio.CancelledError:
+                # Stop holds the receipt lock. Only retire items after confirmed delivery.
+                for path, item, _ in batch:
+                    report.unlink_inbox_item(path, item)
+                    print(f'Inbox {dest} on shutdown: delivered, inspect receipt for {path.name}', flush=True)
+                raise
             return True
         finally:
             self.inflight.difference_update(claimed)
 
+    async def compact(self, tid, path, pending):
+        try:
+            request = json.loads(core.read(core.inside(self.root, path)))
+            if request['started'] != self.started:
+                raise core.CWError('watcher restarted')
+            if pending or time.time() >= request['until']:
+                raise core.CWError('message waiting or request expired')
+            live = await self.probe(tid)
+            binding = compact_owner(self.root, request['task'], tid, live)
+            if binding != request['binding'] or binding[0] not in ('claude', 'agy'):
+                raise core.CWError('terminal or session changed')
+            state = monitor.agent_state(live)
+            if state == 'working' and live['turn'] == request['turn']:
+                return
+            if state not in ('idle', 'done') or live['turn'] != request['turn'] + 1:
+                raise core.CWError('unexpected state or turn')
+            if tid in await self.inbox(nowait=True):
+                raise core.CWError('message waiting')
+            screen = await self.hc('read', tid, '--lines', '0', raw=True)
+            if not empty_prompt(binding[0], screen):
+                raise core.CWError('draft, menu or unknown prompt')
+            current = await self.probe(tid)
+            if (tid in await self.inbox(nowait=True) or self.alerts.get(tid) or time.time() >= request['until']
+                    or current != live or binding != compact_owner(self.root, request['task'], tid, current)):
+                raise core.CWError('message or terminal change')
+            path.unlink()
+            path = None
+            await asyncio.wait_for(self.hc(*monitor.send_args(tid, '/compact', state)), 10)
+            print(f'Compact {tid}: sent', flush=True)
+        except (core.CWError, OSError, ValueError, KeyError, TypeError, asyncio.TimeoutError) as exc:
+            if path:
+                path.unlink(missing_ok=True)
+            print(f'Compact {tid}: dropped ({str(exc) or type(exc).__name__})', flush=True)
+
     async def flush_dest(self, dest, items):
         async with self.gates.setdefault(dest, asyncio.Lock()):
             alerts = self.alerts.pop(dest, [])
+            sent = False
             try:
+                path = report.inbox_directory(self.root) / f'compact.{dest}'
+                if path.is_file() and not path.is_symlink():
+                    await self.compact(dest, path, items or alerts)
+                    if not items and not alerts:
+                        return
                 sent = await self.dispatch(dest, items, alerts)
-            except asyncio.CancelledError:
-                for future, _, _ in alerts:
-                    if not future.done():
-                        future.set_result(False)
-                raise
             except (core.CWError, OSError, ValueError, KeyError, TypeError, asyncio.TimeoutError) as exc:
                 print(f'Inbox delivery to {dest}: {exc}', flush=True)
-                sent = False
-            for future, _, _ in alerts:
-                if not future.done():
-                    future.set_result(sent)
+            finally:
+                for future, _, _ in alerts:
+                    if not future.done():
+                        future.set_result(sent)
 
     def start_flush(self, dest, items):
         # The watcher owns the shared send and receipt commit, independent of every
@@ -502,15 +618,20 @@ class WatchEvents:
         finally:
             future.cancel()
 
-    async def flush_inbox(self):
+    async def flush_inbox(self, *, wait=True):
         self.recent = {k: t for k, t in self.recent.items() if time.monotonic() - t < 20}
         # A dead quiet peer can create one coordinator copy. Give it a turn now,
         # after all peer gates have been released, even with no further events.
         for _ in range(2):
             self.rerouted = False
             groups = await self.inbox()
+            for request in report.inbox_directory(self.root).glob('compact.t*'):
+                if re.fullmatch(core.TID_RE, request.suffix[1:]) and not request.is_symlink():
+                    groups.setdefault(request.suffix[1:], [])
             jobs = [self.start_flush(dest, items) for dest, items in groups.items()
                     if dest not in self.gates or not self.gates[dest].locked()]
+            if not wait:
+                return
             if jobs:
                 await asyncio.gather(*(asyncio.shield(job) for job in jobs))
             if not self.rerouted:
@@ -521,7 +642,7 @@ class WatchEvents:
         self.inbox_due = asyncio.Event()
         while True:
             try:
-                await self.flush_inbox()
+                await self.flush_inbox(wait=False)
             except (core.CWError, OSError, ValueError, KeyError) as exc:
                 print(f'Inbox: {exc}', flush=True)
             try:
@@ -912,7 +1033,7 @@ class WatchEvents:
         print(f'Notified {dest}: {note}', flush=True)
         return True
 
-    async def check_locks(self):
+    async def check_locks(self, *, wait=True):
         """Alert a project coordinator once per episode about an idle holder or a stalled queue head."""
         now = time.monotonic()
         if now < self.locks_due:
@@ -947,18 +1068,33 @@ class WatchEvents:
                 if start is None or now - start < 600 or key in self.lock_alerted or dest == '-':
                     continue
                 note = f'[cw watch] {note} for >=10 min; check it per skill cowork.'
-                def valid():
+                def valid(path=path, record=record, dest=dest, holder=holder, since=since,
+                          successor=successor, tid=tid if holder != '-' else None, start=start):
                     current = locks.read_lock(core.inside(self.root, path))
                     route = (coords.coordinator_address(self.root, record) if record
                              else coords.coordinator_rows(self.root)['*'])
                     return (route[0] == dest and (current[0], current[1], current[3]) == (holder, since, successor)
                             and (holder == '-' or self.idle_since.get(tid) == start))
 
-                if not await self.notify(dest, note, valid):
-                    self.locks_due = now + 2
-                    continue
                 self.lock_alerted.add(key)
-                print(f'Notified {dest}: {note}', flush=True)
+                async def alert(key=key, dest=dest, note=note, valid=valid):
+                    sent = False
+                    try:
+                        sent = await self.notify(dest, note, valid)
+                        if sent:
+                            print(f'Notified {dest}: {note}', flush=True)
+                    except (core.CWError, OSError, ValueError, KeyError, asyncio.TimeoutError) as exc:
+                        print(f'Lock alert {dest}: {exc}', flush=True)
+                    finally:
+                        if not sent:
+                            self.lock_alerted.discard(key)
+                            self.locks_due = time.monotonic() + 2
+                if wait:
+                    await alert()
+                else:
+                    job = asyncio.create_task(alert())
+                    self.jobs.add(job)
+                    job.add_done_callback(self.jobs.discard)
             except (core.CWError, OSError, ValueError, KeyError, asyncio.TimeoutError) as exc:
                 print(f'Watcher lock check {path.name}: {exc}', flush=True)
         self.lock_seen = {key: value for key, value in self.lock_seen.items() if key in seen}
@@ -997,8 +1133,7 @@ async def watch_foreground(root, notify_only):
         current = herdr.terminal(herdr.hc('get', tid, '--json')) if tid else {}
         labels = current.get('labels') or {}
         argv = current.get('argv')
-        info = dict(tid=tid, pid=os.getpid(), monitor_timers=True, compact_read_receipts=True, monitor_on_file=True, idle_inbox=True,
-                    peer_alerts=True, name=current.get('name') or 'foreground',
+        info = dict(tid=tid, pid=os.getpid(), idle_inbox=True, compact=True, name=current.get('name') or 'foreground',
                     space=labels.get('herdr.space'), started=dt.datetime.now(dt.timezone.utc).isoformat(),
                     created_ms=current.get('created_ms'), argv=argv if argv == watcher_command(root, notify_only) else None,
                     managed=labels.get('cowork.watch') if argv == watcher_command(root, notify_only) else None)
@@ -1007,10 +1142,11 @@ async def watch_foreground(root, notify_only):
         json.dump(info, lock)
         lock.flush()
         watcher = WatchEvents(root, notify_only)
+        watcher.started = info['started']
         loop, task = asyncio.get_running_loop(), asyncio.current_task()
         for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
             loop.add_signal_handler(sig, task.cancel)
-        timer = asyncio.create_task(monitor.run(root, watch_hc, watcher.check_locks, watcher.notify))
+        timer = asyncio.create_task(monitor.run(root, watch_hc, lambda: watcher.check_locks(wait=False), watcher.notify))
         inbox = asyncio.create_task(watcher.inbox_timer())
         try:
             await watcher.follow()

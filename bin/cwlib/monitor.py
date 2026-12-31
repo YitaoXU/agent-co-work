@@ -58,22 +58,6 @@ def busy_error(exc):
     return isinstance(exc, core.HCError) and exc.error.get('kind') in ('status_mismatch', 'blocked')
 
 
-async def notify_once(hc, dest, note, check):
-    """A standalone tick has no watcher batch. Defer busy destinations to the next tick."""
-    info = herdr.terminal(await hc('get', dest, '--json'))
-    if info.get('state') == 'live' and agent_state(info) in ('done', None):
-        info = herdr.terminal(await hc('get', dest, '--json'))
-    if info.get('state') != 'live' or agent_state(info) in ('working', 'blocked') or not check():
-        return False
-    try:
-        await hc(*send_args(dest, note, agent_state(info)))
-    except core.HCError as exc:
-        if busy_error(exc):
-            return False
-        raise
-    return True
-
-
 def directory(root):
     path = root / 'cowork/.monitors'
     if path.is_symlink():
@@ -372,7 +356,7 @@ def current(root, path, claimed):
 
 
 @asynccontextmanager
-async def timer_lock(root):
+async def timer_lock(root, *, nowait=False):
     # Lifecycle commands can hold this lock while waiting for the watcher to exit.
     # Never block its event loop or signal handlers on a synchronous flock.
     fd = os.open(root / 'cowork', os.O_RDONLY)
@@ -382,13 +366,15 @@ async def timer_lock(root):
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
             except BlockingIOError:
+                if nowait:
+                    raise core.CWError('directory lock busy')
                 await asyncio.sleep(0.05)
         yield
     finally:
         os.close(fd)
 
 
-async def tick(root, path, hc, now=None, notify=None):
+async def tick(root, path, hc, now=None, *, notify):
     """Claim one due check before I/O; missed intervals coalesce, including restarts."""
     async with timer_lock(root):
         now = time.time() if now is None else now
@@ -449,8 +435,7 @@ async def tick(root, path, hc, now=None, notify=None):
                     return (current(root, path, claimed) and coords.coordinator_address(root, task)[0] == dest
                             and (data['until'] is None or time.time() < data['until']))
 
-                alert = notify(dest, note, valid) if notify else notify_once(hc, dest, note, valid)
-                if await alert:
+                if await notify(dest, note, valid):
                     data['alerted'] = target
                     outcome = f'alerted {dest}: {info["state"]}'
                 else:
@@ -495,13 +480,23 @@ async def tick(root, path, hc, now=None, notify=None):
             stream.write(f'{timestamp(now)} target={target} {outcome}\n')
 
 
-async def run(root, hc, extra=None, notify=None):
-    while True:
-        for path in sorted(directory(root).glob('*.json')):
-            try:
-                await tick(root, path, hc, notify=notify)
-            except (core.CWError, OSError, ValueError, KeyError) as exc:
-                print(f'Monitor {path.name}: {exc}', flush=True)
-        if extra:
+async def run(root, hc, extra, notify):
+    async def check(path):
+        try:
+            await tick(root, path, hc, notify=notify)
+        except (core.CWError, OSError, ValueError, KeyError) as exc:
+            print(f'Monitor {path.name}: {exc}', flush=True)
+
+    pending = {}
+    try:
+        while True:
+            for path in sorted(directory(root).glob('*.json')):
+                if path not in pending:
+                    pending[path] = asyncio.create_task(check(path))
+                    pending[path].add_done_callback(lambda _, p=path: pending.pop(p))
             await extra()
-        await asyncio.sleep(1)
+            await asyncio.sleep(1)
+    finally:
+        for task in pending.values():
+            task.cancel()
+        await asyncio.gather(*pending.values(), return_exceptions=True)

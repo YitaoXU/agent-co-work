@@ -97,6 +97,12 @@ def validate_task_header(values, path=None):
                 raise core.CWError(f'Invalid task {key}: {values.get(key)!r}; expected {", ".join(allowed)}.')
         if values['project'] != '-':
             task_name(values['project'], 'Project')
+        if 'closed_on' in values:
+            try:
+                if dt.datetime.strptime(values['closed_on'], '%Y%m%d').strftime('%Y%m%d') != values['closed_on']:
+                    raise ValueError
+            except ValueError:
+                raise core.CWError('Invalid closed_on date; expected yyyymmdd.') from None
         if 'handover' in values and not re.fullmatch(rf'all|project {core.TASK_RE.pattern}', values['handover']):
             raise core.CWError('Invalid handover scope; expected all or project <name>.')
         if values.get('session', '-') != '-':
@@ -247,6 +253,8 @@ def edit_header(text, changes, path=None):
             raise core.CWError(f'{source}Unknown header field: {k}')
         if v and v.splitlines() != [v]:
             raise core.CWError(source + 'Header values must be one line.')
+        if k in ('title', 'result') and re.search(r'\s+#', v.strip()):
+            raise core.CWError(f'{source}{k} cannot contain whitespace before # (header comment).')
         if k not in actual:
             lines.insert(end, f'{k}: {v}\n')
             end += 1
@@ -258,7 +266,7 @@ def edit_header(text, changes, path=None):
                     suffix = '  ' + comment if comment else ''
                 else:
                     match = re.search(r'\s+#.*', lines[i].rstrip('\n'))
-                    suffix = match[0] if match else ''
+                    suffix = match[0] if match and not (k in ('title', 'result') and values[k].startswith('#')) else ''
                 lines[i] = f'{k}: {v}' + suffix + '\n'
                 break
     validate_task_header({**values, **changes}, path)

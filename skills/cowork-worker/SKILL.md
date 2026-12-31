@@ -11,19 +11,20 @@ Follow `AGENTS.md`; run `cowork/cw` standalone (one command; no `&&`, `;`, `|`).
 
 - Follow Brief in order, settle defaults; stop and report hard questions (science, scope, budget, risk, failed gate) first.
 - Edit only your record and Brief outputs (discussion: +user-requested); index deltas unless sole writer; headers via `cw set`.
-- `State` <=10 lines; archive history and receipts verbatim to `log.md`. Undelivered stay in `State`; delivered/queued/read -> `Receipts`.
+- `State` <=10 lines of <=300 chars; archive history and receipts verbatim to `log.md`. Undelivered stay in `State`; delivered/queued/read -> `Receipts`.
 - Wrap-up: result, path, 1-3 `- lesson:`, next, decision, `Branches and worktrees` (why kept). Never infer decisions; coordinator sets `wrap-up`/`closed`.
 
 ## Outputs
 
 - Default `output/<project>/<yyyymmdd>/<task>/` (Brief wins); `.scratch/` host receipts; `.tmp/<task>/` scratch (export first, never cite).
+- A `summary.md` opens with <=8 lines: question, answer, usable or not, next step. Explain each label where it first appears. Give each number one home; other pages state the conclusion and link there.
 - Outputs, logs, receipts immutable: append `CORRECTION <date>: <what>; <evidence>; supersedes <line>` or new run naming superseded. Never rerun passed acceptance; training != acceptance; label untested layers.
 - Cite gitignored `cowork/`/`output/` in backticks in tracked docs, never links.
 
 ## Reports and stops
 
-- Plain `cw report [--to <task>] "<conclusion>; <path>"` (1 line; never `--fyi` for actionable notices): once per stage/done, plus stops, blockers, decisions, syncs, gates, or idle waits. Log routine progress in `State`. `--urgent`: stop-now only. Run `report` + `lock release`/`expect` unsandboxed.
-- Who gets which message: follow [cowork-seat](../cowork-seat/SKILL.md) step 8 (`--to <task>` leaves a silent coordinator record without waking it; no duplicate plain `cw report` same turn; lock release with `next`, `--urgent`, and failed deliveries still wake the coordinator; plain `cw report` stays mandatory for audit verdicts, stops, blockers, failed gates, GPU, locks, permissions, env, and budget).
+- Plain `cw report [--to <task>] "<conclusion>; <path>"` (1 line; never `--fyi` for actionable notices): once per stage/done, plus stops, blockers, decisions, syncs, gates, or idle waits. Log routine progress in `State`. Counts of sub-batches and forecasts within the limit stay in `State`; a coordinator who gets one as a plain report tells the worker to stop the first time. `--urgent`: stop-now only. Run `report` + `lock release`/`expect` unsandboxed.
+- Who gets which message: follow [cowork-seat](../cowork-seat/SKILL.md) step 8; never send a duplicate plain `cw report` in the same turn.
 - Stop: `State` `BLOCKED: <reason>` (`UNBLOCKED:` clears), then report. Unexpected fail: stop and report state-changing work (launch, shared env, move, delete); re-runnable code fixes until decision, frozen asset, or budget. Recheck sandbox errors unsandboxed.
 - Bounded reads (<=40-60L; scoped search/`git diff --stat` first). Advisors cite path/command/fact (<=2 rounds). Auditors: Red-only, non-author (<=1 review + 1 recheck; findings -> tests, not new gates), diff+SHA+evidence pack in outputs.
 - User replies: end decisions with `**▶ Decision needed**` (numbered bold options, rec first, user language/question tool); open done/Wrap-up/failed-gate/escalation with 2-3L `diff` (`+` done, `-` risk); backtick code/paths; no color; long math in `.md`.

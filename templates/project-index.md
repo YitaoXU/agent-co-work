@@ -2,10 +2,18 @@
 
 {navigation}
 
-## Active
+## Open tasks
 
+| What | Status | Record |
+|---|---|---|
 {active}
 
-## By date
+{open_steps}
 
-{dates}
+## Recently closed
+
+{recent}
+
+{archives}
+
+Seats: {seats}

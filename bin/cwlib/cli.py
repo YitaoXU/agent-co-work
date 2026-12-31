@@ -46,6 +46,7 @@ def parser():
     q.add_argument('task')
     q.add_argument('--seat', required=True)
     q.add_argument('--kind', choices=('task', 'step'), required=True)
+    q.add_argument('--title', default='', help='One sentence describing the work')
     q.add_argument('--project', default='-')
     q.add_argument('--line', choices=('main', 'side', '-'), default='-')
     q.add_argument('--parent')
@@ -82,6 +83,7 @@ def parser():
     q.add_argument('--compact', action='store_true', help='Summarize work, terminal and pending reports in 1 KiB')
     q = command('approve', 'Answer a recognized project trust or cowork/cw permission prompt')
     q.add_argument('terminal')
+    command('compact', 'Request coordinator compaction after this turn')
     q = command('watch', 'Watch Herdr for blocked seats and unexpected exits')
     q.add_argument('action', choices=('start', 'stop'), nargs='?')
     q.add_argument('--notify-only', action='store_true', help='Send notifications without answering any prompt')
@@ -103,7 +105,6 @@ def parser():
     q.add_argument('--to', help='Report to a task and record a coordinator FYI unless urgent or delivery fails')
     q.add_argument('--fyi', action='store_true', help='Send nothing; the next plain report carries it')
     q.add_argument('--urgent', action='store_true', help='Send immediately for stop-now emergencies')
-    q.add_argument('--fyi-cc', action='store_true', help=argparse.SUPPRESS)
     q = command('ack', 'Acknowledge unresolved reports after reading a task State (coordinator only)')
     q.add_argument('taskfile')
     q = command('handover', 'Inspect coordinator context, launch a successor, accept, or adopt its rows')
@@ -140,7 +141,10 @@ def cmd_new(root, args):
     if args.kind == 'task' and mode is None and path.parent.parent.name != '_misc':
         mode = records.validate_project(root, path.parent.parent.name)
     text = records.new_text(args.task, args.kind, args.parent, args.seat, project, args.line)
-    text = records.edit_header(text, {'agent': args.agent, 'args': args.args}, path)
+    changes = {'agent': args.agent, 'args': args.args}
+    if args.title:
+        changes['title'] = args.title
+    text = records.edit_header(text, changes, path)
     if args.worktree:
         git_check = subprocess.run(['git', 'rev-parse', '--is-inside-work-tree'], cwd=root, text=True, capture_output=True)
         if git_check.returncode or git_check.stdout.strip() != 'true':
@@ -176,8 +180,10 @@ def cmd_set(root, args):
         seats.get_seat(root, changes['seat'])
     if 'project' in changes:
         raise core.CWError('Project is fixed at creation; cw set project is not allowed.')
-    records.edit_header(text, changes, p)  # Validate before terminal actions.
     closing = changes.get('status') == 'closed'
+    if closing and values['status'] != 'closed' and changes.get('kind', values['kind']) == 'task':
+        changes['closed_on'] = core.today()
+    records.edit_header(text, changes, p)  # Validate before terminal actions.
     if args.ack:
         if not closing:
             raise core.CWError('--ack requires status=closed.')
@@ -219,7 +225,10 @@ def cmd_set(root, args):
             print(line)
         status.print_wrap_up(updated)
     if closing:
-        git.warn_closed_worktree(root, records.header(updated, p)[0])
+        final = records.header(updated, p)[0]
+        git.warn_closed_worktree(root, final)
+        if final['kind'] == 'task' and not final.get('result'):
+            print(f'Add a result: cowork/cw set {p.relative_to(root)} result="One sentence about the outcome"', file=sys.stderr)
 
 
 def main(entry=None):
@@ -257,6 +266,8 @@ def main(entry=None):
             status.check(root, args)
         elif cmd == 'approve':
             approve.approve(root, args.terminal)
+        elif cmd == 'compact':
+            watch.request_compact(root)
         elif cmd == 'watch':
             if args.action:
                 watch.manage_watch(root, args.action, args.notify_only)
@@ -285,9 +296,9 @@ def main(entry=None):
         elif cmd == 'rebind':
             handover.rebind(root, args)
         elif cmd == 'index':
-            core.write(root, 'cowork/README.md', index.overview(root))
-            for path, text in index.project_indexes(root).items():
-                core.write(root, path, text)
+            pages = index.project_indexes(root)
+            for path, text in pages.items():
+                index.write_index(root, path, text, pages)
         elif cmd == 'lessons':
             index.lessons(root, args.date)
         elif cmd == 'lint':

@@ -50,8 +50,7 @@ class InboxTests(unittest.TestCase):
     @contextmanager
     def lease(self, capable=True, legacy=False):
         with watch.watch_lease(self.lock, 'busy') as guard:
-            json.dump(dict(idle_inbox=capable, monitor_timers=True, monitor_on_file=True,
-                           compact_read_receipts=True, **({} if legacy else {'peer_alerts': True})), guard)
+            json.dump(dict(idle_inbox=capable, compact=not legacy), guard)
             guard.flush()
             yield
 
@@ -65,6 +64,559 @@ class InboxTests(unittest.TestCase):
 
     def flush(self):
         asyncio.run(self.events.flush_inbox())
+
+    def test_stage4_exact_echo_and_urgent_working(self):
+        wire = '[work] stop; out'
+        for screen in (wire + 'age', wire[:-1], '[work] longer stop; out', '[work] stop; out more'):
+            self.assertFalse(report.delivery(1, live(turn=2), screen, wire))
+        for after in (live('working'), live(turn=2)):
+            with mock.patch.dict(os.environ, self.worker), mock.patch.object(
+                    herdr, 'hc', side_effect=[live('working'), core.HCTimeout('held'), wire, after]) as hc:
+                ok, detail = report.retry_report('t1', wire, time.monotonic()+600, urgent=True)
+                self.assertFalse(ok)
+                self.assertIn('unconfirmed', detail)
+                self.assertEqual(hc.call_count, 4)
+
+    def test_stage4_delayed_echo_prevents_retry(self):
+        for second, state in [('echo', live('working')), ('echo', live()), ('', live(turn=2))]:
+            text = f'late {second} {state["status"]["state"]}; out'
+            wire = '[work] ' + text
+            reads = [live(), asyncio.TimeoutError(), '', live(), wire if second else '', state]
+            self.queue(text)
+            self.events.transport = mock.AsyncMock(side_effect=reads)
+            with mock.patch.object(asyncio, 'sleep', new_callable=mock.AsyncMock) as sleep:
+                self.flush()
+                sleep.assert_awaited_once_with(3)
+            self.assertEqual(self.events.transport.await_count, 6)
+            self.assertFalse(list(self.inbox.glob('*.json')))
+            self.assertEqual('(delivered): '+text in self.sender.read_text(), state == live('working'))
+            self.events = watch.WatchEvents(self.root, True, self.transport)
+            self.flush()
+            self.assertFalse(self.sent)
+            reads[1] = core.HCTimeout('held')
+            with mock.patch.dict(os.environ, self.worker), mock.patch.object(time, 'sleep') as sleep, \
+                    mock.patch.object(herdr, 'hc', side_effect=reads) as hc:
+                ok, _ = report.retry_report('t1', wire, time.monotonic()+600)
+                self.assertEqual(ok, state == live('working'))
+                self.assertEqual(hc.call_count, 6)
+                sleep.assert_called_once_with(3)
+
+    def test_stage4_success_between_route_polls(self):
+        peer = self.new('peer', kind='step')
+        for change in ('handover', 'rebind', 'close'):
+            self.sent.clear()
+            self.address.write_text('* t1 original\n')
+            if change == 'handover':
+                self.queue('handover; out')
+            else:
+                self.cw('set', peer, 'terminal=peer (t7)', 'status=running')
+                self.configure(get={'t7': live('working')})
+                with self.lease():
+                    self.send('--to', 'peer', change + '; out')
+            async def moved(*args):
+                if args[0]=='send' and not self.sent:
+                    if change=='handover':
+                        self.address.write_text('* t9 new\n')
+                    else:
+                        values = dict(status='closed') if change=='close' else dict(terminal='peer (t9)')
+                        peer.write_text(records.edit_header(peer.read_text(), values))
+                return await self.transport(*args)
+            self.events.transport = moved
+            self.flush()
+            self.flush()
+            pair = ['t1' if change=='handover' else 't7', 't1' if change=='close' else 't9']
+            self.assertEqual([c[-3] for c in self.sent], pair)
+            for tid in pair:
+                self.assertIn(f'({tid}) (delivered): {change}; out', self.sender.read_text())
+            self.assertFalse(records.queued_reports(self.sender.read_text()))
+
+    def test_f1_delivery_needs_fresh_complete_wire(self):
+        wire = '[work] stop; out (+1 FYI: important)'
+        for screen, after, outcome in [('[other] stop; out', live(), 'queued'),
+                                       ('[work] stop; out', live(turn=2), 'undelivered'),
+                                       (wire, live(), 'undelivered'), (wire, live(turn=2), 'delivered'),
+                                       ('❯ ' + wire, live('working'), 'delivered')]:
+            with self.subTest(screen=screen, after=after), self.lease(), mock.patch.dict(os.environ, self.worker), \
+                    mock.patch.object(herdr, 'hc', side_effect=[live(), core.HCTimeout('draft'), screen, after, screen, after]):
+                self.assertEqual(report.deliver(self.root, self.sender, 't1', 'stop; out', wire, deadline=time.monotonic()+60)[0], outcome)
+
+    def test_f2_no_replay_after_timeout_during_acceptance(self):
+        for n, (screen, after, outcome) in enumerate([
+                ('', live('working'), 'undelivered'), ('', live('blocked'), 'undelivered'),
+                ('wire', live('working'), 'delivered'), ('wire', live(turn=2), 'delivered'),
+                ('wire', live(), 'undelivered'), ('', live(turn=None), 'undelivered')]):
+            text = f'accepted {n}; out'
+            self.queue(text)
+            transport = mock.AsyncMock(side_effect=[live(), asyncio.TimeoutError(),
+                                                    '[work] ' + text if screen else '', after])
+            self.events.transport = transport
+            self.flush()
+            self.assertEqual([a.args[0] for a in transport.await_args_list], ['get', 'send', 'read', 'get'])
+            self.assertIn(f'({outcome}): {text}', self.sender.read_text())
+            self.events = watch.WatchEvents(self.root, True, self.transport)
+            self.flush()
+            self.assertFalse(self.sent)
+
+    def test_f3_stop_during_draft_preserves_queue(self):
+        async def stop(locked):
+            started, cancelled = asyncio.Event(), asyncio.Event()
+            async def held(cmd, *args, **kwargs):
+                if cmd == 'get':
+                    return live()
+                self.assertEqual(cmd, 'send')
+                started.set()
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    cancelled.set()
+            watcher = watch.WatchEvents(self.root, True, held)
+            await watcher.flush_inbox(wait=False)
+            await asyncio.wait_for(started.wait(), 2)
+            with core.directory_lock(self.root / 'cowork') if locked else contextlib.nullcontext():
+                job, = watcher.flush_tasks
+                job.cancel()
+                await asyncio.wait_for(asyncio.gather(job, return_exceptions=True), 2)
+            self.assertTrue(cancelled.is_set() and job.cancelled())
+
+        for locked in (True, False):
+            with self.subTest(locked=locked):
+                text = f'held {locked}; out'
+                self.queue(text)
+                item, = self.inbox.glob('*.json')
+                before = self.sender.read_bytes(), item.read_bytes()
+                asyncio.run(stop(locked))
+                self.assertTrue(item.exists())
+                self.assertEqual((self.sender.read_bytes(), item.read_bytes()), before)
+                self.sent.clear()
+                restarted = watch.WatchEvents(self.root, True, self.transport)
+                asyncio.run(restarted.flush_inbox())
+                asyncio.run(restarted.flush_inbox())
+                self.assertEqual([a[-2] for a in self.sent], ['[work] ' + text])
+                self.assertEqual(self.sender.read_text().count('(delivered): ' + text), 1)
+                self.assertFalse(item.exists())
+
+    def test_f3_cancel_after_success_during_stop(self):
+        self.queue()
+        async def exercise():
+            sent = asyncio.Event()
+            async def transport(*args):
+                reply = await self.transport(*args)
+                if args[0] == 'send':
+                    sent.set()
+                return reply
+            self.events.transport = transport
+            items = (await self.events.inbox())['t1']
+            original = self.events.finish
+            entered = asyncio.Event()
+            async def paused(*args):
+                with core.directory_lock(self.root / 'cowork'):
+                    entered.set()
+                    await original(*args)
+            self.events.finish = paused
+            task = asyncio.create_task(self.events.dispatch('t1', items, []))
+            await asyncio.wait_for(entered.wait(), 2)
+            self.assertTrue(sent.is_set())
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            asyncio.run(exercise())
+        self.events = watch.WatchEvents(self.root, True, self.transport)
+        self.flush()
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn('delivered', output.getvalue())
+
+    def test_f4_draft_hold_follows_route(self):
+        peer = self.new('peer', kind='step')
+        for change in ('coordinator', 'peer', 'close'):
+            with self.subTest(change=change):
+                self.sent.clear()
+                self.address.write_text('* t1 original\n')
+                if change == 'coordinator':
+                    self.queue('route; out')
+                else:
+                    self.cw('set', peer, 'terminal=peer (t7)', 'status=running')
+                    self.configure(get={'t7': live('working')})
+                    with self.lease():
+                        self.send('--to', 'peer', change + '; out')
+                async def held(cmd, *args, **kwargs):
+                    if cmd == 'read':
+                        return ''
+                    if cmd == 'get':
+                        return live()
+                    if change == 'coordinator':
+                        self.address.write_text('* t9 successor\n')
+                    else:
+                        patch = dict(status='closed') if change == 'close' else dict(terminal='peer (t9)')
+                        peer.write_text(records.edit_header(peer.read_text(), patch))
+                    await asyncio.sleep(3.5)
+                    self.sent.append(args)
+                self.events.transport = held
+                asyncio.run(self.events.flush_inbox(wait=True))
+                self.events.transport = self.transport
+                self.flush()
+                for path in self.events.missing_since:
+                    self.events.missing_since[path] -= 16
+                self.flush()
+                self.assertEqual([a[-3] for a in self.sent], ['t1' if change == 'close' else 't9'])
+
+    def test_f5_lock_reservation_released_after_exception(self):
+        folder = self.root / 'cowork/locks'
+        folder.mkdir(exist_ok=True)
+        (folder / 'gpu').write_text(f'{records.task_identity(self.root, self.sender)}\tstart\t-\t-\n')
+        self.events.idle_since['t8'] = time.monotonic() - 601
+        self.events.notify = mock.AsyncMock(side_effect=[OSError('bad inbox'), True])
+        for _ in range(3):
+            self.events.locks_due = 0
+            asyncio.run(self.events.check_locks())
+        self.assertEqual(self.events.notify.await_count, 2)
+
+    def test_f6_compact_drops_on_contention(self):
+        self.compact_request()
+        self.compact_transport()
+        self.live.update(live('done', 2))
+        self.queue()
+        self.address.write_text('* t1 original\n')
+        async def exercise():
+            with core.directory_lock(self.root / 'cowork'):
+                job = asyncio.create_task(self.events.compact('t1', self.compact_path, False))
+                await asyncio.sleep(.1)
+                self.address.write_text('* t3 moved\n')
+                self.live.update(live('blocked', 3))
+                dropped = job.done()
+            await job
+            self.assertTrue(dropped)
+        asyncio.run(exercise())
+        self.assertFalse(self.sent or self.compact_path.exists())
+
+    def test_f8_urgent_does_not_queue(self):
+        self.cw('set', self.new('peer', kind='step'), 'terminal=peer (t7)')
+        args = cli.parser().parse_args(['report', '--urgent', '--to', 'peer', 'stop; out'])
+        with self.lease(), mock.patch.dict(os.environ, self.worker), contextlib.redirect_stdout(io.StringIO()) as out, \
+                mock.patch.object(herdr, 'hc', side_effect=[live('working'), core.HCTimeout('held'), '', live('working')] * 2) as hc:
+            self.assertEqual(report.report(self.root, args), 1)
+        self.assertIn('unconfirmed', out.getvalue())
+        self.assertFalse(list(self.inbox.glob('*.json')))
+        self.assertEqual([a.args[1] for a in hc.call_args_list if a.args[0] == 'send'], ['t7', 't1'])
+
+    def test_f9_restart_drops_request(self):
+        self.compact_request()
+        self.compact_transport()
+        self.events.started = 'second'
+        self.live.update(live('done', 2))
+        self.flush()
+        self.assertFalse(self.sent or self.compact_path.exists())
+
+    def test_f10_failed_send_leaves_successor(self):
+        self.compact_request()
+        self.compact_transport(fail=True)
+        self.live.update(live('done', 2))
+        old = self.events.transport
+        async def replace(cmd, *args, **kwargs):
+            if cmd == 'send':
+                self.assertFalse(self.compact_path.exists())
+                self.compact_path.write_text('new request')
+            return await old(cmd, *args, **kwargs)
+        self.events.transport = replace
+        self.flush()
+        self.assertTrue(self.compact_path.exists())
+        self.assertEqual(self.compact_path.read_text(), 'new request')
+
+    def test_f11_old_watcher_has_no_short_handoff(self):
+        info = dict(idle_inbox=True)
+        with mock.patch.object(monitor, 'watch_lock_info', return_value=(True, info)), \
+                mock.patch.dict(os.environ, self.worker), mock.patch.object(time, 'monotonic', return_value=0), \
+                mock.patch.object(herdr, 'hc', side_effect=[live(), {}]) as hc:
+            report.deliver(self.root, self.sender, 't1', 'done', 'done')
+            self.assertEqual(hc.call_args.kwargs['deadline'], 210)
+        self.assertIn('watcher needs restart', watch.restart_warning(info))
+
+    def test_draft_limits(self):
+        with mock.patch.object(subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, '{}')) as run:
+            for verb, limit in [('send', 210), ('get', 60), ('read', 60)]:
+                herdr.hc(verb, 't1', 'msg')
+                self.assertEqual(run.call_args.kwargs['timeout'], limit)
+        for single in (True, False):
+            with mock.patch.dict(os.environ, self.worker), mock.patch.object(time, 'monotonic', return_value=0), \
+                    mock.patch.object(herdr, 'hc', side_effect=[live(), {}]) as hc:
+                result = report.retry_report('t1', 'hi', None if single else 600)
+                self.assertTrue(result[0])
+                self.assertEqual(hc.call_args.kwargs['deadline'], 210)
+
+        async def check():
+            child = mock.Mock(returncode=0, communicate=mock.AsyncMock(return_value=(b'{}', b'')))
+            with mock.patch.object(asyncio, 'create_subprocess_exec', return_value=child), \
+                    mock.patch.object(asyncio, 'wait_for', wraps=asyncio.wait_for) as wait:
+                for verb, limit in [('send', 210), ('get', 5), ('read', 5)]:
+                    await watch.watch_hc(verb, 't1')
+                    self.assertEqual(wait.call_args.args[1], limit)
+        asyncio.run(check())
+
+    def test_draft_report_retry_requires_same_live_turn(self):
+        for after in (live(turn=None), live(turn=0), live(turn=2), {'state': 'finished'}, live()):
+            with self.subTest(after=after), mock.patch.dict(os.environ, self.worker), mock.patch.object(
+                    herdr, 'hc', side_effect=[live(), core.HCTimeout('held'), '', after, '', after, {}]) as hc:
+                ok, _ = report.retry_report('t1', 'x', time.monotonic() + 600)
+                self.assertEqual(ok, after == live())
+                self.assertEqual(sum(c.args[0] == 'send' for c in hc.call_args_list), 1 + int(ok))
+
+    def test_draft_handoff_to_watcher(self):
+        for single in (False, True):
+            with self.subTest(single=single), self.lease(), mock.patch.dict(os.environ, self.worker), \
+                    mock.patch.object(time, 'monotonic', return_value=0), \
+                    mock.patch.object(herdr, 'hc', side_effect=[live(), core.HCTimeout('held'), '', live(), '', live()]) as hc:
+                if single:  # Single-send path used by lock notices
+                    self.assertEqual(report.deliver(self.root, self.sender, 't1', 'lock', 'lock')[0], 'queued')
+                else:
+                    with contextlib.redirect_stdout(io.StringIO()) as out:
+                        self.assertEqual(report.report(self.root, cli.parser().parse_args(['report', 'done; out'])), 0)
+                    self.assertIn('Report queued.', out.getvalue())
+                self.assertEqual([c.args[0] for c in hc.call_args_list], ['get', 'send', 'read', 'get', 'read', 'get'])
+                self.assertEqual(hc.call_args_list[1].kwargs['deadline'], 45)
+            self.sent.clear()
+            self.flush()
+            self.flush()
+            self.assertEqual(len(self.sent), 1)
+
+    def test_draft_handoff_uncertain_or_visible(self):
+        for after, screen, outcome in [(live(turn=None), '', 'undelivered'), (live(turn=2), '', 'undelivered'),
+                                       (live(turn=2), 'payload', 'delivered')]:
+            with self.subTest(after=after, screen=screen), self.lease(), mock.patch.dict(os.environ, self.worker), \
+                    mock.patch.object(herdr, 'hc', side_effect=[live(), core.HCTimeout('held'), screen, after]):
+                self.assertEqual(report.deliver(self.root, self.sender, 't1', 'payload', 'payload')[0], outcome)
+                self.assertFalse(list(self.inbox.glob('*')))
+
+    def test_draft_watcher_timeout_requeues_only_same_live_turn(self):
+        for n, after in enumerate([live(), live(turn=2), live(turn=None), {'state': 'finished'}, OSError()]):
+            text = f'held {n}; out'
+            self.queue(text)
+            self.events.transport = mock.AsyncMock(side_effect=[live(), asyncio.TimeoutError(), '', after, '', after])
+            self.flush()
+            self.assertEqual(bool(list(self.inbox.glob('*.json'))), n == 0)
+            self.events.transport = self.transport
+            self.flush()
+            self.assertEqual(len(self.sent), 1)
+            self.assertIn(('(undelivered)' if n else '(delivered)') + ': ' + text, self.sender.read_text())
+
+    def test_draft_held_destination_does_not_block_next_tick(self):
+        async def exercise():
+            started, other, held = asyncio.Event(), asyncio.Event(), asyncio.Event()
+            async def flush(tid, items):
+                if tid == 't1':
+                    started.set()
+                    await asyncio.wait_for(held.wait(), 200)
+                else:
+                    other.set()
+            self.events.flush_dest = flush
+            self.events.inbox = mock.AsyncMock(side_effect=lambda: {'t2' if started.is_set() else 't1': []})
+            task = asyncio.create_task(self.events.inbox_timer())
+            try:
+                await asyncio.wait_for(started.wait(), 1)
+                self.events.inbox_due.set()
+                await asyncio.wait_for(other.wait(), 5)
+            finally:
+                held.set()
+                task.cancel()
+                await asyncio.gather(task, *self.events.flush_tasks, return_exceptions=True)
+        asyncio.run(exercise())
+
+    def test_draft_monitor_timers_run_independently(self):
+        async def exercise():
+            folder = monitor.directory(self.root)
+            folder.mkdir(exist_ok=True)
+            for i in ('1', '2'):
+                (folder / (i + '.json')).touch()
+            seen = []
+            async def tick(root, path, *args, **kwargs):
+                seen.append(path.stem)
+                await asyncio.sleep(200)
+            with mock.patch.object(monitor, 'tick', tick):
+                job = asyncio.create_task(monitor.run(self.root, None, mock.AsyncMock(), self.events.notify))
+                await asyncio.sleep(1.1)
+                job.cancel()
+                await asyncio.gather(job, return_exceptions=True)
+                self.assertEqual(seen, ['1', '2'])
+        asyncio.run(exercise())
+
+    def compact_request(self, agent='claude', **opts):
+        self.compact_path = self.inbox / 'compact.t1'
+        self.seat = self.sender.with_name('coordinator.md')
+        self.live = dict(live('working'), created_ms=7, address='t1', pid=21)
+        self.app = {'agy': 'antigravity', 'claude': 'claude-code', 'codex': 'codex'}[agent]
+        self.live['status']['app'] = self.app
+        self.configure(get={'t1': self.live})
+        env = dict(CLAUDE_CODE_SESSION_ID='abc') if agent == 'claude' else dict(
+            ANTIGRAVITY_CONVERSATION_ID='abc', ANTIGRAVITY_ROOT_CONVERSATION_ID='abc')
+        with watch.watch_lease(self.lock, 'busy') as guard:
+            self.events.started = 'first'
+            json.dump({'compact': True, 'started': self.events.started}, guard)
+            guard.flush()
+            result = self.cw('compact', live=True, env=env, **opts)
+        self.assertFalse([c for c in self.calls() if c[0] == 'send'])
+        return result
+
+    def compact_transport(self, agent='claude', prompt=None, fail=False):
+        line = '─' * 64
+        footer = '⏵⏵ auto mode on (shift+tab to cycle)' if agent == 'claude' else 'Gemini | ctx [░░░░░]'
+        mark = '❯' if agent == 'claude' else '>'
+        self.input = f'{line}\n{mark}\n{line}\n{footer}' if prompt is None else prompt
+        async def transport(cmd, *args, **kwargs):
+            if cmd == 'get':
+                self.live['status']['app'] = self.app
+                return self.live
+            if cmd == 'read':
+                return self.input
+            self.assertEqual(cmd, 'send')
+            self.sent.append(args)
+            if fail:
+                raise asyncio.TimeoutError()
+        self.events.transport = transport
+
+    def test_compact_ownership_and_capability(self):
+        with self.lease():
+            result = self.cw('compact', live=True, code=1)
+            self.assertIn('restart', result.stderr.lower())
+        self.assertIn('Codex', self.compact_request('codex', code=1).stderr)
+        self.address.write_text('* t2 moved\n')
+        self.assertIn('coordinator', self.compact_request(code=1).stderr.lower())
+        self.assertFalse(self.compact_path.exists())
+
+    def test_compact_wait_end_once_and_queue_during(self):
+        self.compact_request()
+        self.compact_transport()
+        self.flush()
+        self.assertTrue(self.compact_path.exists())
+        self.live.update(live('done', 2))
+        self.flush()
+        self.assertEqual(self.sent, [('t1', '/compact', '--json')])
+        self.assertFalse(self.compact_path.exists())
+        self.live.update(live('working', 2))
+        self.queue()
+        self.flush()
+        self.assertEqual(len(self.sent), 1)
+        self.live.update(live('done', 3))
+        self.events.idle_since['t1'] = time.monotonic() - watch.IDLE_SETTLE
+        self.flush()
+        self.assertEqual(len(self.sent), 2)
+        self.assertIn('done; out', self.sent[-1][-2])
+
+    def test_compact_agy_timeout_never_replays(self):
+        self.compact_request('agy')
+        self.compact_transport('agy', fail=True)
+        self.live.update(live('idle', 2))
+        with mock.patch.object(asyncio, 'wait_for', wraps=asyncio.wait_for) as waits:
+            self.flush()
+            self.assertIn(10, [c.args[1] for c in waits.call_args_list])
+        self.flush()
+        self.assertEqual(self.sent, [('--if', 'idle', 't1', '/compact', '--json')])
+
+    def test_compact_named_and_background_prompts(self):
+        named = '──── 20261225-coordinator-3 ─\n❯\xa0\n────\n'
+        status = '  [Opus 5.6 ◑ high] ███░░░ 25% | sd git:(main*)\n'
+        auto = '  ⏵⏵ auto mode on (shift+tab to cycle)'
+        shell = '  ⏵⏵ auto mode on · 1 shell · tail · ↓ to manage'
+        agy = '────\n>\n────\n'
+        task = '● [23:43:45] .venvs/dev/bin/python train.py running\n'
+        gemini = 'Gemini Hydrogen (Low) | ctx [░░░░░] 3.9% | weekly 45% used (4d12h)'
+        for agent, screen in [('claude', named + auto), ('claude', named + status + auto),
+                              ('claude', named + status + shell), ('agy', agy + gemini),
+                              ('agy', agy + task * 2 + '────\n' + gemini)]:
+            with self.subTest(screen=screen):
+                self.assertTrue(watch.empty_prompt(agent, screen + '\n'))
+                mark = '❯' if agent == 'claude' else '>'
+                for extra in (' draft', '\nwrapped', ' 1. Yes'):
+                    self.assertFalse(watch.empty_prompt(agent, screen.replace(mark, mark + extra)))
+                self.assertFalse(watch.empty_prompt(agent, screen + '\nSelect an option'))
+        self.assertFalse(watch.empty_prompt('claude', named + 'Unknown menu\n' + auto))
+        self.assertFalse(watch.empty_prompt('agy', agy + 'Unknown menu\n' + gemini))
+
+    def test_compact_unsafe_screen_and_identity_changes(self):
+        for reason in ('draft', 'menu', 'unknown', 'wrapped', 'terminal', 'session', 'turn', 'working',
+                       'blocked', 'expired', 'moved', 'dead'):
+            with self.subTest(reason=reason):
+                self.address.write_text('* t1 original\n')
+                self.compact_request()
+                self.compact_transport()
+                self.live.update(live('done', 2))
+                if reason == 'draft':
+                    self.input = self.input.replace('❯', '❯ personal')
+                elif reason == 'wrapped':
+                    self.input = self.input.replace('❯', '❯\ncontinued')
+                elif reason in ('menu', 'unknown'):
+                    self.input = '❯ 1. Yes\nenter to confirm' if reason == 'menu' else '❯'
+                elif reason == 'terminal':
+                    self.live['created_ms'] += 1
+                elif reason == 'session':
+                    self.seat.write_text(records.edit_header(self.seat.read_text(), {'session': 'claude:changed'}))
+                elif reason == 'turn':
+                    self.live['turn'] = 3
+                elif reason in ('working', 'blocked'):
+                    self.live.update(live(reason, 2))
+                elif reason == 'moved':
+                    self.address.write_text('* t2 moved\n')
+                elif reason == 'dead':
+                    self.live['state'] = 'finished'
+                with mock.patch.object(time, 'time', return_value=time.time() + (601 if reason == 'expired' else 0)):
+                    self.flush()
+                self.assertFalse(self.compact_path.exists())
+                self.assertFalse(self.sent)
+                self.seat.write_text(records.edit_header(self.seat.read_text(), {'session': 'claude:abc'}))
+
+    def test_compact_waiting_report_wins(self):
+        self.compact_request()
+        self.compact_transport()
+        self.queue()
+        self.flush()
+        self.assertFalse(self.compact_path.exists())
+        self.live.update(live('done', 2))
+        self.events.idle_since['t1'] = time.monotonic() - watch.IDLE_SETTLE
+        self.flush()
+        self.assertEqual(len(self.sent), 1)
+        self.assertNotIn('/compact', self.sent[0])
+
+    def test_draft_lock_alerts_do_not_block_tick(self):
+        folder = self.root / 'cowork/locks'
+        folder.mkdir(exist_ok=True)
+        identity = records.task_identity(self.root, self.sender)
+        (folder / 'gpu').write_text(f'{identity}\tstart\t-\t-\n')
+        async def exercise():
+            self.events.idle_since['t8'] = time.monotonic() - 601
+            started, release = asyncio.Event(), asyncio.Event()
+            async def held(dest, note, valid):
+                self.assertTrue(valid())
+                started.set()
+                await release.wait()
+                return True
+            self.events.notify = held
+            await asyncio.wait_for(self.events.check_locks(wait=False), 1)
+            await asyncio.wait_for(started.wait(), 1)
+            self.events.locks_due = 0
+            await self.events.check_locks(wait=False)
+            self.assertEqual(len(self.events.jobs), 1)
+            release.set()
+            await asyncio.gather(*self.events.jobs)
+        asyncio.run(exercise())
+
+    def test_compact_duplicate_and_rebind_during_read(self):
+        self.compact_request()
+        self.assertIn('pending', self.compact_request(code=1).stderr)
+        self.compact_transport()
+        self.live.update(live('done', 2))
+        old = self.events.transport
+        async def changed(cmd, *args, **kwargs):
+            if cmd == 'read':
+                self.address.write_text('* t2 successor\n')
+            return await old(cmd, *args, **kwargs)
+        self.events.transport = changed
+        self.flush()
+        self.assertFalse(self.sent or self.compact_path.exists())
+
+    def test_compact_waiting_alert_wins(self):
+        self.compact_request()
+        self.compact_transport()
+        self.live.update(live('done', 2))
+        self.assertTrue(asyncio.run(self.events.notify('t1', 'notice')))
+        self.assertEqual(self.sent, [('t1', 'notice', '--json')])
+        self.assertFalse(self.compact_path.exists())
 
     def test_audit_1_closed_or_rebound_peer_uses_coordinator(self):
         peer = self.new('peer', kind='step')
@@ -130,25 +682,18 @@ class InboxTests(unittest.TestCase):
         self.queue('coordinator; out')
         self.assertIsNone(context('finished'))
 
-    def test_audit_4_old_watcher_keeps_waking_copy(self):
-        peer = self.new('peer', kind='step')
-        self.cw('set', peer, 'terminal=peer (t7)')
-        for legacy, busy in ((True, False), (True, True), (False, False)):
-            with self.subTest(legacy=legacy, busy=busy):
-                self.configure(get={'t7': live('working' if busy else 'idle')})
-                self.clear_calls()
-                with self.lease(legacy=legacy):
-                    self.send('--to', 'peer', f'done {legacy} {busy}; out')
-                if busy:
-                    async def reject(*args):
-                        if args[0] == 'send' and args[-3] == 't7':
-                            raise core.CWError('rejected')
-                        return await self.transport(*args)
-                    self.events.transport = reject
-                    self.flush()
-                    self.assertFalse(list(self.inbox.glob('*.json')) or self.sent)
-                self.assertEqual([c[-3] for c in self.calls() if c[0] == 'send'],
-                                 ([] if busy else ['t7']) + (['t1'] if legacy else []))
+    def test_old_watcher_busy_queue_and_silent_copy(self):
+        self.cw('set', self.new('peer', kind='step'), 'terminal=peer (t7)')
+        for busy in (False, True):
+            self.configure(get={'t7': live('working' if busy else 'idle')})
+            self.clear_calls()
+            with self.lease(legacy=True):
+                self.send('--to', 'peer', f'done {busy}; out')
+            self.assertEqual([c[-3] for c in self.calls() if c[0] == 'send'], [] if busy else ['t7'])
+            self.assertEqual(records.pending_fyi(self.sender.read_text())[-1][1], f'[to peer] done {busy}; out')
+        self.assertEqual(len(list(self.inbox.glob('*.json'))), 1)
+        self.flush()
+        self.assertEqual([c[-3] for c in self.sent], ['t7'])
 
     def test_audit_6_blocked_launch_serializes_receipt_and_checks_binding(self):
         self.configure(get={'t1': live('working')})
@@ -324,13 +869,6 @@ class InboxTests(unittest.TestCase):
         self.assertEqual([call[-3] for call in self.sent], ['t1'])
         self.assertFalse(list(self.inbox.glob('*.json')) or records.queued_reports(self.sender.read_text()))
 
-    def test_stage5_denied_second_shared_queue_preserves_first(self):
-        for inbox in (False, True):
-            with self.subTest(inbox=inbox):
-                self.sent.clear()
-                self.events = watch.WatchEvents(self.root, True, self.transport)
-                self.assert_one_queued_copy(self.deny_queue_write('coordinator', 2, inbox=inbox))
-
     def test_stage5_denied_plain_repeat_preserves_first(self):
         for legacy in (False, True):
             with self.subTest(legacy=legacy):
@@ -385,8 +923,7 @@ class InboxTests(unittest.TestCase):
                 self.assertEqual(self.calls(), [['get', 't1', '--json']] * (2 if state in ('done', None) else 1)
                                  + [['send', *flags, 't1', '[work] stop; file', '--json']])
                 self.assertFalse(self.inbox.exists())
-        for args in (('--fyi', '--urgent'), ('--fyi-cc',), ('--fyi', '--to', 'peer', '--fyi-cc')):
-            self.send(*args, 'bad; flags', code=1)
+        self.send('--fyi', '--urgent', 'bad; flags', code=1)
 
     def test_rejections_queue_without_ambiguous_retry_and_recheck_before_plain_send(self):
         for kind in ('status_mismatch', 'blocked'):
@@ -405,7 +942,7 @@ class InboxTests(unittest.TestCase):
         with mock.patch.dict(os.environ, self.worker), self.lease(False), \
                 mock.patch.object(time, 'sleep') as sleep, \
                 mock.patch.object(herdr, 'hc', side_effect=[live('blocked'), live(), {}]) as hc:
-            self.assertTrue(report.retry_report('t1', 'msg', 'msg', time.monotonic() + 30)[0])
+            self.assertTrue(report.retry_report('t1', 'msg', time.monotonic() + 30)[0])
             sleep.assert_called_once_with(2)
             self.assertEqual(hc.call_args.args[:4], ('send', '--if', 'idle', 't1'))
         now = [0]
@@ -418,7 +955,7 @@ class InboxTests(unittest.TestCase):
             self.assertTrue(records.unresolved_reports(self.sender.read_text()))
         with mock.patch.dict(os.environ, self.worker), mock.patch.object(
                 herdr, 'hc', side_effect=[live(), core.HCTimeout('timeout'), 'other', live(turn=2)]) as hc:
-            ok, detail = report.retry_report('t1', 'msg', 'msg', time.monotonic() + 600)
+            ok, detail = report.retry_report('t1', 'msg', time.monotonic() + 600)
             self.assertFalse(ok)
             self.assertIn('delivery unconfirmed', detail)
             self.assertEqual(hc.call_args_list[2].args, ('read', 't1', '--lines', '100'))
@@ -883,7 +1420,8 @@ elif cmd == 'ls':"""))
                 if args[0] == 'get':
                     return replies.pop(0)
                 return await self.transport(*args)
-            asyncio.run(monitor.tick(self.root, schedule, hc, monitor.read(self.root, schedule)['next_due']))
+            asyncio.run(monitor.tick(self.root, schedule, hc, monitor.read(self.root, schedule)['next_due'],
+                                     notify=self.events.notify))
         self.assertEqual(len(self.sent), 1)
         self.assertEqual(self.sent[0][:4], ('send', '--if', 'idle', 't8'))
 
@@ -901,10 +1439,10 @@ elif cmd == 'ls':"""))
         self.assertIn('REPORT (read)', self.sender.read_text())
         self.assertFalse(list(self.inbox.glob('*.json')))
 
-    def test_fyi_cc_from_coordinator_skips_self_copy(self):
+    def test_report_from_coordinator_skips_self_copy(self):
         coordinator = self.sender.with_name('coordinator.md')
         env = dict(COWORK_TASK=str(coordinator), HC_TERMINAL_ID='t1')
-        result = self.cw('report', '--to', 'work', '--fyi-cc', 'start; out', env=env)
+        result = self.cw('report', '--to', 'work', 'start; out', env=env)
         self.assertEqual([c for c in self.calls() if c[0] == 'send'],
                          [['send', '--if', 'idle', 't8', '[coordinator] start; out', '--json']])
         self.assertIn('REPORT to work (t8) (delivered): start; out', coordinator.read_text())
@@ -913,7 +1451,7 @@ elif cmd == 'ls':"""))
 
         self.configure(get={'t8': {'state': 'finished'}})
         self.clear_calls()
-        result = self.cw('report', '--to', 'work', '--fyi-cc', 'resume; out', env=env, code=1)
+        result = self.cw('report', '--to', 'work', 'resume; out', env=env, code=1)
         self.assertFalse([c for c in self.calls() if c[0] == 'send'])
         self.assertIn('REPORT to work (skipped): resume; out', coordinator.read_text())
         self.assertIn('REPORT to coordinator (t1) (skipped)', result.stdout)
@@ -922,9 +1460,9 @@ elif cmd == 'ls':"""))
         self.assertNotIn('REPORT (fyi)', coordinator.read_text())
         self.assertEqual(records.pending_fyi(coordinator.read_text()), [])
 
-    def test_fyi_cc_to_coordinator_delivers_once(self):
+    def test_report_to_coordinator_delivers_once(self):
         self.cw('set', self.sender.with_name('coordinator.md'), 'terminal=coordinator (t1)')
-        result = self.send('--to', 'coordinator', '--fyi-cc', 'review; out')
+        result = self.send('--to', 'coordinator', 'review; out')
         self.assertEqual([c for c in self.calls() if c[0] == 'send'],
                          [['send', '--if', 'idle', 't1', '[work] review; out', '--json']])
         self.assertIn('FYI skipped (target is the coordinator).', result.stdout)
@@ -937,11 +1475,10 @@ elif cmd == 'ls':"""))
         self.cw('set', peer, 'terminal=peer (t7)')
         chair = dict(COWORK_TASK=str(self.sender.with_name('coordinator.md')), HC_TERMINAL_ID='t1')
         for env, old, new, flags, expected, code in (
-                (chair, 't1', 't9', ['--fyi-cc'], ['t9'], 0),
-                (chair, 't1', 't9', ['--fyi-cc', '--urgent'], ['t9'], 1),
-                (chair, 't9', 't1', ['--fyi-cc', '--urgent'], [], 1),
-                (chair, 't1', 't1', ['--fyi-cc'], [], 1),
-                (self.worker, 't1', 't9', ['--fyi-cc', '--urgent'], ['t9'], 1),
+                (chair, 't1', 't9', [], ['t9'], 0),
+                (chair, 't1', 't9', ['--urgent'], ['t9'], 1),
+                (chair, 't9', 't1', ['--urgent'], [], 1),
+                (chair, 't1', 't1', [], [], 1),
                 (self.worker, 't1', 't9', ['--urgent'], ['t9'], 1)):
             with self.subTest(sender=env['HC_TERMINAL_ID'], old=old, new=new, flags=flags):
                 self.address.write_text(f'* {old} original\n')
@@ -984,7 +1521,7 @@ elif cmd == 'ls':"""))
                     return {}
 
                 text = f'ready {new}; out'
-                args = cli.parser().parse_args(['report', '--to', 'peer', '--fyi-cc', text])
+                args = cli.parser().parse_args(['report', '--to', 'peer', text])
                 with mock.patch.dict(os.environ, env), mock.patch.object(herdr, 'hc', side_effect=transport):
                     self.assertEqual(report.report(self.root, args), 0)
                 self.assertIn(f'REPORT to peer (t7) (delivered): {text}', sender.read_text())
@@ -996,32 +1533,28 @@ elif cmd == 'ls':"""))
         self.cw('set', peer, 'terminal=peer (t7)')
         offline = dict(state='finished')
         self.configure(get={'t7': offline, 't1': offline})
-        result = self.send('--to', 'peer', '--fyi-cc', 'failed; out', code=1)
+        result = self.send('--to', 'peer', 'failed; out', code=1)
         self.assertNotIn('coordinator woken', result.stdout + self.sender.read_text())
         self.assertIn('terminal t7 is not live; coordinator delivery failed', self.sender.read_text())
         self.assertIn(('coordinator', 'failed; out'), records.unresolved_reports(self.sender.read_text()))
         self.configure(get={'t7': offline, 't1': live('working')})
         with self.lease():
-            result = self.send('--to', 'peer', '--fyi-cc', 'later; out')
+            result = self.send('--to', 'peer', 'later; out')
         self.assertNotIn('coordinator woken', result.stdout + self.sender.read_text())
         self.assertIn('terminal t7 is not live; coordinator delivery queued', self.sender.read_text())
         self.assertIn(('coordinator', 'later; out'), records.queued_reports(self.sender.read_text()))
         self.assertFalse([c for c in self.calls() if c[0] == 'send'])
 
-    def test_legacy_flag_is_hidden_and_urgent_overrides_silent_default(self):
+    def test_urgent_overrides_silent_default(self):
         peer = self.new('peer', kind='step')
         self.cw('set', peer, 'terminal=peer (t7)')
-        self.assertNotIn('--fyi-cc', self.cw('report', '--help').stdout)
-        for flags in ([], ['--fyi-cc']):
-            self.clear_calls()
-            result = self.send('--to', 'peer', *flags, 'routine; out')
-            self.assertEqual(result.stderr.count('--fyi-cc'), len(flags))
-            self.assertEqual([c[-3] for c in self.calls() if c[0] == 'send'], ['t7'])
-            self.clear_calls()
-            self.send('--urgent', '--to', 'peer', *flags, 'stop; out')
-            self.assertEqual([c[1] for c in self.calls() if c[0] == 'send'], ['t7', 't1'])
+        self.send('--to', 'peer', 'routine; out')
+        self.assertEqual([c[-3] for c in self.calls() if c[0] == 'send'], ['t7'])
+        self.clear_calls()
+        self.send('--urgent', '--to', 'peer', 'stop; out')
+        self.assertEqual([c[1] for c in self.calls() if c[0] == 'send'], ['t7', 't1'])
         self.assertEqual([msg for _, msg in records.pending_fyi(self.sender.read_text())],
-                         ['[to peer] routine; out'] * 2)
+                         ['[to peer] routine; out'])
 
     def test_busy_peer_timeout_wakes_coordinator(self):
         peer = self.new('peer', kind='step')
@@ -1091,13 +1624,16 @@ elif cmd == 'ls':"""))
         self.assertFalse(list(self.inbox.glob('*.json')))
 
     def test_cancel_origin_during_accepted_batch_never_replays(self):
-        async def exercise(timeout):
+        async def exercise(timeout, move=True):
             accepted, reply = asyncio.Event(), asyncio.Event()
-            wires = []
-            async def transport(*args):
+            wires, destinations = [], []
+            async def transport(*args, **kwargs):
                 if args[0] == 'get':
                     return live()
+                if args[0] == 'read':
+                    return ''
                 wires.append(args[-2])
+                destinations.append(args[-3])
                 accepted.set()
                 await reply.wait()
                 if timeout:
@@ -1115,19 +1651,27 @@ elif cmd == 'ls':"""))
             self.assertTrue(events.flush_tasks)
             # A timer tick or handover during the outstanding reply cannot reclaim the item.
             await asyncio.wait_for(events.flush_inbox(), 1)
-            self.address.write_text('* t9 successor\n')
+            if move:
+                self.address.write_text('* t9 successor\n')
             await asyncio.wait_for(events.flush_inbox(), 1)
+            self.assertEqual(destinations, ['t1'])
             reply.set()
             await asyncio.gather(*events.flush_tasks)
             await events.flush_inbox()
-            self.assertEqual(len(wires), 1)
+            if move and not timeout:
+                self.assertEqual(destinations, ['t1', 't9'])
+                self.assertEqual(wires[1], '[work] moved; out')
+            else:
+                self.assertEqual(len(wires), 1)
             self.assertIn(' || [cw watch] worker idle', wires[0])
             self.assertFalse(records.queued_reports(self.sender.read_text()))
             self.assertFalse(list(self.inbox.glob('*.json')))
 
         self.queue('accepted; out')
-        asyncio.run(exercise(False))
+        asyncio.run(exercise(False, move=False))
         self.assertEqual(self.sender.read_text().count('REPORT (delivered): accepted; out'), 1)
+        self.queue('moved; out')
+        asyncio.run(exercise(False))
         self.address.write_text('* t1 original\n')
         self.queue('ambiguous; out')
         asyncio.run(exercise(True))
@@ -1202,7 +1746,7 @@ elif cmd == 'ls':"""))
             with self.subTest(dest=dest):
                 text = f'dispatch {dest}; out'
                 with self.lease():
-                    self.cw('report', '--to', 'work', '--fyi-cc', text, env=env)
+                    self.cw('report', '--to', 'work', text, env=env)
                 self.flush()
                 path, = self.inbox.glob('*.json')
                 self.events.missing_since[path] -= 16
@@ -1235,13 +1779,13 @@ elif cmd == 'ls':"""))
         self.assertEqual(records.unresolved_reports(self.sender.read_text()), {('peer', 'handoff; out')})
         self.assertFalse(list(self.inbox.glob('*.json')))
 
-    def test_expired_peers_wake_for_default_and_legacy_flag(self):
+    def test_expired_peers_wake_once(self):
         peer = self.new('peer', kind='step')
         self.cw('set', peer, 'terminal=peer (t7)')
         self.configure(get={'t7': live('blocked')})
         with self.lease():
             self.send('--to', 'peer', 'normal; out')
-            self.send('--to', 'peer', '--fyi-cc', 'quiet; out')
+            self.send('--to', 'peer', 'quiet; out')
         self.assertFalse([c for c in self.calls() if c[0] == 'send'])
         async def transport(*args):
             if args[:2] == ('get', 't7'):

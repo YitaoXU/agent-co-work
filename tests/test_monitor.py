@@ -16,6 +16,26 @@ import test_cw
 from cwlib import cli, core, handover, herdr, monitor, records, watch
 
 
+async def notify_once(hc, dest, note, check):
+    """A standalone tick has no watcher batch. Defer busy destinations to the next tick."""
+    info = herdr.terminal(await hc('get', dest, '--json'))
+    if info.get('state') == 'live' and monitor.agent_state(info) in ('done', None):
+        info = herdr.terminal(await hc('get', dest, '--json'))
+    if info.get('state') != 'live' or monitor.agent_state(info) in ('working', 'blocked') or not check():
+        return False
+    try:
+        await hc(*monitor.send_args(dest, note, monitor.agent_state(info)))
+    except core.HCError as exc:
+        if monitor.busy_error(exc):
+            return False
+        raise
+    return True
+
+
+async def tick(root, path, hc, now=None):
+    return await monitor.tick(root, path, hc, now, notify=lambda *args: notify_once(hc, *args))
+
+
 class MonitorTests(unittest.IsolatedAsyncioTestCase):
     for helper in ('cw', 'configure', 'calls', 'clear_calls', 'install', 'new'):
         locals()[helper] = getattr(test_cw.CWTests, helper)
@@ -60,7 +80,7 @@ class MonitorTests(unittest.IsolatedAsyncioTestCase):
 
     async def due(self, extra=0):
         data = monitor.read(self.root, self.schedule)
-        await monitor.tick(self.root, self.schedule, self.hc, now=data['next_due'] + extra)
+        await tick(self.root, self.schedule, self.hc, now=data['next_due'] + extra)
 
     async def assert_inactive(self, label, *options):
         original, schedule = self.path.read_bytes(), self.schedule.read_bytes()
@@ -108,7 +128,7 @@ class MonitorTests(unittest.IsolatedAsyncioTestCase):
             result = await self.hc(verb, target, *args)
             self.path.write_text(records.state_append(self.path.read_text(), 'BLOCKED: stop'))
             return result
-        await monitor.tick(self.root, self.schedule, block, now=monitor.read(self.root, self.schedule)['next_due'])
+        await tick(self.root, self.schedule, block, now=monitor.read(self.root, self.schedule)['next_due'])
         self.assertEqual(self.requests, [('get', 't8', '--json')])
         self.assertFalse(monitor.active(self.root, self.path))
 
@@ -176,7 +196,7 @@ class MonitorTests(unittest.IsolatedAsyncioTestCase):
             (self.root / 'cowork/coordinator.addr').write_text('* t8 successor\n')
             return result
         self.live = dict(state='finished')
-        await monitor.tick(self.root, self.schedule, changed, now=monitor.read(self.root, self.schedule)['next_due'])
+        await tick(self.root, self.schedule, changed, now=monitor.read(self.root, self.schedule)['next_due'])
         self.assertEqual([r[0] for r in self.requests], ['get'])
         self.assertIn('cancelled', self.monitor_log.read_text())
         self.assertIsNone(monitor.read(self.root, self.schedule)['alerted'])
@@ -195,7 +215,7 @@ class MonitorTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_wall_clock_coalesces_and_persists_across_restart(self):
         data = monitor.read(self.root, self.schedule)
-        await monitor.tick(self.root, self.schedule, self.hc, now=data['next_due'] - 1)
+        await tick(self.root, self.schedule, self.hc, now=data['next_due'] - 1)
         self.assertFalse(self.requests)
         await self.due(extra=3600)
         self.assertEqual(len([r for r in self.requests if r[0] == 'send']), 1)
@@ -204,7 +224,7 @@ class MonitorTests(unittest.IsolatedAsyncioTestCase):
                          'no in-session polling); end turn if unchanged')
         after = monitor.read(self.root, self.schedule)
         self.assertEqual(after['next_due'], data['next_due'] + 3660)
-        await monitor.tick(self.root, self.schedule, self.hc, now=after['next_due'] - 1)
+        await tick(self.root, self.schedule, self.hc, now=after['next_due'] - 1)
         self.assertEqual(len(self.monitor_log.read_text().splitlines()), 1)
         self.assertNotIn('--force', str(self.requests))
 
@@ -220,7 +240,7 @@ class MonitorTests(unittest.IsolatedAsyncioTestCase):
         due = data['next_due']
         (self.root / 'job').mkdir()
         (self.root / 'job/done').touch()
-        await monitor.tick(self.root, self.schedule, self.hc, now=due - 1)
+        await tick(self.root, self.schedule, self.hc, now=due - 1)
         self.assertEqual(self.requests[-1], ('send', 't8',
                          f'[cw monitor] trigger file detected (job/done): {test_cw.DAY}/work; '
                          'inspect job completion/error, remove monitor before closing, and proceed per Brief', '--json'))
@@ -233,7 +253,7 @@ class MonitorTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(monitor.active(self.root, self.path))
         with self.assertRaisesRegex(core.CWError, 'monitor rm'):
             monitor.refuse_close(self.root, self.path)
-        await monitor.tick(self.root, self.schedule, self.hc, now=due)
+        await tick(self.root, self.schedule, self.hc, now=due)
         self.assertEqual(len(self.requests), 2)
         await self.due()
         self.assertIn('scheduled check:', self.requests[-1][2])
@@ -274,19 +294,19 @@ class MonitorTests(unittest.IsolatedAsyncioTestCase):
             return fd
 
         with mock.patch.object(os, 'open', swap_parent):
-            await monitor.tick(self.root, self.schedule, self.hc, now=due - 1)
+            await tick(self.root, self.schedule, self.hc, now=due - 1)
         self.assertTrue(job.is_symlink())
         self.assertFalse((saved / 'run/flag').exists())
         self.assertEqual(self.schedule.read_bytes(), before)
         self.assertFalse(self.requests)
         self.assertFalse(self.monitor_log.exists())
-        await monitor.tick(self.root, self.schedule, self.hc, now=due)
+        await tick(self.root, self.schedule, self.hc, now=due)
         self.assertIn('scheduled check:', self.requests[-1][2])
         job.unlink()
         saved.rename(job)
         (job / 'run/flag').touch()
-        await monitor.tick(self.root, self.schedule, self.hc, now=due + 1)
-        await monitor.tick(self.root, self.schedule, self.hc, now=due + 32)
+        await tick(self.root, self.schedule, self.hc, now=due + 1)
+        await tick(self.root, self.schedule, self.hc, now=due + 32)
         sends = [r[2] for r in self.requests if r[0] == 'send']
         self.assertEqual(len(sends), 2)
         self.assertIn('trigger file detected (job/run/flag)', sends[-1])
@@ -329,11 +349,11 @@ class MonitorTests(unittest.IsolatedAsyncioTestCase):
                 self.add('--on-file', 'job/flag')
             with self.assertRaisesRegex(core.CWError, 'lookup denied'):
                 monitor.read(self.root, self.schedule)
-            await monitor.tick(self.root, self.schedule, self.hc, now=due - 1)
+            await tick(self.root, self.schedule, self.hc, now=due - 1)
             self.assertEqual((self.schedule.read_bytes(), self.path.read_bytes()), before)
             self.assertFalse(self.requests)
             self.assertFalse(self.monitor_log.exists())
-            await monitor.tick(self.root, self.schedule, self.hc, now=due)
+            await tick(self.root, self.schedule, self.hc, now=due)
         self.assertIn('scheduled check:', self.requests[-1][2])
         self.assertFalse(monitor.read(self.root, self.schedule)['on_file_fired'])
 
@@ -364,11 +384,11 @@ class MonitorTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(monitor.active(self.root, self.path))
                 self.assertIn('; active;', monitor.lines(self.root)[0])
             with self.subTest(kind=kind), mock.patch.object(records, 'load_task', side_effect=AssertionError):
-                await monitor.tick(self.root, self.schedule, self.hc, now=due - 1)
+                await tick(self.root, self.schedule, self.hc, now=due - 1)
             self.assertEqual(self.schedule.read_bytes(), before)
             self.assertFalse(self.requests)
             self.assertFalse(self.monitor_log.exists())
-        await monitor.tick(self.root, self.schedule, self.hc, now=due)
+        await tick(self.root, self.schedule, self.hc, now=due)
         self.assertIn('scheduled check:', self.requests[-1][2])
 
     async def test_trigger_retries_busy_and_failed_send_after_thirty_seconds(self):
@@ -384,15 +404,15 @@ class MonitorTests(unittest.IsolatedAsyncioTestCase):
                 if verb == 'send':
                     raise core.CWError('delivery failed')
                 return result
-            await monitor.tick(self.root, self.schedule, failed, now=now)
+            await tick(self.root, self.schedule, failed, now=now)
             self.assertFalse(monitor.read(self.root, self.schedule)['on_file_fired'])
             count = len(self.requests)
-            await monitor.tick(self.root, self.schedule, self.hc, now=now + 29)
+            await tick(self.root, self.schedule, self.hc, now=now + 29)
             self.assertEqual(len(self.requests), count)
             now += 30
         self.assertIn('failed: delivery failed', self.monitor_log.read_text())
         self.live['status']['state'] = 'done'
-        await monitor.tick(self.root, self.schedule, self.hc, now=now)
+        await tick(self.root, self.schedule, self.hc, now=now)
         self.assertTrue(monitor.read(self.root, self.schedule)['on_file_fired'])
         self.assertEqual(len(self.monitor_log.read_text().splitlines()), 5)
 
@@ -402,8 +422,8 @@ class MonitorTests(unittest.IsolatedAsyncioTestCase):
         self.monitor_log.mkdir(parents=True)
         now = time.time()
         with self.assertRaises(IsADirectoryError):
-            await monitor.tick(self.root, self.schedule, self.hc, now=now)
-        await monitor.tick(self.root, self.schedule, self.hc, now=now + 30)
+            await tick(self.root, self.schedule, self.hc, now=now)
+        await tick(self.root, self.schedule, self.hc, now=now + 30)
         self.assertEqual(len(self.requests), 2)
         self.assertTrue(monitor.read(self.root, self.schedule)['on_file_fired'])
 
@@ -412,7 +432,7 @@ class MonitorTests(unittest.IsolatedAsyncioTestCase):
         (self.root / 'done').touch()
         before = self.schedule.read_bytes()
         data = monitor.read(self.root, self.schedule)
-        await monitor.tick(self.root, self.schedule, self.hc, now=data['until'])
+        await tick(self.root, self.schedule, self.hc, now=data['until'])
         self.path.write_text(records.state_append(self.path.read_text(), 'BLOCKED: waiting'))
         await self.due()
         self.assertEqual(self.schedule.read_bytes(), before)
@@ -430,12 +450,12 @@ class MonitorTests(unittest.IsolatedAsyncioTestCase):
         now = time.time()
         for dead in (dict(state='finished'), core.HCError('missing', {'kind': 'not_found'})):
             self.live = dead
-            await monitor.tick(self.root, self.schedule, self.hc, now=now)
+            await tick(self.root, self.schedule, self.hc, now=now)
             data = monitor.read(self.root, self.schedule)
             self.assertFalse(data['on_file_fired'])
             self.assertEqual(data['on_file_retry_at'], data['next_due'])
             count = len(self.requests)
-            await monitor.tick(self.root, self.schedule, self.hc, now=now + 30)
+            await tick(self.root, self.schedule, self.hc, now=now + 30)
             self.assertEqual(len(self.requests), count)
             now = data['next_due']
         self.assertEqual([r[1] for r in self.requests if r[0] == 'send'], ['t1'])
@@ -454,7 +474,7 @@ class MonitorTests(unittest.IsolatedAsyncioTestCase):
             data['on_file_retry_at'] = now + 60
             self.schedule.write_text(json.dumps(data))
             return result
-        await monitor.tick(self.root, self.schedule, changed, now=now)
+        await tick(self.root, self.schedule, changed, now=now)
         self.assertEqual(self.requests, [('get', 't8', '--json')])
         self.assertIn('cancelled', self.monitor_log.read_text())
         async def replaced(verb, target, *args):
@@ -462,7 +482,7 @@ class MonitorTests(unittest.IsolatedAsyncioTestCase):
             if verb == 'send':
                 self.add('--on-file', 'other')
             return result
-        await monitor.tick(self.root, self.schedule, replaced, now=now + 60)
+        await tick(self.root, self.schedule, replaced, now=now + 60)
         data = monitor.read(self.root, self.schedule)
         self.assertEqual(data['on_file'], 'other')
         self.assertFalse(data['on_file_fired'])
@@ -548,7 +568,7 @@ class MonitorTests(unittest.IsolatedAsyncioTestCase):
             if verb == 'send':
                 raise core.CWError('delivery failed')
             return result
-        await monitor.tick(self.root, self.schedule, failed, now=monitor.read(self.root, self.schedule)['next_due'])
+        await tick(self.root, self.schedule, failed, now=monitor.read(self.root, self.schedule)['next_due'])
         self.assertIsNone(monitor.read(self.root, self.schedule)['alerted'])
         await self.due()
         self.assertEqual(monitor.read(self.root, self.schedule)['alerted'], 't8')
@@ -558,10 +578,10 @@ class MonitorTests(unittest.IsolatedAsyncioTestCase):
         until = monitor.timestamp(time.time() + 120)
         self.add('--until', until)
         data = monitor.read(self.root, self.schedule)
-        await monitor.tick(self.root, self.schedule, self.hc, now=data['until'])
+        await tick(self.root, self.schedule, self.hc, now=data['until'])
         self.assertFalse(self.requests)
         with mock.patch.object(monitor.time, 'time', return_value=data['until']):
-            await monitor.tick(self.root, self.schedule, self.hc, now=data['next_due'])
+            await tick(self.root, self.schedule, self.hc, now=data['next_due'])
         self.assertEqual([r[0] for r in self.requests], ['get'])
         self.assertIn('cancelled', self.monitor_log.read_text())
         with self.assertRaisesRegex(core.CWError, 'monitor rm'):
@@ -581,7 +601,7 @@ class MonitorTests(unittest.IsolatedAsyncioTestCase):
                     else:
                         self.change(terminal='next (t9)')
                 return result
-            await monitor.tick(self.root, self.schedule, changed, now=monitor.read(self.root, self.schedule)['next_due'])
+            await tick(self.root, self.schedule, changed, now=monitor.read(self.root, self.schedule)['next_due'])
             self.assertEqual([r[0] for r in self.requests], ['get'])
             if action == 'remove':
                 self.assertFalse(self.schedule.exists())
@@ -658,7 +678,7 @@ class MonitorTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_real_transport_preserves_not_found_for_coordinator_alert(self):
         self.configure(errors={'get': [{'kind': 'not_found', 'message': 'gone'}]})
-        await monitor.tick(self.root, self.schedule, watch.watch_hc,
+        await tick(self.root, self.schedule, watch.watch_hc,
                            now=monitor.read(self.root, self.schedule)['next_due'])
         sent = [call for call in self.calls() if call[0] == 'send']
         self.assertEqual(len(sent), 1)
@@ -673,7 +693,7 @@ class MonitorTests(unittest.IsolatedAsyncioTestCase):
         before = self.schedule.read_bytes()
         with mock.patch.object(monitor.time, 'time', return_value=expiry - 1) as wall:
             with core.directory_lock(self.root / 'cowork'):
-                pending = asyncio.create_task(monitor.tick(self.root, self.schedule, self.hc))
+                pending = asyncio.create_task(tick(self.root, self.schedule, self.hc))
                 await asyncio.sleep(0)
                 self.assertFalse(pending.done())
                 wall.return_value = expiry + 4
@@ -698,7 +718,7 @@ class MonitorTests(unittest.IsolatedAsyncioTestCase):
             entered.set()
             await asyncio.Event().wait()
         due = monitor.read(self.root, self.schedule)['next_due']
-        pending = asyncio.create_task(monitor.tick(self.root, self.schedule, pending_hc, now=due))
+        pending = asyncio.create_task(tick(self.root, self.schedule, pending_hc, now=due))
         await entered.wait()
         with core.directory_lock(self.root / 'cowork'):
             pending.cancel()
@@ -768,11 +788,8 @@ cmd = args[0]""")
                 time.sleep(0.02)
             self.assertIsNone(proc.poll())
             owner = json.loads((self.root / 'cowork/.watch.lock').read_text())
-            self.assertTrue(owner['monitor_timers'])
-            self.assertTrue(owner['compact_read_receipts'])
-            self.assertTrue(owner['monitor_on_file'])
             self.assertTrue(owner['idle_inbox'])
-            self.assertTrue(owner['peer_alerts'])
+            self.assertTrue(owner['compact'])
             started = time.monotonic()
             monitor.remove(self.root, other)
             self.assertLess(time.monotonic() - started, 1)
@@ -945,19 +962,18 @@ cmd = args[0]""")
             guard.flush()
             self.clear_calls()
             result = self.cw('monitor', 'add', self.path, '--every', '2h')
-            warning = '! watcher lacks monitor timers, compact read receipts, on-file monitors, idle-safe inbox and peer report alerts'
+            warning = '! watcher needs restart'
             self.assertEqual(result.stdout.count(warning), 1)
             self.assertIn(warning, self.cw('status').stdout)
             self.assertIn(warning, self.cw('status', '--compact').stdout)
             self.assertFalse(self.calls())
             guard.seek(0)
             guard.truncate()
-            json.dump(dict(name='new-watch', tid='t88', monitor_timers=True, compact_read_receipts=True,
-                           monitor_on_file=True, idle_inbox=True, peer_alerts=True), guard)
+            json.dump(dict(name='new-watch', tid='t88', idle_inbox=True, compact=True), guard)
             guard.flush()
             result = self.cw('monitor', 'add', self.path, '--every', '2h')
-            self.assertNotIn('watcher lacks', result.stdout)
-            self.assertNotIn('watcher lacks', self.cw('status').stdout)
+            self.assertNotIn('watcher needs restart', result.stdout)
+            self.assertNotIn('watcher needs restart', self.cw('status').stdout)
 
     def test_watcher_restart_guidance_tracks_capabilities_and_preserves_mode(self):
         lock = self.root / 'cowork/.watch.lock'
@@ -967,9 +983,8 @@ cmd = args[0]""")
                 if not monitored:
                     self.cw('monitor', 'rm', self.path)
                 for notify_only in (True, False):
-                    for missing in ('compact_read_receipts', 'monitor_timers', 'monitor_on_file', 'idle_inbox', 'peer_alerts', None):
-                        info = dict(name='watch', tid='t88', managed='managed-tag', monitor_timers=True,
-                                    compact_read_receipts=True, monitor_on_file=True, idle_inbox=True, peer_alerts=True,
+                    for missing in ('compact', None):
+                        info = dict(name='watch', tid='t88', managed='managed-tag', idle_inbox=True, compact=True,
                                     argv=watch.watcher_command(self.root, notify_only))
                         info.pop(missing, None)
                         guard.seek(0)
@@ -980,17 +995,13 @@ cmd = args[0]""")
                             with self.subTest(monitored=monitored, mode=notify_only, missing=missing, command=command):
                                 out = self.cw(*command).stdout
                                 if not missing:
-                                    self.assertNotIn('watcher lacks', out)
+                                    self.assertNotIn('watcher needs restart', out)
                                     continue
-                                self.assertEqual(out.count('! watcher lacks'), 1)
-                                label = {'monitor_on_file': 'on-file monitors', 'idle_inbox': 'idle-safe inbox',
-                                         'peer_alerts': 'peer report alerts'}.get(
-                                    missing, missing.replace('_', ' '))
-                                self.assertIn('! watcher lacks ' + label, out)
+                                self.assertEqual(out.count('! watcher needs restart'), 1)
                                 mode = ' --notify-only' if notify_only else ''
                                 self.assertIn(f"'cowork/cw watch stop' then 'cowork/cw watch start{mode}'", out)
                                 if command[0] == 'status':
-                                    self.assertIn(' ! watcher lacks', out.split('Details:\n')[1])
+                                    self.assertIn(' ! watcher needs restart', out.split('Details:\n')[1])
         self.assertFalse(self.calls())
 
     def test_foreground_watcher_warning_requires_manual_interrupt_and_same_mode(self):
@@ -1000,7 +1011,7 @@ cmd = args[0]""")
             for argv in (None, watch.watcher_command(self.root, True)):
                 guard.seek(0)
                 guard.truncate()
-                json.dump(dict(name='watch', tid='t88', monitor_timers=True, managed=None, argv=argv), guard)
+                json.dump(dict(name='watch', tid='t88', managed=None, argv=argv), guard)
                 guard.flush()
                 for command in (('watch', 'start'), ('status',), ('status', '--compact')):
                     out = self.cw(*command).stdout

@@ -33,6 +33,8 @@ def hc(*args, raw=False, deadline=None):
 
 def hc_result(*args, raw=False, deadline=None):
     timeout = 60 if deadline is None else deadline - time.monotonic()
+    if args[0] == 'send':
+        timeout = core.SEND_TIMEOUT if deadline is None else min(timeout, core.SEND_TIMEOUT)
     if args[0] == 'wait' and '--timeout' in args:
         timeout = min(timeout, float(args[args.index('--timeout') + 1]) + core.WAIT_GRACE)
     inspection = ('inspect hc ls --all before retrying; launch may have occurred.' if args[0] == 'run'

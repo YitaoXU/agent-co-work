@@ -168,7 +168,7 @@ footer { font-size: 13px; color: var(--muted); border-top: 1px solid var(--line)
   <ol class="flow">
     <li><span data-l="en"><b>Direction</b>: you and the coordinator agree what the project should become.</span><span data-l="zh"><b>方向（Direction）</b>：你和协调员商定项目要做成什么。</span></li>
     <li><span data-l="en"><b>Plan</b>: the coordinator lists numbered tasks, consults the advisor when useful, and records your approval with a date.</span><span data-l="zh"><b>计划（Plan）</b>：协调员列出编号任务，需要时请顾问审阅，你批准后记一条带日期的决定。</span></li>
-    <li><span data-l="en"><b>Brief</b>: before each task, numbered steps, done-conditions, defaults and stop conditions; <code>cw start</code> refuses until you approve.</span><span data-l="zh"><b>Brief</b>：每个任务开始前，协调员写好步骤、完成条件、默认值和停止条件，你批准后才能 <code>cw start</code>。</span></li>
+    <li><span data-l="en"><b>Brief</b>: before each task, one instruction per line with done-conditions, defaults and stop conditions (history and evidence lists below the steps); <code>cw start</code> refuses until you approve.</span><span data-l="zh"><b>Brief</b>：每个任务开始前，每行一条指令，写清完成条件、默认值和停止条件（历史与证据清单放在步骤之后），你批准后才能 <code>cw start</code>。</span></li>
     <li><span data-l="en"><b>Run</b>: the coordinator dispatches steps and settles routine questions; science, scope, budget and risk questions come to you first.</span><span data-l="zh"><b>执行</b>：协调员派步骤、处理小问题；科学、范围、预算、风险类的难题先问你再继续。</span></li>
     <li><span data-l="en"><b>Wrap-up</b>: a short conclusion-first summary (result, evidence, lessons, next, decision needed); you decide what follows. Decisions sit in a bold ▶ block; a finished task with nothing left for you closes on its own.</span><span data-l="zh"><b>收尾（Wrap-up）</b>：结论优先的短摘要（结果、证据位置、经验、下一步、需要你决定什么），由你决定接下来怎么走。待你决定的内容放在加粗的 ▶ 块里；已完成且没有待你决定事项的任务自动关闭。</span></li>
   </ol>
@@ -212,7 +212,7 @@ footer { font-size: 13px; color: var(--muted); border-top: 1px solid var(--line)
     <tbody>
       <tr><td><code>docs/</code></td><td><span data-l="en">Guides, design, accepted conclusions</span><span data-l="zh">指南、设计、已接受的结论</span></td><td><span data-l="en">tracked</span><span data-l="zh">跟踪</span></td></tr>
       <tr><td><code>docs/plans/</code></td><td><span data-l="en">Project or line-of-work folders, root index and Brief template</span><span data-l="zh">项目或工作线目录、根索引和 Brief 模板</span></td><td><span data-l="en">tracked</span><span data-l="zh">跟踪</span></td></tr>
-      <tr><td><code>cowork/</code></td><td><span data-l="en">Project-grouped records, seats, locks, lessons</span><span data-l="zh">按项目分组的记录、角色表、锁、经验</span></td><td><span data-l="en">ignored</span><span data-l="zh">忽略</span></td></tr>
+      <tr><td><code>cowork/</code></td><td><span data-l="en">Project-grouped records, open-only hub README, generated INDEX.md (titles, results) and index/&lt;yyyymm&gt;.md monthly pages, seats, locks, lessons</span><span data-l="zh">按项目分组的记录、只留活跃行的项目 README、自动生成的 INDEX.md（含标题与结果）及 index/&lt;yyyymm&gt;.md 月度页、角色表、锁、经验</span></td><td><span data-l="en">ignored</span><span data-l="zh">忽略</span></td></tr>
       <tr><td><code>output/&lt;project&gt;/&lt;yyyymmdd&gt;/&lt;task&gt;/</code></td><td><span data-l="en">Results, audit findings, logs</span><span data-l="zh">结果、审计发现、日志</span></td><td><span data-l="en">ignored</span><span data-l="zh">忽略</span></td></tr>
       <tr><td><code>.scratch/ · .tmp/ · .worktrees/</code></td><td><span data-l="en">Host receipts, disposable scratch, isolated checkouts</span><span data-l="zh">本机回执、可丢弃的临时文件、隔离检出</span></td><td><span data-l="en">ignored</span><span data-l="zh">忽略</span></td></tr>
     </tbody>

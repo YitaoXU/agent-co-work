@@ -80,7 +80,7 @@ def inbox_files(root):
         yield None, ()
         return
     try:
-        yield directory, sorted(os.listdir(directory))
+        yield directory, sorted(n for n in os.listdir(directory) if not n.startswith('compact.'))
     finally:
         os.close(directory)
 
@@ -155,16 +155,30 @@ def receipt(text, outcome, destination=None, detail='', marker=''):
     return f'REPORT to {destination} ({outcome}): {text}{marker} [detail: {detail}]'
 
 
-def enqueue(root, sender, text, message, destination, peer, include_fyi, silent_copy=False):
-    def capable():
-        held, owner = monitor.watch_lock_info(root / 'cowork/.watch.lock')
-        return held and owner.get('idle_inbox') is True
+def delivery(before, after, screen, wire):
+    """True confirms delivery, None permits another attempt, False is ambiguous."""
+    if not after or after.get('state') != 'live':
+        return False
+    turn, state = after.get('turn'), agent_state(after)
+    known = type(turn) is int and type(before) is int
+    lines = re.sub(r'[^\S\n]', '', core.strip_ansi(screen))
+    echo = r'\n*'.join(map(re.escape, ''.join(wire.split())))
+    if re.search(rf'(?m)^[❯›>]?(?:<hcfrom=[^>]+>)?{echo}(?:</hc>)?$', lines):
+        return state == 'working' or (known and turn != before)
+    return None if known and turn == before and state in ('idle', 'done') else False
 
-    if not capable():
+
+def idle_inbox(root, draft=False):
+    held, owner = monitor.watch_lock_info(root / 'cowork/.watch.lock')
+    return held and owner.get('idle_inbox') is True and (not draft or owner.get('compact') is True)
+
+
+def enqueue(root, sender, text, message, destination, peer, include_fyi, silent_copy=False, draft=False):
+    if not idle_inbox(root, draft):
         return False
     # Close takes these locks in the same order. Never hold them over hc I/O.
     with monitor.task_lock(root, sender), core.directory_lock(root / 'cowork'):
-        if not capable():
+        if not idle_inbox(root, draft):
             return False
         path, original, values = records.load_task(root, sender)
         if values['status'] == 'closed':
@@ -216,16 +230,12 @@ def spawn_denied(error):
             or str(error).startswith('Cannot run hc: [Errno 1]'))
 
 
-def send_report(address, message, deadline=None, **options):
-    """One-shot notices must not retry an ambiguous send."""
-    if deadline is None:
-        deadline = time.monotonic() + 240
-    return retry_report(address, message, message, deadline, single=True, **options)
-
-
-def retry_report(address, message, payload, deadline, prior_send=False, *,
-                 urgent=False, queue=None, initial=None, single=False, current_peer=None, receipts=None):
+def retry_report(address, message, deadline=None, prior_send=False, *,
+                 urgent=False, queue=None, initial=None, current_peer=None, receipts=None, watched=False):
     """Return (True, detail) on delivery, (None, detail) on queueing or (False, reason)."""
+    single = deadline is None  # One-shot notices must not retry an ambiguous send.
+    if single:
+        deadline = time.monotonic() + 240
     if not os.environ.get('HC_TERMINAL_ID') or address == '-':
         return False, 'Herdr unavailable' if not os.environ.get('HC_TERMINAL_ID') else 'no coordinator address'
 
@@ -240,7 +250,7 @@ def retry_report(address, message, payload, deadline, prior_send=False, *,
     detail = 'Report deadline expired; delivery unconfirmed.'
     attempts = 1 if single else 3
     busy_until = None
-    inspect = False
+    inspect = timed_out = False
     pre_turn = None
     attempt = 1
     while attempt <= attempts and time.monotonic() < (busy_until or deadline):
@@ -249,34 +259,41 @@ def retry_report(address, message, payload, deadline, prior_send=False, *,
         sending = False
         try:
             if inspect:
-                screen = herdr.hc('read', address, '--lines', '100', raw=True,
-                                  deadline=min(deadline, time.monotonic() + 60))
-                info = probe()
-                if ' '.join(payload.split()) in ' '.join(core.strip_ansi(screen).split()):
+                for check in range(2):
+                    if check:
+                        time.sleep(3)
+                    screen = herdr.hc('read', address, '--lines', '100', raw=True, deadline=min(deadline, time.monotonic() + 60))
+                    info = probe()
+                    confirmed = state != 'working' and delivery(pre_turn, info, screen, message)
+                    if confirmed is not None or not timed_out or urgent:
+                        break
+                if confirmed:
                     return True, 'report visible on target screen'
+                if timed_out:
+                    if confirmed is False or urgent or (not watched and attempt == attempts):
+                        return unavailable(detail)
+                    attempt += 1
             else:
                 info = initial if initial is not None else probe()
                 initial = None
-            # Check the first post-timeout turn even when done requires another probe.
-            for check in range(2):
-                if (current_peer or inspect) and info.get('state') in ('finished', 'not_found'):
-                    return unavailable(f'terminal {address} is not live')
-                post_turn = info.get('turn')
-                if inspect and isinstance(pre_turn, int) and isinstance(post_turn, int) and post_turn > pre_turn:
-                    return False, f'{detail}; delivery unconfirmed; inspect hc read {address} --lines 100.'
-                if check or urgent or info.get('state') != 'live' or agent_state(info) not in ('done', None):
-                    break
+            if not timed_out and not urgent and info.get('state') == 'live' and agent_state(info) in ('done', None):
                 info = probe()
+            if (current_peer or inspect) and info.get('state') in ('finished', 'not_found'):
+                return unavailable(f'terminal {address} is not live')
+            if inspect and isinstance(pre_turn, int) and isinstance(info.get('turn'), int) and info['turn'] > pre_turn:
+                return unavailable(detail)
             if info.get('state') != 'live':
                 return False, f'terminal {address} is not live'
             if current_peer and current_peer() != address:
                 return unavailable(f'peer closed or moved from {address}')
+            if timed_out and watched:
+                return queue(draft=True) or unavailable(detail)
             state = agent_state(info)
             if urgent or state not in ('working', 'blocked'):
                 pre_turn = info.get('turn')
                 sending = True
                 herdr.hc(*send_args(address, message, None if urgent else state),
-                         deadline=min(deadline, time.monotonic() + (60 if single else 180)))
+                         deadline=min(deadline, time.monotonic() + (45 if watched else core.SEND_TIMEOUT)))
                 return True, ''
         except core.CWError as exc:
             if (current_peer or inspect) and isinstance(exc, core.HCError) and exc.error.get('kind') in ('finished', 'not_found'):
@@ -289,15 +306,24 @@ def retry_report(address, message, payload, deadline, prior_send=False, *,
                 if prior_send:
                     return False, f'{exc}; relay only the coordinator copy unsandboxed.'
                 raise core.CWError(f'{exc}; rerun cowork/cw report unsandboxed') from exc
+            if timed_out and not sending:
+                return unavailable(detail)
             if not (sending and busy_error(exc)):
                 if sending and receipts and not isinstance(exc.__cause__, OSError):
                     receipts.uncertain.add(address)
                 if sending or not inspect:
                     detail = str(exc)
-                    if sending and isinstance(exc, core.HCTimeout):
+                    timed_out = sending and isinstance(exc, core.HCTimeout)
+                    if timed_out:
                         # The transport normally assumes argv[1] is the terminal ID.
                         detail = detail.replace('hc read --if --lines 0', f'hc read {address} --lines 100')
                 inspect = inspect or sending
+                if sending and timed_out:
+                    # Inspect once even for single-send lock notices.
+                    if watched:
+                        deadline = min(deadline, time.monotonic() + 10)
+                    busy_until = None
+                    continue
                 attempt += 1
                 continue
             if urgent:
@@ -347,10 +373,10 @@ def deliver(root, sender, address, text, message, *, destination=None, peer=None
             deadline=None, urgent=False, prior_send=False, initial=None, silent_copy=False, receipts=None,
             queue_first=False):
     """Only the watcher may complete a queued receipt. Keep its base message free of FYI snapshots."""
-    def queue():
+    def queue(draft=False):
         """Return a transport result if a watcher took responsibility or publication failed."""
         try:
-            if enqueue(root, sender, text, message, destination, peer, include_fyi, silent_copy):
+            if enqueue(root, sender, text, message, destination, peer, include_fyi, silent_copy, draft):
                 return None, ''
         except PermissionError as exc:
             if not receipts:
@@ -362,15 +388,13 @@ def deliver(root, sender, address, text, message, *, destination=None, peer=None
         fyi = records.pending_fyi(records.load_task(root, sender)[1])
         if fyi:
             suffix, marker = records.fyi_carry(fyi)
-    options = dict(queue=queue, initial=initial, urgent=urgent, receipts=receipts)
+    options = dict(queue=queue, initial=initial, urgent=urgent, receipts=receipts, watched=idle_inbox(root, draft=True))
     if peer:
         options['current_peer'] = lambda: open_terminal(root, peer[1])
-    if queue_first and (result := queue()) is not None:
+    if not urgent and queue_first and (result := queue()) is not None:
         ok, detail = result
-    elif deadline is None:
-        ok, detail = send_report(address, message + suffix, **options)
     else:
-        ok, detail = retry_report(address, message + suffix, text, deadline, prior_send, **options)
+        ok, detail = retry_report(address, message + suffix, deadline, prior_send=prior_send, **options)
     if isinstance(detail, PermissionError):
         # A failed publication must not supersede a pending receipt for this key.
         receipts.denied = detail
@@ -393,14 +417,6 @@ def deliver(root, sender, address, text, message, *, destination=None, peer=None
 
 def report(root, args):
     deadline = time.monotonic() + 600
-    # One release only: retire this flag and the old watcher's waking copy together.
-    if args.fyi_cc:
-        if not args.to or args.fyi:
-            raise core.CWError('--fyi-cc requires --to <task> and cannot be combined with --fyi.')
-        print('Note: --fyi-cc is deprecated. --to now records FYI by default.', file=sys.stderr)
-    if args.to:
-        held, owner = monitor.watch_lock_info(root / 'cowork/.watch.lock')
-        silent_copy = not held or owner.get('peer_alerts') is True
     try:
         p, _, values = records.load_task(root, coords.own_task(root, allow_chat=True))
     except PermissionError as exc:
@@ -423,7 +439,7 @@ def report(root, args):
     address = coords.coordinator_address(root, p)
     if args.to:
         return report_to(root, p, args.to, args.text, message, address, deadline=deadline,
-                         urgent=args.urgent, silent_copy=silent_copy)
+                         urgent=args.urgent)
     receipts = ReportReceipts(root, p)
     outcome, detail = deliver(root, p, address[0], args.text, message,
                               include_fyi=True, deadline=deadline, urgent=args.urgent, receipts=receipts)

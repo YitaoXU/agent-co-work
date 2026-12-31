@@ -51,11 +51,13 @@ LINT_TEMPLATES = tuple(name for name in BUNDLED_TEMPLATES if name not in
                        ('seats.tsv', 'project-index.md', 'plans-index.md', 'plans-readme.md', 'brief-template.md', 'docs-readme.md'))
 BEGIN = '<!-- agent-co-work:begin v2 -->'
 END = '<!-- agent-co-work:end -->'
-FIELDS = {'task', 'kind', 'project', 'line', 'parent', 'seat', 'agent', 'args', 'terminal', 'session', 'status', 'approved', 'worktree'}
+FIELDS = {'task', 'kind', 'project', 'line', 'parent', 'seat', 'agent', 'args', 'terminal', 'session', 'status', 'approved',
+          'worktree', 'title', 'result', 'closed_on'}
 KINDS = {'large': 'task', 'small': 'step', 'seat': 'seat'}
 TASK_STATUSES = ('draft', 'approved', 'running', 'blocked', 'wrap-up', 'closed')
 WAIT_TIMEOUT = 20
 WAIT_GRACE = 1
+SEND_TIMEOUT = 210
 STARTUP_TIMEOUT = 120
 
 
